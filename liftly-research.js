@@ -268,12 +268,60 @@
     return { load: roundTo(load, 0.5), e1rm: roundTo(posterior, 0.5), count: obs.length, target: target, detail: 'Smoothed from ' + obs.length + ' session' + (obs.length === 1 ? '' : 's') + ' · ' + target + ' reps at ~' + rir + ' RIR' };
   }
 
+  /* ---------- Rep targets (double progression on top of the e1RM model) ----------
+     For each set: how many reps to aim for at the weight on the bar, from (a) the readiness-adjusted
+     e1RM (Epley inverse: max reps = 30 × (e1RM / weight − 1)), minus the block's reps-in-reserve, and
+     (b) what you did on the same set last time at that weight: beat it by one rep when the model says
+     there is room, otherwise match it. A deload asks for fewer reps. */
+  function repPlan(exercise, history, readiness, block) {
+    var obs = exerciseObservations(history, exercise.name);
+    // the smoothed estimate lags behind a strong recent session, so use whichever is higher
+    var e1rm = obs.length ? Math.max(kalmanStrength(obs), obs[obs.length - 1].e1rm) : null;
+    var f = readiness === 'Low energy' ? 0.975 : readiness === 'Feeling great' ? 1.025 : 1;
+    var rir = block.deload ? 4 : block.week === 1 ? 3 : 2;
+    var range = repRange(exercise.reps);
+    var prev = [];
+    // last session with this exercise (bodyweight moves included, which e1RM ignores)
+    var wanted = normName(exercise.name);
+    for (var i = 0; i < (history || []).length; i++) {
+      var ex = ((history[i] || {}).exercises || []).find(function (e) { return normName(e.name) === wanted; });
+      if (ex) { prev = (ex.sets || []).filter(function (s) { return s.done && !/warm.?up/i.test(String(s.type || '')); }).map(function (s) { return { weight: number(s.weight), reps: number(s.reps), rpe: number(s.rpe) }; }); if (prev.length) break; }
+    }
+    var plan = { e1rm: e1rm ? e1rm * f : null, rir: rir, range: range, prev: prev, deload: !!block.deload, lowEnergy: readiness === 'Low energy' };
+    // Time to add weight? Every working set last time reached the top of the range without grinding.
+    if (!block.deload && prev.length) {
+      var w0 = prev[0].weight, same = prev.every(function (p) { return Math.abs(p.weight - w0) < 0.25; });
+      var topped = prev.every(function (p) { return p.reps >= range[1] && !(p.rpe >= 9.5); });
+      if (same && topped && w0 > 0) plan.addWeight = { from: w0, to: roundTo(w0 + (w0 >= 40 ? 2.5 : 1), 0.5) };
+    }
+    return plan;
+  }
+  function targetReps(plan, index, weight, type) {
+    if (/warm.?up/i.test(String(type || ''))) return null;
+    var w = number(weight), r = plan.range, prev = plan.prev.length ? (plan.prev[index] || plan.prev[plan.prev.length - 1]) : null;
+    var model = plan.e1rm && w > 0 ? Math.floor(30 * (plan.e1rm / w - 1) - plan.rir + 1e-9) : null;
+    var t, basis;
+    var sameWeight = prev && prev.reps > 0 && Math.abs(prev.weight - w) < 0.25;
+    if (sameWeight) {
+      basis = 'last';
+      var maxReps = plan.e1rm && w > 0 ? Math.floor(30 * (plan.e1rm / w - 1) + 1e-9) : null; // to failure
+      if (plan.deload) t = Math.max(1, prev.reps - 2);
+      else if (prev.rpe >= 9.5 || plan.lowEnergy) t = prev.reps;     // all-out last time, or a low day: match it
+      else if (prev.reps >= r[1] + 2) t = prev.reps;                 // well past the range: add weight instead
+      else if (maxReps != null && prev.rpe >= 6 && prev.reps + 1 > maxReps - 1) t = prev.reps; // logged effort says no room for +1
+      else t = prev.reps + 1;                                        // double progression: one more rep
+    } else if (model != null) { t = model; basis = 'model'; }
+    else { t = Math.round((r[0] + r[1]) / 2); basis = 'plan'; if (plan.deload) t = Math.max(1, r[0] - 1); }
+    t = Math.max(1, Math.min(30, t));
+    return { reps: t, basis: basis, model: model, prev: prev, range: r };
+  }
+
   window.LiftlyResearch = {
     today: today, localDay: localDay, dateKey: dateKey, dayCount: dayCount, number: number,
     datedWeights: datedWeights, weightTrend: weightTrend, stepFactor: stepFactor,
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps
   };
 })();

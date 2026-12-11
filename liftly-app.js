@@ -393,7 +393,11 @@
     w.exercises.forEach(function (e) {
       if (!Array.isArray(s.sets[e.id]) || !s.sets[e.id].length) {
         var lw = lastWeightFor(e.name);
-        s.sets[e.id] = Array.from({ length: Math.max(1, e.sets || 3) }, function () { return blankSet(e, lw); });
+        s.sets[e.id] = Array.from({ length: Math.max(1, e.sets || 3) }, function (_, i) {
+          var b = blankSet(e, lw), t = setTarget(e, i, b.weight, b.type);
+          if (t) b.reps = String(t.reps);
+          return b;
+        });
       }
     });
     return s;
@@ -410,6 +414,30 @@
       if (ex && ex.sets && ex.sets.length) { var done = ex.sets.filter(function (s) { return s.done; }); return done[index] || done[done.length - 1] || null; }
     }
     return null;
+  }
+  /* Rep targets from your history (see LiftlyResearch.repPlan / targetReps) */
+  var PLAN_CACHE = { key: '', map: {} };
+  function repPlanFor(e) {
+    var key = logger.history.length + '|' + (logger.history[0] ? logger.history[0].date : '') + '|' + app.readiness + '|' + research.blockStart + '|' + today();
+    if (PLAN_CACHE.key !== key) PLAN_CACHE = { key: key, map: {} };
+    var k = String(e.name).toLowerCase() + '|' + e.reps;
+    return PLAN_CACHE.map[k] || (PLAN_CACHE.map[k] = R.repPlan(e, logger.history, app.readiness, R.blockInfo(app.goal, research.blockStart)));
+  }
+  function setTarget(e, i, weight, type) { return R.targetReps(repPlanFor(e), i, weight, type); }
+  function targetCell(t) {
+    if (!t) return '<span class="hl-target none" title="Warm-up: no target">—</span>';
+    var why = t.basis === 'last' ? 'Last time ' + (t.prev.weight || 'BW') + ' × ' + t.prev.reps + (t.reps > t.prev.reps ? ' · beat it by ' + (t.reps - t.prev.reps) : t.reps < t.prev.reps ? ' · lighter on purpose' : ' · match it') : t.basis === 'model' ? 'From your estimated strength at this weight' : 'Plan rep range (no history yet)';
+    var up = t.basis === 'last' && t.reps > t.prev.reps, heavy = t.basis === 'model' && t.reps < t.range[0];
+    if (heavy) why += ' · below your ' + t.range[0] + '–' + t.range[1] + ' range, so this weight looks heavy for today';
+    return '<span class="hl-target' + (up ? ' up' : '') + (heavy ? ' heavy' : '') + '" title="' + esc(why) + '">' + t.reps + (up ? '<i aria-hidden="true">▲</i>' : '') + '<span class="sr-only"> reps target. ' + esc(why) + '</span></span>';
+  }
+  function exerciseTargetLine(e, rows) {
+    var plan = repPlanFor(e), work = rows.map(function (x, i) { return { x: x, i: i }; }).filter(function (o) { return !/warm/i.test(o.x.type || ''); });
+    if (!work.length) return '';
+    var ts = work.map(function (o) { var t = setTarget(e, o.i, o.x.weight, o.x.type); return (num(o.x.weight) ? num(o.x.weight) + ' kg × ' : '× ') + (t ? t.reps : '—'); });
+    var last = plan.prev.length ? plan.prev.map(function (p) { return (p.weight ? p.weight + '×' : '') + p.reps; }).join(', ') : '';
+    var tip = plan.addWeight ? '<span class="hl-tip">You hit ' + plan.range[1] + '+ reps on every set last time: try <b>' + plan.addWeight.to + ' kg</b> today.</span>' : plan.deload ? '<span class="hl-tip">Deload week: fewer reps, keep it easy.</span>' : '';
+    return '<div class="hl-target-line"><span class="dash-kicker">TODAY’S TARGET</span><b>' + esc(ts.join(' · ')) + '</b>' + (last ? '<small>last: ' + esc(last) + '</small>' : '<small>no history yet · plan range ' + esc(e.reps) + '</small>') + tip + '</div>';
   }
   function restLeft(s) { return s && s.restUntil ? Math.max(0, Math.ceil((s.restUntil - Date.now()) / 1000)) : 0; }
   function isCompound(name) { return /squat|deadlift|bench|press|row|pull.?up|chin.?up|lunge|thrust|dip|clean|snatch|jerk/i.test(name); }
@@ -701,7 +729,7 @@
     var block = R.blockInfo(app.goal, research.blockStart);
     var rows = w.exercises.map(function (e) {
       var est = R.estimateFor(e, logger.history, app.readiness, block);
-      return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(est.detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' : '—') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : 'needs history') + '</small></div></div>';
+      return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(est.detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' + (function () { var t = setTarget(e, 0, est.load, 'Normal'); return t ? ' × ' + t.reps : ''; })() : '—') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : 'needs history') + '</small></div></div>';
     }).join('');
     return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
@@ -709,6 +737,7 @@
     var prev = previousSet(e.name, i);
     var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
     return '<tr class="' + (x.done ? 'hl-row-done' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
+      '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetCell(setTarget(e, i, x.weight, x.type)) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
       '<td><input class="hl-input" type="number" inputmode="numeric" min="0" step="1" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' reps" data-set-field="reps" ' + a + ' value="' + esc(x.reps) + '" placeholder="reps"></td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="1" max="10" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' RPE" data-set-field="rpe" ' + a + ' value="' + esc(x.rpe) + '" placeholder="—"></td>' +
@@ -729,7 +758,8 @@
       var rows = s.sets[e.id] || [];
       return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
         '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
-        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return setRow(e, x, i); }).join('') + '</tbody></table></div>' +
+        '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
+        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return setRow(e, x, i); }).join('') + '</tbody></table></div>' +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
@@ -1978,7 +2008,7 @@
         }
         save(); renderTraining(); break;
       }
-      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; rows.push({ weight: last ? last.weight : '', reps: last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1]), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
+      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
       case 'remove-set': if (exIdx >= 0) { var rs = s.sets[eid]; if (rs.length <= 1) { toast('An exercise needs at least one set. Remove the exercise instead.'); break; } rs.splice(Number(el.dataset.si), 1); w.exercises[exIdx].sets = rs.length; save(); renderTraining(); } break;
       case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var i2 = w.exercises.findIndex(function (x) { return x.id === eid; }); if (i2 < 0) return; w.exercises.splice(i2, 1); delete s.sets[eid]; delete s.notes[eid]; save(); renderTraining(); }; if (logged) askConfirm('Remove ' + ex.name + ' and its logged sets from this session?', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
       case 'move-ex': { var to = exIdx + Number(el.dataset.dir); if (exIdx >= 0 && to >= 0 && to < w.exercises.length) { var tmp = w.exercises[exIdx]; w.exercises[exIdx] = w.exercises[to]; w.exercises[to] = tmp; save(); renderTraining(); } break; }
@@ -2032,6 +2062,13 @@
       if (!x) return;
       x[t.dataset.setField] = t.value;
       if (!s.startedAt && t.value !== '') s.startedAt = Date.now();
+      if (t.dataset.setField === 'weight') {
+        var we = w.exercises.find(function (q) { return q.id === t.dataset.eid; });
+        if (we) {
+          var cell = $('[data-target="' + t.dataset.eid + '-' + t.dataset.si + '"]'); if (cell) cell.innerHTML = targetCell(setTarget(we, Number(t.dataset.si), x.weight, x.type));
+          var line = $('[data-target-line="' + t.dataset.eid + '"]'); if (line) line.innerHTML = exerciseTargetLine(we, s.sets[t.dataset.eid]);
+        }
+      }
       refreshTrainingStats(); saveSoon(); return;
     }
     if (t.matches('[data-note]')) { var ws = session(activeWorkout()); if (ws) { ws.notes[t.dataset.note] = t.value; saveSoon(); } return; }
