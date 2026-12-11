@@ -1,0 +1,1678 @@
+/* Liftly app: the single owner of state, rendering and events.
+   Saved data stays in this browser under the existing keys:
+   liftly-functional-v1 (profile, food, weight, activity, build), liftly-hevy-v1 (workouts, sessions, history),
+   liftly-research-v1 (confirmed food days, training block). */
+(function () {
+  'use strict';
+  var R = window.LiftlyResearch;
+  if (!R) { console.error('Liftly: liftly-research.js did not load.'); return; }
+
+  var KEY = { app: 'liftly-functional-v1', old: 'liftly-preview-v1', logger: 'liftly-hevy-v1', research: 'liftly-research-v1' };
+  var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+  /* ================= Utilities ================= */
+  function $(s, r) { return (r || document).querySelector(s); }
+  function $$(s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); }
+  function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function num(v) { return R.number(v); }
+  function readJson(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (_) { return null; } }
+  function uid(p) { return p + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6); }
+  function today() { return R.today(); }
+  function weekdayName(d) { return DAYS[((d || new Date()).getDay() + 6) % 7]; }
+  function fmtDate(key) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(key || '')) return key ? String(key) : 'Undated';
+    var d = new Date(key + 'T12:00:00');
+    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+  }
+  function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); }
+  function round1(v) { return Math.round(v * 10) / 10; }
+  function debounce(fn, ms) { var t = 0; return function () { var a = arguments, self = this; clearTimeout(t); t = setTimeout(function () { fn.apply(self, a); }, ms); }; }
+
+  /* ================= Reference data ================= */
+    var foods=[
+      {name:'Greek yogurt',detail:'170 g',kcal:100,p:17,c:6,f:0,servingGrams:170,defaultAmount:170,defaultUnit:'g',aliases:['greek yoghurt','strained yogurt']},
+      {name:'Oats',detail:'40 g',kcal:150,p:5,c:27,f:3,servingGrams:40,defaultAmount:40,defaultUnit:'g',aliases:['oatmeal']},
+      {name:'Eggs',detail:'2 large',kcal:144,p:13,c:1,f:10,servingGrams:100,gramsPerPiece:50,defaultAmount:2,defaultUnit:'piece',aliases:['egg','whole egg','whole eggs']},
+      {name:'Chicken breast',detail:'120 g cooked',kcal:198,p:37,c:0,f:4,servingGrams:120,defaultAmount:120,defaultUnit:'g',aliases:['chicken','cooked chicken breast']},
+      {name:'Banana',detail:'1 medium',kcal:105,p:1,c:27,f:0,servingGrams:118,gramsPerPiece:118,defaultAmount:1,defaultUnit:'piece',aliases:['banana medium']},
+      {name:'Rice',detail:'150 g cooked',kcal:195,p:4,c:42,f:0,servingGrams:150,defaultAmount:150,defaultUnit:'g',aliases:['cooked rice','white rice','steamed rice']},
+      {name:'Whey protein',detail:'1 scoop',kcal:120,p:24,c:3,f:1,servingGrams:30,defaultAmount:1,defaultUnit:'serving',aliases:['whey','protein powder']},
+      {name:'Almonds',detail:'20 g',kcal:116,p:4,c:4,f:10,servingGrams:20,defaultAmount:20,defaultUnit:'g',aliases:['almond']},
+      {name:'Low fat paneer (Milky Mist)',detail:'100 g · values from your screenshot',kcal:200,p:18,c:4,f:12,servingGrams:100,gramsPerPiece:100,defaultAmount:100,defaultUnit:'g',aliases:['low fat paneer','milky mist paneer']},
+      {name:'Bisi Bele Bath',detail:'150 g · values from your screenshot',kcal:210,p:6,c:30,f:8,servingGrams:150,defaultAmount:150,defaultUnit:'g',aliases:['bisibelebath','bisi bele bhath']},
+      {name:'Kaju Katli',detail:'1 piece (~15 g) · values from your screenshot',kcal:100,p:2,c:11,f:5,servingGrams:15,gramsPerPiece:15,defaultAmount:1,defaultUnit:'piece',aliases:['kaju katli sweet','kaju barfi','cashew katli']}
+    ];
+    var foodReference=[
+      ['Apple with skin',52,.3,13.8,.2,'piece',182,['apple','apples','red apple','green apple'],182,125,8,3],
+      ['Avocado',160,2,8.5,14.7,'g',100,['avocado flesh','avocados'],150,15,5,2],
+      ['Apricot',48,1.4,11.1,.4,'piece',35,['apricots'],155,10,3,1],
+      ['Banana, raw',89,1.1,22.8,.3,'piece',118,['banana raw','bananas','plantain'],225,15,5,2],
+      ['Blueberries',57,.7,14.5,.3,'g',100,['blueberry'],145,15,5,2],
+      ['Grapes',69,.7,18.1,.2,'g',100,['grape','green grapes','black grapes'],150,10,3,1],
+      ['Guava',68,2.6,14.3,1,'piece',100,['guavas','amrood'],165,15,5,2],
+      ['Jackfruit',95,1.7,23,.6,'g',100,['kathal','jack fruit'],165,15,5,2],
+      ['Kiwi',61,1.1,14.7,.5,'piece',75,['kiwifruit','kiwis'],180,15,5,2],
+      ['Mango',60,.8,15,.4,'g',100,['mangoes','aam'],165,15,5,2],
+      ['Orange',47,.9,11.8,.1,'piece',131,['oranges','mandarin orange'],180,15,5,2],
+      ['Papaya',43,.5,10.8,.3,'g',100,['pawpaw'],145,15,5,2],
+      ['Pear',57,.4,15.2,.1,'piece',178,['pears'],170,15,5,2],
+      ['Pineapple',50,.5,13.1,.1,'g',100,['ananas'],165,15,5,2],
+      ['Pomegranate arils',83,1.7,18.7,1.2,'g',100,['pomegranate','anar'],175,15,5,2],
+      ['Strawberries',32,.7,7.7,.3,'g',100,['strawberry'],150,15,5,2],
+      ['Watermelon',30,.6,7.6,.2,'g',100,['tarbooj'],150,15,5,2],
+      ['Chikoo (sapodilla)',83,.4,19.9,1.1,'piece',100,['sapodilla','sapota','chikoo'],170,15,5,2],
+      ['Lemon juice',22,.4,6.9,.2,'ml',100,['lemon','lime juice'],240,15,5,2],
+      ['Dates, dried',282,2.5,75,0.4,'piece',24,['date','khajoor','dates'],160,15,5,2],
+      ['Raisins',299,3.1,79.2,.5,'g',100,['kishmish'],145,15,5,2],
+      ['Carrot, raw',41,.9,9.6,.2,'piece',61,['carrot','carrots','gajar'],130,15,5,2],
+      ['Broccoli, raw',34,2.8,6.6,.4,'g',100,['broccoli'],90,15,5,2],
+      ['Cauliflower, raw',25,1.9,5,.3,'g',100,['cauliflower','gobi'],100,15,5,2],
+      ['Spinach, raw',23,2.9,3.6,.4,'g',100,['spinach','palak'],30,10,3,1],
+      ['Potato, boiled',87,1.9,20.1,.1,'g',100,['boiled potato','aloo boiled'],210,15,5,2],
+      ['Potato, baked',93,2.5,21.2,.1,'g',100,['baked potato'],210,15,5,2],
+      ['Sweet potato, boiled',76,1.4,17.7,.1,'g',100,['boiled sweet potato','shakarkandi'],200,15,5,2],
+      ['Tomato, raw',18,.9,3.9,.2,'piece',123,['tomato','tomatoes'],180,15,5,2],
+      ['Onion, raw',40,1.1,9.3,.1,'piece',110,['onion','onions','pyaaz'],160,15,5,2],
+      ['Cucumber with peel',15,.7,3.6,.1,'g',100,['cucumber','cucumbers','kheera'],120,15,5,2],
+      ['Bell pepper',31,1,6,.3,'piece',119,['capsicum','bell peppers','shimla mirch'],150,15,5,2],
+      ['Green peas',81,5.4,14.5,.4,'g',100,['peas','matar','green pea'],145,15,5,2],
+      ['Green beans',31,1.8,7,.2,'g',100,['french beans','green bean'],125,15,5,2],
+      ['Cabbage, raw',25,1.3,5.8,.1,'g',100,['cabbage'],90,15,5,2],
+      ['Brussels sprouts',43,3.4,9,.3,'g',100,['brussels sprout'],88,15,5,2],
+      ['Mushrooms, white',22,3.1,3.3,.3,'g',100,['mushroom','button mushroom'],70,15,5,2],
+      ['Zucchini',17,1.2,3.1,.3,'g',100,['courgette'],125,15,5,2],
+      ['Eggplant',25,1,5.9,.2,'g',100,['aubergine','brinjal','baingan'],100,15,5,2],
+      ['Okra',33,1.9,7.5,.2,'g',100,['lady finger','bhindi','okra'],100,15,5,2],
+      ['Beetroot, raw',43,1.6,9.6,.2,'g',100,['beet','beets','beetroot'],135,15,5,2],
+      ['Pumpkin, cooked',20,.7,4.9,.1,'g',100,['pumpkin','kaddu'],245,15,5,2],
+      ['Bottle gourd, cooked',14,.6,3.4,.1,'g',100,['lauki','doodhi','bottle gourd'],240,15,5,2],
+      ['Bitter gourd, cooked',19,1,4.3,.2,'g',100,['bitter melon','karela'],240,15,5,2],
+      ['Sweet corn, cooked',96,3.4,21,.8,'g',100,['corn','makai','sweetcorn'],165,15,5,2],
+      ['Lettuce, romaine',17,1.2,3.3,.3,'g',100,['lettuce','salad greens'],47,10,3,1],
+      ['Asparagus, cooked',22,2.4,4.1,.2,'g',100,['asparagus'],180,15,5,2],
+      ['Garlic',149,6.4,33.1,.5,'g',100,['garlic clove'],136,15,5,2],
+      ['Ginger',80,1.8,17.8,.8,'g',100,['adrak'],96,15,5,2],
+      ['White rice, cooked',130,2.7,28.2,.3,'g',100,['cooked white rice','steamed white rice','plain rice','chawal'],158,15,5,2],
+      ['Brown rice, cooked',123,2.7,25.6,1,'g',100,['cooked brown rice'],195,15,5,2],
+      ['Basmati rice, cooked',121,3.5,25.2,.4,'g',100,['cooked basmati','basmati chawal'],158,15,5,2],
+      ['Quinoa, cooked',120,4.4,21.3,1.9,'g',100,['cooked quinoa'],185,15,5,2],
+      ['Pasta, cooked',157,5.8,30.9,.9,'g',100,['cooked pasta','macaroni cooked'],140,15,5,2],
+      ['Whole wheat bread',247,13,41,4.2,'piece',32,['wholemeal bread','brown bread slice'],120,15,5,2],
+      ['White bread',266,8.9,49,3.3,'piece',29,['bread slice','white bread slice'],120,15,5,2],
+      ['Whole wheat flour (atta)',340,13.2,72.5,2.5,'g',100,['atta','wheat flour','chapati flour'],120,8,3,1],
+      ['Roti / chapati, plain',297,9.8,46,7.5,'piece',40,['roti','chapati','phulka'],120,15,5,2],
+      ['Plain naan',290,9.1,48,5.6,'piece',90,['naan','plain naan bread'],150,15,5,2],
+      ['Poha, cooked',130,2.5,26,2,'g',100,['cooked poha','aval','flattened rice cooked'],180,15,5,2],
+      ['Idli',58,2,12,.4,'piece',40,['idly','idlis'],180,15,5,2],
+      ['Dosa, plain',168,4,26,5,'piece',80,['plain dosa','dosai'],180,15,5,2],
+      ['Upma, vegetable',150,4,22,5,'g',100,['rava upma','suji upma'],180,15,5,2],
+      ['Oats, dry rolled',379,13.2,67.7,6.5,'g',100,['rolled oats dry','dry oats','porridge oats'],81,8,3,1],
+      ['Cornflakes',357,7.5,84,0.4,'g',100,['corn flakes'],30,8,3,1],
+      ['Ragi flour',336,7.3,72,1.5,'g',100,['finger millet flour','nachni flour'],120,8,3,1],
+      ['Besan (gram flour)',387,22.4,57.8,6.7,'g',100,['chickpea flour','besan'],92,8,3,1],
+      ['Puffed rice',402,6.3,90,0.5,'g',100,['murmura','kurmura'],15,4,2,1],
+      ['Sourdough bread',289,11.1,56.4,2.4,'piece',40,['sourdough slice'],120,15,5,2],
+      ['Pancake, plain',227,6.4,28.3,9.7,'piece',77,['pancakes'],150,15,5,2],
+      ['Chickpeas, boiled',164,8.9,27.4,2.6,'g',100,['cooked chickpeas','chana boiled','kabuli chana'],165,15,5,2],
+      ['Lentils, cooked',116,9,20.1,.4,'g',100,['cooked lentils','masoor dal cooked','dal'],198,15,5,2],
+      ['Red lentils, cooked',116,9,20.1,.4,'g',100,['masoor dal','red lentil dal'],198,15,5,2],
+      ['Moong dal, cooked',105,7,19,.4,'g',100,['mung dal cooked','yellow moong dal'],200,15,5,2],
+      ['Toor dal, cooked',120,6.8,21.5,1.5,'g',100,['arhar dal cooked','pigeon pea dal'],200,15,5,2],
+      ['Black beans, cooked',132,8.9,23.7,.5,'g',100,['cooked black beans'],172,15,5,2],
+      ['Kidney beans, cooked',127,8.7,22.8,.5,'g',100,['rajma cooked','rajma'],177,15,5,2],
+      ['Edamame, cooked',121,11.9,8.9,5.2,'g',100,['edamame beans'],155,15,5,2],
+      ['Soy chunks, dry',345,52,33,.5,'g',100,['soya chunks dry','textured soy protein'],40,8,3,1],
+      ['Tofu, firm',144,17.3,2.8,8.7,'g',100,['firm tofu'],125,15,5,2],
+      ['Tempeh',193,20.3,7.6,10.8,'g',100,['tempe'],100,15,5,2],
+      ['Peanut butter',588,25,20,50,'g',100,['peanut butter smooth','groundnut butter'],270,16,5,2],
+      ['Peanuts, roasted',587,24.4,21.3,49.7,'g',100,['roasted peanuts','groundnuts','moongphali'],145,15,5,2],
+      ['Almonds, raw',579,21.2,21.6,49.9,'g',100,['raw almonds'],143,15,5,2],
+      ['Cashews, raw',553,18.2,30.2,43.9,'g',100,['cashew nuts','kaju'],137,15,5,2],
+      ['Walnuts',654,15.2,13.7,65.2,'g',100,['walnut'],120,15,5,2],
+      ['Pistachios',560,20.2,27.2,45.3,'g',100,['pistachio','pista'],123,15,5,2],
+      ['Chia seeds',486,16.5,42.1,30.7,'g',100,['chia'],170,12,4,1],
+      ['Flaxseed',534,18.3,28.9,42.2,'g',100,['linseed','flax seeds'],150,10,3,1],
+      ['Pumpkin seeds',559,30.2,10.7,49.1,'g',100,['pepitas'],129,10,3,1],
+      ['Sunflower seeds',584,20.8,20,51.5,'g',100,['sunflower seed'],140,10,3,1],
+      ['Paneer, full fat',265,18.3,1.2,20.8,'g',100,['full fat paneer','paneer regular','cottage cheese indian','paneer'],100,15,5,2],
+      ['Cottage cheese',98,11.1,3.4,4.3,'g',100,['cottage cheese 2 percent'],210,15,5,2],
+      ['Milk, whole',61,3.2,4.8,3.3,'ml',100,['whole milk','full cream milk','doodh','milk'],244,15,5,2],
+      ['Milk, 2% fat',50,3.3,4.8,2,'ml',100,['reduced fat milk','2 percent milk'],244,15,5,2],
+      ['Milk, skim',34,3.4,5,.1,'ml',100,['skimmed milk','fat free milk','toned milk'],244,15,5,2],
+      ['Soy milk, unsweetened',33,2.9,.7,1.6,'ml',100,['unsweetened soy milk'],243,15,5,2],
+      ['Yogurt, plain whole milk',61,3.5,4.7,3.3,'g',100,['plain yogurt','curd','dahi','yogurt'],245,15,5,2],
+      ['Yogurt, plain low fat',63,5.3,7,1.6,'g',100,['low fat yogurt','low fat curd'],245,15,5,2],
+      ['Cheddar cheese',403,24.9,1.3,33.1,'g',100,['cheddar'],28,15,5,2],
+      ['Mozzarella cheese',280,27.5,3.1,17.1,'g',100,['mozzarella'],28,15,5,2],
+      ['Butter',717,.9,.1,81.1,'g',100,['salted butter','unsalted butter'],227,14,5,2],
+      ['Ghee',900,0,0,100,'g',100,['clarified butter'],210,13,5,2],
+      ['Egg, whole cooked',155,12.6,1.1,10.6,'piece',50,['egg','eggs','whole egg','whole eggs','boiled egg'],50,15,5,2],
+      ['Egg white, cooked',52,10.9,.7,.2,'piece',33,['egg whites','egg white'],33,15,5,2],
+      ['Chicken breast, cooked',165,31,0,3.6,'g',100,['cooked chicken breast','grilled chicken breast','chicken breast grilled'],140,15,5,2],
+      ['Chicken thigh, cooked',209,26,0,10.9,'g',100,['cooked chicken thigh'],140,15,5,2],
+      ['Chicken leg, cooked',216,27.3,0,11.2,'piece',120,['drumstick cooked','chicken drumstick'],120,15,5,2],
+      ['Turkey breast, cooked',135,29,0,1.6,'g',100,['turkey breast'],140,15,5,2],
+      ['Beef, lean cooked',217,26.1,0,11.8,'g',100,['lean beef cooked','steak lean'],140,15,5,2],
+      ['Pork loin, cooked',196,29,0,7.9,'g',100,['pork tenderloin cooked'],140,15,5,2],
+      ['Salmon, cooked',206,22.1,0,12.4,'g',100,['cooked salmon','grilled salmon','salmon'],140,15,5,2],
+      ['Tuna, canned in water',116,25.5,0,1,'g',100,['canned tuna','tuna in water'],120,15,5,2],
+      ['Tuna, cooked',132,28,0,1.3,'g',100,['fresh tuna cooked'],140,15,5,2],
+      ['Sardines, canned',208,24.6,0,11.5,'g',100,['sardine','sardines'],120,15,5,2],
+      ['Prawns, cooked',99,24,0.2,.3,'g',100,['shrimp cooked','prawn cooked','shrimp'],120,15,5,2],
+      ['Rohu, cooked',97,17.8,0,2.6,'g',100,['rohu fish'],140,15,5,2],
+      ['Cod, cooked',89,19.9,0,.7,'g',100,['cooked cod'],140,15,5,2],
+      ['Bacon, cooked',541,37,1.4,42,'g',100,['cooked bacon'],15,15,5,2],
+      ['Olive oil',884,0,0,100,'ml',100,['extra virgin olive oil'],216,14,5,2],
+      ['Coconut oil',892,0,0,100,'ml',100,['coconut oil'],218,14,5,2],
+      ['Sunflower oil',884,0,0,100,'ml',100,['cooking oil','oil'],218,14,5,2],
+      ['Mayonnaise',680,1,.6,75,'g',100,['mayo'],220,14,5,2],
+      ['Ketchup',112,1.3,27.4,.2,'g',100,['tomato ketchup'],270,17,5,2],
+      ['Honey',304,.3,82.4,0,'g',100,['madhu'],340,21,7,2],
+      ['Sugar, white',387,0,100,0,'g',100,['table sugar','white sugar'],200,12,4,1],
+      ['Dark chocolate',598,7.8,45.9,42.6,'g',100,['dark chocolate 70 percent'],170,10,3,1],
+      ['Milk chocolate',535,7.6,59.4,29.7,'g',100,['chocolate'],170,10,3,1],
+      ['Potato chips',536,7,53,34,'g',100,['crisps','chips'],35,8,3,1],
+      ['Popcorn, air popped',387,12.9,77.9,4.5,'g',100,['plain popcorn'],8,2,1,0.5],
+      ['Biscuit, plain tea',480,7,70,18,'piece',10,['tea biscuit','plain biscuit'],10,15,5,2],
+      ['Oreo-style chocolate sandwich cookie',480,5,72,20,'piece',11,['chocolate sandwich cookie','cream biscuit'],11,15,5,2],
+      ['Samosa, potato',262,5,32,12,'piece',100,['aloo samosa','samosa'],100,15,5,2],
+      ['Pakora, mixed vegetable',280,6,28,16,'g',100,['pakoda','bhajiya','vegetable fritter'],150,15,5,2],
+      ['Vada, medu',260,8,34,10,'piece',60,['medu vada','ulundu vadai'],60,15,5,2],
+      ['Dhokla',160,8,25,3,'g',100,['khaman dhokla','khaman'],150,15,5,2],
+      ['Chole, prepared',150,7,22,4,'g',100,['chana masala','chole masala'],180,15,5,2],
+      ['Rajma curry',140,7,20,4,'g',100,['kidney bean curry'],180,15,5,2],
+      ['Dal tadka',120,6,16,4,'g',100,['dal fry','yellow dal tadka'],180,15,5,2],
+      ['Sambar',60,3,9,1.5,'g',100,['sambhar'],240,15,5,2],
+      ['Rasam',35,1.5,5,.8,'ml',100,['tomato rasam'],240,15,5,2],
+      ['Palak paneer',150,8,7,10,'g',100,['saag paneer'],180,15,5,2],
+      ['Butter chicken',180,14,8,10,'g',100,['murgh makhani'],180,15,5,2],
+      ['Chicken curry',150,15,6,7,'g',100,['Indian chicken curry'],180,15,5,2],
+      ['Paneer butter masala',220,9,10,16,'g',100,['paneer makhani'],180,15,5,2],
+      ['Mixed vegetable curry',100,3,12,5,'g',100,['sabzi','vegetable sabzi','mixed veg curry'],180,15,5,2],
+      ['Aloo gobi',95,3,14,3,'g',100,['aloo gobhi'],180,15,5,2],
+      ['Biryani, chicken',160,9,20,5,'g',100,['chicken biryani'],250,15,5,2],
+      ['Biryani, vegetable',150,4,25,4,'g',100,['veg biryani','vegetable biryani'],250,15,5,2],
+      ['Khichdi',110,4,19,2,'g',100,['khichri','moong dal khichdi'],250,15,5,2],
+      ['Pulao, vegetable',145,3,25,3,'g',100,['veg pulao','vegetable pulao'],220,15,5,2],
+      ['Bisi Bele Bath, typical',140,4,20,5,'g',100,['bisi bele bath typical'],250,15,5,2],
+      ['Curd rice',130,4,21,3,'g',100,['thayir sadam','yogurt rice'],250,15,5,2],
+      ['Lemon rice',170,3,27,5,'g',100,['chitranna'],220,15,5,2],
+      ['Pav bhaji',150,4,21,6,'g',100,['pav bhaji'],250,15,5,2],
+      ['Pani puri (one piece)',35,.7,5.5,1.2,'piece',15,['golgappa','puchka'],15,15,5,2],
+      ['Papad, roasted',351,25,59,1.5,'piece',8,['papadum','roasted papad'],8,15,5,2],
+      ['Gulab jamun',320,5,48,12,'piece',40,['gulab jamun'],40,15,5,2],
+      ['Jalebi',370,3,67,10,'g',100,['jilebi'],100,15,5,2],
+      ['Rasgulla',186,4,32,4,'piece',50,['rasagulla'],50,15,5,2],
+      ['Ladoo, besan',460,10,55,22,'piece',40,['besan ladoo','laddu'],40,15,5,2],
+      ['Kheer, rice pudding',120,3,20,3,'g',100,['payasam','rice kheer'],250,15,5,2],
+      ['Ice cream, vanilla',207,3.5,24,11,'g',100,['vanilla ice cream'],132,15,5,2],
+      ['Pizza, cheese',266,11,33,10,'piece',107,['cheese pizza slice'],107,15,5,2],
+      ['Burger, beef',295,17,24,14,'piece',200,['beef burger'],200,15,5,2],
+      ['French fries',312,3.4,41,15,'g',100,['fries','french fry'],71,15,5,2],
+      ['Instant noodles, prepared',138,4.5,18,5.5,'g',100,['instant noodles','maggi noodles cooked'],250,15,5,2],
+      ['Whey protein powder, typical',400,80,8,6,'g',100,['whey isolate','whey powder'],30,8,3,1],
+      ['Protein bar, typical',350,25,35,12,'piece',60,['protein bar'],60,15,5,2],
+      ['Coffee, black',2,.1,0,0,'ml',100,['black coffee'],240,15,5,2],
+      ['Tea with milk and sugar',40,1.5,6,1,'ml',100,['chai','milk tea','masala chai'],240,15,5,2],
+      ['Coconut water',19,.7,3.7,.2,'ml',100,['nariyal pani'],240,15,5,2],
+      ['Orange juice, unsweetened',45,.7,10.4,.2,'ml',100,['fresh orange juice'],248,15,5,2],
+      ['Lassi, sweet',90,3,14,2,'ml',100,['sweet lassi'],240,15,5,2],
+      ['Buttermilk, plain',40,3.3,4.8,.9,'ml',100,['chaas','salted buttermilk'],240,15,5,2]
+    ];
+    foods=foods.concat(foodReference.map(function(r){var unit=r[5]||'g',portionGrams=Number(r[6])||100,multiplier=portionGrams/100,pieceGrams=unit==='piece'?portionGrams:0,detail=unit==='piece'?'1 piece (~'+portionGrams+' g) · typical reference':unit==='ml'?'100 ml · typical reference':unit==='serving'?'1 serving (~'+portionGrams+' g) · typical reference':'100 g · typical reference';return{name:r[0],detail:detail,kcal:Math.round(r[1]*multiplier),p:Math.round(r[2]*multiplier*10)/10,c:Math.round(r[3]*multiplier*10)/10,f:Math.round(r[4]*multiplier*10)/10,servingGrams:portionGrams,gramsPerPiece:pieceGrams,defaultAmount:unit==='piece'?1:unit==='serving'?1:100,defaultUnit:unit,gramsPerCup:Number(r[8])||0,gramsPerTbsp:Number(r[9])||0,gramsPerTsp:Number(r[10])||0,aliases:r[7]||[]}}));
+  var exercises=[
+    'Barbell Bench Press','Paused Bench Press','Close-Grip Bench Press','Wide-Grip Bench Press','Reverse-Grip Bench Press','Spoto Press','Floor Press','Board Press','Pin Press','Incline Barbell Bench Press','Decline Barbell Bench Press','Incline Dumbbell Press','Flat Dumbbell Press','Decline Dumbbell Press','Dumbbell Floor Press','Dumbbell Squeeze Press','Smith Machine Bench Press','Smith Machine Incline Press','Machine Chest Press','Plate-Loaded Chest Press','Hammer Strength Chest Press','Cable Chest Press','Single-Arm Cable Chest Press','Standing Cable Fly','Low-to-High Cable Fly','High-to-Low Cable Fly','Pec Deck Fly','Dumbbell Fly','Incline Dumbbell Fly','Weighted Dip','Chest Dip','Push-up','Wide Push-up','Close-Grip Push-up','Diamond Push-up','Decline Push-up','Incline Push-up','Deficit Push-up','Archer Push-up','Ring Push-up','Ring Dip','Svend Press','Guillotine Press',
+    'Conventional Deadlift','Sumo Deadlift','Trap Bar Deadlift','Romanian Deadlift','Dumbbell Romanian Deadlift','Stiff-Leg Deadlift','Deficit Deadlift','Block Pull','Rack Pull','Snatch-Grip Deadlift','Paused Deadlift','Barbell Row','Pendlay Row','Yates Row','Meadows Row','T-Bar Row','Landmine Row','Chest-Supported T-Bar Row','Dumbbell Row','One-Arm Dumbbell Row','Chest-Supported Dumbbell Row','Seal Row','Inverted Row','Smith Machine Row','Seated Cable Row','Close-Grip Cable Row','Wide-Grip Cable Row','Single-Arm Cable Row','Machine Row','Chest-Supported Machine Row','Barbell Pullover','Dumbbell Pullover','Cable Pullover','Straight-Arm Pulldown','Lat Pulldown','Wide-Grip Lat Pulldown','Close-Grip Lat Pulldown','Neutral-Grip Lat Pulldown','Underhand Lat Pulldown','Single-Arm Lat Pulldown','Pull-up','Weighted Pull-up','Chin-up','Weighted Chin-up','Neutral-Grip Pull-up','Assisted Pull-up','Scapular Pull-up','Back Extension','45-Degree Back Extension','Reverse Hyperextension','Good Morning','Barbell Shrug','Dumbbell Shrug','Behind-the-Back Shrug',
+    'Standing Barbell Overhead Press','Seated Barbell Overhead Press','Push Press','Push Jerk','Dumbbell Shoulder Press','Seated Dumbbell Shoulder Press','Arnold Press','Z Press','Smith Machine Shoulder Press','Machine Shoulder Press','Landmine Press','Single-Arm Landmine Press','Barbell Front Raise','Dumbbell Front Raise','Cable Front Raise','Dumbbell Lateral Raise','Cable Lateral Raise','Lean-Away Cable Lateral Raise','Machine Lateral Raise','Partial Lateral Raise','Upright Row','Wide-Grip Upright Row','Dumbbell Rear-Delt Fly','Cable Rear-Delt Fly','Reverse Pec Deck','Chest-Supported Rear-Delt Raise','Face Pull','Face Pull with External Rotation','Cuban Press','Bradford Press','Lu Raise','Scaption Raise','Handstand Push-up','Pike Push-up',
+    'Barbell Curl','EZ-Bar Curl','Dumbbell Curl','Alternating Dumbbell Curl','Incline Dumbbell Curl','Hammer Curl','Cross-Body Hammer Curl','Preacher Curl','EZ-Bar Preacher Curl','Dumbbell Preacher Curl','Spider Curl','Concentration Curl','Cable Curl','Single-Arm Cable Curl','Bayesian Cable Curl','High Cable Curl','Drag Curl','Reverse Curl','Zottman Curl','21s Curl','Machine Biceps Curl','Barbell Wrist Curl','Behind-the-Back Wrist Curl','Reverse Wrist Curl','Wrist Roller','Pronation and Supination','Plate Pinch Hold','Dead Hang','Farmer Carry','Trap Bar Farmer Carry','Towel Grip Hang',
+    'Triceps Pushdown','Rope Triceps Pushdown','Straight-Bar Pushdown','Reverse-Grip Pushdown','Single-Arm Cable Pushdown','Overhead Cable Triceps Extension','Rope Overhead Extension','Dumbbell Overhead Triceps Extension','EZ-Bar Skull Crusher','Lying Dumbbell Triceps Extension','Incline Skull Crusher','Rolling Triceps Extension','French Press','JM Press','Bench Dip','Parallel-Bar Dip','Assisted Dip','Dumbbell Triceps Kickback','Cable Triceps Kickback','Cross-Body Cable Extension','Tate Press',
+    'Barbell Back Squat','High-Bar Back Squat','Low-Bar Back Squat','Paused Back Squat','Box Squat','Anderson Squat','Pin Squat','Safety-Bar Squat','Front Squat','Paused Front Squat','Zercher Squat','Overhead Squat','Goblet Squat','Dumbbell Squat','Smith Machine Squat','Hack Squat','Pendulum Squat','Belt Squat','Leg Press','45-Degree Leg Press','Horizontal Leg Press','Single-Leg Press','Close-Stance Leg Press','Wide-Stance Leg Press','Sissy Squat','Spanish Squat','Wall Sit','Barbell Split Squat','Bulgarian Split Squat','Rear-Foot-Elevated Split Squat','Dumbbell Split Squat','Walking Lunge','Reverse Lunge','Forward Lunge','Lateral Lunge','Barbell Lunge','Dumbbell Lunge','Deficit Reverse Lunge','Step-up','High Box Step-up','Lateral Step-up','Leg Extension','Single-Leg Extension','Cyclist Squat','Terminal Knee Extension',
+    'Lying Leg Curl','Seated Leg Curl','Standing Leg Curl','Single-Leg Curl','Cable Leg Curl','Nordic Hamstring Curl','Assisted Nordic Curl','Glute-Ham Raise','Slider Leg Curl','Stability-Ball Leg Curl','Roman Chair Hamstring Raise','Single-Leg Romanian Deadlift','Cable Pull-Through','Barbell Hip Thrust','Dumbbell Hip Thrust','Smith Machine Hip Thrust','Machine Hip Thrust','Barbell Glute Bridge','Single-Leg Glute Bridge','Weighted Glute Bridge','Frog Pump','Cable Glute Kickback','Machine Glute Kickback','Quadruped Hip Extension','45-Degree Hip Extension','Banded Glute Bridge','Hip Abduction Machine','Cable Hip Abduction','Banded Lateral Walk','Monster Walk','Clamshell','Hip Adduction Machine','Cable Hip Adduction','Copenhagen Plank',
+    'Standing Calf Raise','Seated Calf Raise','Leg Press Calf Raise','Donkey Calf Raise','Single-Leg Calf Raise','Smith Machine Calf Raise','Tibialis Raise','Seated Tibialis Raise','Toe Raise',
+    'Barbell Snatch','Power Snatch','Hang Snatch','Hang Power Snatch','Block Snatch','Muscle Snatch','Snatch Pull','Snatch-Grip High Pull','Clean and Jerk','Power Clean','Hang Power Clean','Hang Clean','Squat Clean','Block Clean','Muscle Clean','Clean Pull','Clean High Pull','Split Jerk','Power Jerk','Jerk Balance','Dumbbell Snatch','Kettlebell Snatch','Kettlebell Clean','Kettlebell Clean and Press','Kettlebell Swing','Turkish Get-Up','Kettlebell Windmill','Kettlebell Goblet Squat','Kettlebell Clean and Squat',
+    'Crunch','Sit-up','Decline Sit-up','Weighted Sit-up','Cable Crunch','Kneeling Cable Crunch','Machine Crunch','Reverse Crunch','Hanging Knee Raise','Hanging Leg Raise','Captain’s Chair Knee Raise','Toes-to-Bar','V-up','Ab Wheel Rollout','Barbell Rollout','Plank','Weighted Plank','RKC Plank','Side Plank','Copenhagen Side Plank','Hollow-Body Hold','Dead Bug','Bird Dog','Pallof Press','Half-Kneeling Pallof Press','Cable Woodchop','High-to-Low Woodchop','Low-to-High Woodchop','Russian Twist','Medicine-Ball Russian Twist','Suitcase Carry',
+    'Sled Push','Sled Drag','Prowler Push','Backward Sled Drag','Yoke Carry','Sandbag Carry','Sandbag Bear-Hug Carry','Atlas Stone Load','Tire Flip','Battle Ropes','Medicine-Ball Slam','Box Jump','Broad Jump','Burpee','Jump Rope','Rowing Machine','Air Bike','Assault Bike','Ski Erg','Elliptical','Treadmill Incline Walk',
+    'Band Pull-Apart','Band Face Pull','Band External Rotation','Cable External Rotation','Side-Lying External Rotation','Prone Y Raise','Prone T Raise','Scapular Push-up','Scapular Wall Slide','Wall Slide','Glute Bridge March','Bodyweight Squat','Bodyweight Reverse Lunge'
+  ];
+  var group=name=>{let x=name.toLowerCase();if(/calf|tibialis|toe raise/.test(x))return 'Calves';if(/hamstring|leg curl|nordic|glute-ham|stiff-leg|romanian deadlift|good morning|slider leg curl|stability-ball leg curl/.test(x))return 'Hamstrings';if(/glute|hip thrust|glute bridge|frog pump|kickback|hip abduction|hip adduction|lateral walk|monster walk|clamshell|pull-through/.test(x))return 'Glutes & hips';if(/snatch|clean|jerk|swing|turkish get-up|windmill|atlas stone|tire flip|sled|prowler|yoke|sandbag|battle ropes|medicine-ball slam|box jump|broad jump|burpee|jump rope|rowing machine|air bike|ski erg|elliptical|treadmill/.test(x))return 'Olympic & conditioning';if(/crunch|sit-up|knee raise|leg raise|toes-to-bar|v-up|rollout|plank|hollow|dead bug|bird dog|pallof|woodchop|russian twist|suitcase carry/.test(x))return 'Core';if(/wrist|pronation|supination|plate pinch|dead hang|farmer carry|grip|towel/.test(x))return 'Forearms & grip';if(/triceps|skull crusher|pushdown|french press|jm press|tate press|bench dip|parallel-bar dip|triceps extension|triceps kickback/.test(x))return 'Triceps';if(/curl|biceps|preacher|spider|concentration|bayesian|zottman|drag curl|21s/.test(x))return 'Biceps';if(/squat|leg press|lunge|split squat|step-up|leg extension|sissy|spanish squat|wall sit|cyclist squat|terminal knee|adduction machine/.test(x))return 'Quads & legs';if(/shoulder|overhead press|push press|push jerk|landmine press|lateral raise|front raise|rear-delt|reverse pec deck|upright row|cuban press|bradford|lu raise|scaption|handstand push|pike push/.test(x))return 'Shoulders';if(/bench|chest|pec|push-up|dip|svend|guillotine/.test(x))return 'Chest';if(/deadlift|row|pulldown|pull-up|chin-up|back extension|hyperextension|shrug|pullover|face pull|lat /.test(x))return 'Back';if(/band|external rotation|prone y|prone t|scapular|wall slide/.test(x))return 'Mobility & rehab';return 'Full body & other'};
+  var baseGroup = group;
+  // Rows, pulldowns and pull-ups are back movements even when the name mentions the chest.
+  group = function (name) { return /\brow\b|pulldown|pull-up|chin-up|pullover/i.test(name) && !/upright row/i.test(name) ? 'Back' : baseGroup(name); };
+  var groups = ['Chest', 'Back', 'Shoulders', 'Biceps', 'Triceps', 'Quads & legs', 'Hamstrings', 'Glutes & hips', 'Calves', 'Core', 'Forearms & grip', 'Olympic & conditioning', 'Mobility & rehab', 'Full body & other'];
+
+  /* ================= State ================= */
+  var app = Object.assign({ name: 'Athlete', goal: 'Build strength', days: 3, equipment: 'Full gym', meals: [], weights: [], activities: [], logs: {}, readiness: 'Ready', build: null }, readJson(KEY.app) || readJson(KEY.old) || {});
+  var logger = readJson(KEY.logger) || {};
+  var research = readJson(KEY.research) || {};
+
+  (function migrate() {
+    ['meals', 'weights', 'activities'].forEach(function (k) { if (!Array.isArray(app[k])) app[k] = []; });
+    if (!app.logs || typeof app.logs !== 'object') app.logs = {};
+    app.meals.forEach(function (m) { var k = R.dateKey(m.date); m.date = k || today(); });
+    app.activities.forEach(function (a) { var k = R.dateKey(a.date); if (k) a.date = k; });
+    if (app.build && typeof app.build !== 'object') app.build = null;
+    if (research.readiness && !app.readinessMigrated) { app.readiness = research.readiness; app.readinessMigrated = true; }
+    if (!research.confirmedFood || typeof research.confirmedFood !== 'object') research.confirmedFood = {};
+    if (!research.blockStart) research.blockStart = today();
+
+    if (!Array.isArray(logger.workouts)) logger.workouts = [];
+    if (!Array.isArray(logger.history)) logger.history = [];
+    if (!logger.sessions || typeof logger.sessions !== 'object') logger.sessions = {};
+    if (!Array.isArray(logger.customExercises)) logger.customExercises = [];
+    if (!logger.restSeconds) logger.restSeconds = 90;
+    if (!logger.workouts.length) {
+      var src = Array.isArray(app.plan) && app.plan.length ? app.plan : (Array.isArray(app.workouts) ? app.workouts : []);
+      logger.workouts = src.map(function (w, i) { return { id: 'w-' + i + '-' + Date.now().toString(36), name: w.name || 'Workout ' + (i + 1), day: w.day || '', type: w.type || 'Strength', minutes: num(w.minutes || w.duration) || 45, exercises: w.exercises || [] }; });
+    }
+    var planNames = (Array.isArray(app.plan) ? app.plan : []).map(function (w) { return String(w.name || '').toLowerCase(); });
+    var customNames = (Array.isArray(app.workouts) ? app.workouts : []).map(function (w) { return String(w.name || '').toLowerCase(); });
+    logger.workouts.forEach(function (w, wi) {
+      if (!w.id) w.id = uid('w');
+      if (!w.source) w.source = customNames.indexOf(String(w.name).toLowerCase()) < 0 && planNames.indexOf(String(w.name).toLowerCase()) >= 0 ? 'build' : 'custom';
+      if (w.day == null) w.day = '';
+      if (!w.minutes) w.minutes = 45;
+      w.exercises = (Array.isArray(w.exercises) ? w.exercises : []).map(function (e, ei) {
+        var name = typeof e === 'string' ? e : (e.name || e.exercise || 'Exercise');
+        var reps = String((e && (e.reps || e.repRange)) || '8-10').replace(/\s*reps?$/i, '').replace('–', '-');
+        return { id: (e && e.id) || ('e-' + wi + '-' + ei + '-' + Date.now().toString(36)), name: name, sets: Math.max(1, num(e && (e.sets || e.setCount)) || 3), reps: reps, weight: String((e && (e.weight != null ? e.weight : e.load)) || '') };
+      });
+    });
+    Object.keys(logger.sessions).forEach(function (k) { delete logger.sessions[k].modal; delete logger.sessions[k].replaceId; });
+    if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
+  })();
+
+  var saveFailed = false;
+  function save() {
+    try {
+      localStorage.setItem(KEY.app, JSON.stringify(app));
+      localStorage.setItem(KEY.logger, JSON.stringify(logger));
+      localStorage.setItem(KEY.research, JSON.stringify(research));
+      saveFailed = false;
+    } catch (_) {
+      if (!saveFailed && !(sync && sync.ready)) toast('Could not save in this browser’s storage.');
+      saveFailed = true;
+    }
+    if (sync && sync.ready) schedulePush();
+  }
+  var saveSoon = debounce(save, 300);
+
+  /* ================= UI-only state (not saved) ================= */
+  var ui = { view: 'today', picker: null, pickerQuery: '', pickerGroup: '', food: { editIndex: null, override: false, base: null, originalName: '' }, foodQuery: '' };
+
+  /* ================= Food helpers ================= */
+  function norm(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
+  function stripPortion(x) { return norm(x).replace(/^\d+(?:\s+\d+)?\s*(kg|g|grams?|ml|cups?|tbsp|tsp|pieces?|pcs?|servings?|scoops?)?\s+/, '').replace(/\s+\d+(?:\s+\d+)?\s*(kg|g|grams?|ml|cups?|tbsp|tsp|pieces?|pcs?|servings?|scoops?)$/, ''); }
+  function matchFood(name) {
+    var nq = stripPortion(name);
+    if (!nq) return null;
+    var exact = foods.find(function (f) { return [norm(f.name)].concat((f.aliases || []).map(norm)).indexOf(nq) >= 0; });
+    if (exact || nq.length < 3) return exact || null;
+    var best = null, bestLength = 0;
+    foods.forEach(function (f) {
+      [norm(f.name)].concat((f.aliases || []).map(norm)).forEach(function (a) {
+        if (a && (a.indexOf(nq) === 0 || nq.indexOf(a) >= 0 && a.length >= 3) && a.length > bestLength) { best = f; bestLength = a.length; }
+      });
+    });
+    return best;
+  }
+  function portionFactor(food, amount, unit) {
+    amount = Number(amount) || 0;
+    var grams = Math.max(1, Number(food.servingGrams) || 100);
+    var measure = unit === 'piece' ? Number(food.gramsPerPiece) || 0 : unit === 'cup' ? Number(food.gramsPerCup) || 150 : unit === 'tbsp' ? Number(food.gramsPerTbsp) || 15 : unit === 'tsp' ? Number(food.gramsPerTsp) || 5 : 0;
+    if (unit === 'g' || unit === 'ml') return amount / grams;
+    if (measure) return amount * measure / grams;
+    return amount; // servings, or pieces for a food without a piece weight
+  }
+  function scaledFood(food, amount, unit) {
+    var k = portionFactor(food, amount, unit);
+    return { kcal: Math.round(food.kcal * k), p: round1(food.p * k), c: round1(food.c * k), f: round1(food.f * k) };
+  }
+  function portionFromName(text, food) {
+    var m = String(text || '').match(/(\d+(?:[.,]\d+)?)\s*(kg|g|grams?|ml|millilit(?:er|re)s?|cups?|tablespoons?|tbsp|teaspoons?|tsp|pieces?|pcs?|servings?|scoops?)\b/i);
+    if (m) {
+      var amount = Number(m[1].replace(',', '.')), raw = m[2].toLowerCase();
+      var unit = /^kg$/.test(raw) ? 'g' : /^g|gram/.test(raw) ? 'g' : /^ml|millilit/.test(raw) ? 'ml' : /^cup/.test(raw) ? 'cup' : /^(tbsp|tablespoon)/.test(raw) ? 'tbsp' : /^(tsp|teaspoon)/.test(raw) ? 'tsp' : /^piece|pcs?/.test(raw) ? 'piece' : 'serving';
+      if (raw === 'kg') amount *= 1000;
+      return { amount: amount, unit: unit, explicit: true };
+    }
+    var lead = String(text || '').match(/^\s*(\d+(?:[.,]\d+)?)\s+/);
+    if (lead && food && (food.defaultUnit === 'piece' || food.defaultUnit === 'serving')) return { amount: Number(lead[1].replace(',', '.')), unit: food.defaultUnit, explicit: true };
+    return food ? { amount: food.defaultAmount || 100, unit: food.defaultUnit || 'g', explicit: false } : null;
+  }
+  window.LIFTLY_FOOD_LOOKUP = function (name) { var f = matchFood(name); return f ? { name: f.name } : null; };
+
+  function todayMeals() { var t = today(); return app.meals.filter(function (m) { return m.date === t; }); }
+  function mealTotals(list) { return list.reduce(function (a, m) { a.kcal += num(m.kcal); a.p += num(m.p); a.c += num(m.c); a.f += num(m.f); return a; }, { kcal: 0, p: 0, c: 0, f: 0 }); }
+
+  /* ================= Targets ================= */
+  function learning() {
+    var b = app.build, prior = b && R.buildValid(b) ? R.buildTargets(b).prior : null;
+    return R.maintenanceLearning(R.datedWeights(app.weights), R.confirmedDays(app.meals, research.confirmedFood), prior);
+  }
+  function targets() {
+    var b = app.build;
+    if (b && R.buildValid(b)) {
+      var l = learning(), t = R.buildTargets(b, l.ready ? l.value : null);
+      t.source = l.ready ? 'learned' : 'build';
+      return t;
+    }
+    return { valid: false, calories: 2100, protein: 145, carbs: 220, fat: 70, source: 'default' };
+  }
+  function targetLabel(t) {
+    return t.source === 'learned' ? 'Estimate · maintenance learned from your log' : t.source === 'build' ? 'Estimate · from your Build setup' : 'Placeholder · save a Build setup for personal targets';
+  }
+
+  /* ================= Workouts ================= */
+  function findWorkout(id) { return (logger.workouts || []).find(function (w) { return w.id === id; }); }
+  function activeWorkout() { return findWorkout(logger.activeId) || logger.workouts[0] || null; }
+  function todaysWorkout() {
+    var wd = weekdayName();
+    return logger.workouts.find(function (w) { return w.day === wd; }) || null;
+  }
+  function blankSet(e, lastWeight) { return { weight: lastWeight != null ? lastWeight : (e.weight || ''), reps: String(R.repRange(e.reps)[1]), rpe: '', type: 'Normal', done: false }; }
+  function lastWeightFor(name) {
+    var n = String(name).toLowerCase();
+    for (var i = 0; i < logger.history.length; i++) {
+      var ex = (logger.history[i].exercises || []).find(function (x) { return String(x.name).toLowerCase() === n; });
+      if (ex) { var done = (ex.sets || []).filter(function (s) { return s.done && !/warm/i.test(s.type || '') && num(s.weight) > 0; }); if (done.length) return String(done[done.length - 1].weight); }
+    }
+    return null;
+  }
+  function session(w) {
+    if (!w) return null;
+    var s = logger.sessions[w.id];
+    if (!s) s = logger.sessions[w.id] = { startedAt: null, sets: {}, notes: {}, restUntil: null, pausedRest: 0 };
+    if (!s.sets) s.sets = {};
+    if (!s.notes) s.notes = {};
+    w.exercises.forEach(function (e) {
+      if (!Array.isArray(s.sets[e.id]) || !s.sets[e.id].length) {
+        var lw = lastWeightFor(e.name);
+        s.sets[e.id] = Array.from({ length: Math.max(1, e.sets || 3) }, function () { return blankSet(e, lw); });
+      }
+    });
+    return s;
+  }
+  function sessionStats(w, s) {
+    var sets = 0, volume = 0;
+    w.exercises.forEach(function (e) { (s.sets[e.id] || []).forEach(function (x) { if (x.done) { sets++; if (!/warm/i.test(x.type || '')) volume += num(x.weight) * num(x.reps); } }); });
+    return { sets: sets, volume: Math.round(volume) };
+  }
+  function previousSet(name, index) {
+    var n = String(name).toLowerCase();
+    for (var i = 0; i < logger.history.length; i++) {
+      var ex = (logger.history[i].exercises || []).find(function (x) { return String(x.name).toLowerCase() === n; });
+      if (ex && ex.sets && ex.sets.length) { var done = ex.sets.filter(function (s) { return s.done; }); return done[index] || done[done.length - 1] || null; }
+    }
+    return null;
+  }
+  function restLeft(s) { return s && s.restUntil ? Math.max(0, Math.ceil((s.restUntil - Date.now()) / 1000)) : 0; }
+  function isCompound(name) { return /squat|deadlift|bench|press|row|pull.?up|chin.?up|lunge|thrust|dip|clean|snatch|jerk/i.test(name); }
+
+  /* ---------- Build split generator ---------- */
+  var SPLITS = {
+    3: [['Full body A', 'fullA'], ['Full body B', 'fullB'], ['Full body C', 'fullC']],
+    4: [['Upper A', 'upperA'], ['Lower A', 'lowerA'], ['Upper B', 'upperB'], ['Lower B', 'lowerB']],
+    5: [['Upper', 'upperA'], ['Lower', 'lowerA'], ['Push', 'push'], ['Pull', 'pull'], ['Legs', 'legs']],
+    6: [['Push A', 'push'], ['Pull A', 'pull'], ['Legs A', 'legs'], ['Push B', 'pushB'], ['Pull B', 'pullB'], ['Legs B', 'legsB']]
+  };
+  var SPLIT_DAYS = { 3: ['Monday', 'Wednesday', 'Friday'], 4: ['Monday', 'Tuesday', 'Thursday', 'Friday'], 5: ['Monday', 'Tuesday', 'Wednesday', 'Friday', 'Saturday'], 6: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] };
+  var POOLS = {
+    fullA: ['Barbell Back Squat', 'Barbell Bench Press', 'Seated Cable Row', 'Romanian Deadlift', 'Dumbbell Lateral Raise', 'Dumbbell Curl', 'Plank'],
+    fullB: ['Conventional Deadlift', 'Standing Barbell Overhead Press', 'Lat Pulldown', 'Bulgarian Split Squat', 'Incline Dumbbell Press', 'Lying Leg Curl', 'Hanging Knee Raise'],
+    fullC: ['Front Squat', 'Incline Barbell Bench Press', 'One-Arm Dumbbell Row', 'Barbell Hip Thrust', 'Face Pull', 'Triceps Pushdown', 'Standing Calf Raise'],
+    upperA: ['Barbell Bench Press', 'Barbell Row', 'Standing Barbell Overhead Press', 'Lat Pulldown', 'Dumbbell Lateral Raise', 'EZ-Bar Curl', 'Triceps Pushdown'],
+    lowerA: ['Barbell Back Squat', 'Romanian Deadlift', 'Leg Press', 'Lying Leg Curl', 'Standing Calf Raise', 'Leg Extension', 'Plank'],
+    upperB: ['Incline Dumbbell Press', 'Pull-up', 'Seated Dumbbell Shoulder Press', 'Seated Cable Row', 'Standing Cable Fly', 'Hammer Curl', 'Overhead Cable Triceps Extension'],
+    lowerB: ['Conventional Deadlift', 'Front Squat', 'Bulgarian Split Squat', 'Seated Leg Curl', 'Barbell Hip Thrust', 'Seated Calf Raise', 'Hanging Leg Raise'],
+    push: ['Barbell Bench Press', 'Standing Barbell Overhead Press', 'Incline Dumbbell Press', 'Dumbbell Lateral Raise', 'Triceps Pushdown', 'Standing Cable Fly', 'Overhead Cable Triceps Extension'],
+    pull: ['Pull-up', 'Barbell Row', 'Lat Pulldown', 'Seated Cable Row', 'Face Pull', 'EZ-Bar Curl', 'Hammer Curl'],
+    legs: ['Barbell Back Squat', 'Romanian Deadlift', 'Leg Press', 'Lying Leg Curl', 'Leg Extension', 'Standing Calf Raise', 'Hanging Leg Raise'],
+    pushB: ['Incline Barbell Bench Press', 'Seated Dumbbell Shoulder Press', 'Machine Chest Press', 'Cable Lateral Raise', 'Rope Triceps Pushdown', 'Pec Deck Fly', 'Dumbbell Overhead Triceps Extension'],
+    pullB: ['Chin-up', 'Chest-Supported Dumbbell Row', 'Single-Arm Lat Pulldown', 'Reverse Pec Deck', 'Barbell Shrug', 'Incline Dumbbell Curl', 'Hammer Curl'],
+    legsB: ['Conventional Deadlift', 'Hack Squat', 'Walking Lunge', 'Seated Leg Curl', 'Barbell Hip Thrust', 'Seated Calf Raise', 'Cable Crunch']
+  };
+  // Gym movement -> [home gym (dumbbells, bench, pull-up bar), bodyweight]
+  var SUBS = {
+    'Barbell Back Squat': ['Goblet Squat', 'Bodyweight Squat'], 'Front Squat': ['Goblet Squat', 'Bodyweight Squat'], 'Hack Squat': ['Dumbbell Squat', 'Bodyweight Squat'], 'Leg Press': ['Dumbbell Split Squat', 'Bodyweight Reverse Lunge'],
+    'Barbell Bench Press': ['Flat Dumbbell Press', 'Push-up'], 'Incline Barbell Bench Press': ['Incline Dumbbell Press', 'Decline Push-up'], 'Incline Dumbbell Press': ['Incline Dumbbell Press', 'Decline Push-up'], 'Machine Chest Press': ['Dumbbell Floor Press', 'Wide Push-up'],
+    'Seated Cable Row': ['One-Arm Dumbbell Row', 'Inverted Row'], 'Barbell Row': ['Dumbbell Row', 'Inverted Row'], 'One-Arm Dumbbell Row': ['One-Arm Dumbbell Row', 'Inverted Row'], 'Chest-Supported Dumbbell Row': ['Chest-Supported Dumbbell Row', 'Inverted Row'],
+    'Romanian Deadlift': ['Dumbbell Romanian Deadlift', 'Single-Leg Romanian Deadlift'], 'Conventional Deadlift': ['Dumbbell Romanian Deadlift', 'Single-Leg Romanian Deadlift'],
+    'Standing Barbell Overhead Press': ['Seated Dumbbell Shoulder Press', 'Pike Push-up'], 'Seated Dumbbell Shoulder Press': ['Seated Dumbbell Shoulder Press', 'Pike Push-up'],
+    'Lat Pulldown': ['Pull-up', 'Inverted Row'], 'Single-Arm Lat Pulldown': ['Chin-up', 'Inverted Row'], 'Pull-up': ['Pull-up', 'Inverted Row'], 'Chin-up': ['Chin-up', 'Inverted Row'],
+    'Dumbbell Lateral Raise': ['Dumbbell Lateral Raise', 'Prone Y Raise'], 'Cable Lateral Raise': ['Dumbbell Lateral Raise', 'Prone Y Raise'], 'Face Pull': ['Dumbbell Rear-Delt Fly', 'Prone T Raise'], 'Reverse Pec Deck': ['Dumbbell Rear-Delt Fly', 'Prone T Raise'],
+    'Dumbbell Curl': ['Dumbbell Curl', 'Inverted Row'], 'EZ-Bar Curl': ['Dumbbell Curl', 'Chin-up'], 'Hammer Curl': ['Hammer Curl', 'Towel Grip Hang'], 'Incline Dumbbell Curl': ['Incline Dumbbell Curl', 'Chin-up'],
+    'Triceps Pushdown': ['Dumbbell Overhead Triceps Extension', 'Diamond Push-up'], 'Rope Triceps Pushdown': ['Dumbbell Triceps Kickback', 'Bench Dip'], 'Overhead Cable Triceps Extension': ['Dumbbell Overhead Triceps Extension', 'Bench Dip'], 'Dumbbell Overhead Triceps Extension': ['Dumbbell Overhead Triceps Extension', 'Bench Dip'],
+    'Standing Cable Fly': ['Dumbbell Fly', 'Wide Push-up'], 'Pec Deck Fly': ['Dumbbell Fly', 'Archer Push-up'],
+    'Bulgarian Split Squat': ['Bulgarian Split Squat', 'Bulgarian Split Squat'], 'Walking Lunge': ['Dumbbell Lunge', 'Reverse Lunge'], 'Leg Extension': ['Goblet Squat', 'Wall Sit'],
+    'Lying Leg Curl': ['Slider Leg Curl', 'Slider Leg Curl'], 'Seated Leg Curl': ['Stability-Ball Leg Curl', 'Glute Bridge March'],
+    'Barbell Hip Thrust': ['Dumbbell Hip Thrust', 'Single-Leg Glute Bridge'], 'Barbell Shrug': ['Dumbbell Shrug', 'Scapular Push-up'],
+    'Standing Calf Raise': ['Single-Leg Calf Raise', 'Single-Leg Calf Raise'], 'Seated Calf Raise': ['Single-Leg Calf Raise', 'Single-Leg Calf Raise'],
+    'Plank': ['Plank', 'Plank'], 'Hanging Knee Raise': ['Hanging Knee Raise', 'Reverse Crunch'], 'Hanging Leg Raise': ['Hanging Leg Raise', 'Dead Bug'], 'Cable Crunch': ['Weighted Sit-up', 'Hollow-Body Hold']
+  };
+  function makeSplit(b) {
+    var n = Math.max(3, Math.min(6, num(b.days) || 3)), len = num(b.sessionLength) || 60;
+    var count = len <= 45 ? 4 : len <= 60 ? 5 : len <= 75 ? 6 : 7;
+    var equipIndex = b.equipment === 'Home gym' ? 0 : b.equipment === 'Bodyweight' ? 1 : -1;
+    var compoundReps = { recomp: '5-8', gain: '6-10', lose: '6-10', fit: '8-12' }[b.goal] || '6-10';
+    var accessoryReps = b.goal === 'fit' ? '10-15' : '10-12';
+    var type = b.goal === 'recomp' ? 'Strength' : b.goal === 'fit' ? 'General fitness' : 'Hypertrophy';
+    var stamp = Date.now().toString(36);
+    return SPLITS[n].map(function (pair, i) {
+      var seen = {};
+      var names = POOLS[pair[1]].map(function (g) { return equipIndex < 0 ? g : ((SUBS[g] || [g, g])[equipIndex]); })
+        .filter(function (x) { if (seen[x]) return false; seen[x] = true; return true; }).slice(0, count);
+      return {
+        id: 'b-' + stamp + '-' + i, name: pair[0], day: SPLIT_DAYS[n][i], type: type, minutes: len, source: 'build',
+        exercises: names.map(function (name, j) {
+          var compound = j < 2 || (isCompound(name) && j < 4);
+          return { id: 'e-' + stamp + '-' + i + '-' + j, name: name, sets: compound && len >= 60 ? 4 : 3, reps: compound ? compoundReps : accessoryReps, weight: '' };
+        })
+      };
+    });
+  }
+
+  /* ================= Rendering ================= */
+  function render() {
+    var a = $('#user-avatar'); if (a) a.textContent = String(app.name || 'A').trim().slice(0, 1).toUpperCase() || 'A';
+    var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
+    var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
+    if (ui.view === 'today') renderToday();
+    else if (ui.view === 'build') renderBuild();
+    else if (ui.view === 'training') renderTraining();
+    else if (ui.view === 'fuel') renderFuel();
+    else if (ui.view === 'progress') renderProgress();
+    else if (ui.view === 'coach') renderCoach();
+    var st = $('#sync-status'); if (st) { st.textContent = syncLabel(); st.dataset.state = sync.status; }
+  }
+  function setView(v) {
+    if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(v) < 0) v = 'today';
+    ui.view = v;
+    $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
+    $$('.app-main .view').forEach(function (el) { el.classList.toggle('active', el.id === 'view-' + v); });
+    render();
+  }
+
+  function readinessButtons() {
+    return '<div class="liftly-readiness"><span>How ready do you feel?</span>' + ['Low energy', 'Ready', 'Feeling great'].map(function (r) {
+      return '<button type="button" data-action="readiness" data-value="' + r + '" class="' + (app.readiness === r ? 'selected' : '') + '" aria-pressed="' + (app.readiness === r) + '">' + r + '</button>';
+    }).join('') + '</div>';
+  }
+  function sparkline(entries, h) {
+    var vals = entries.map(function (w) { return num(w.kg); });
+    if (vals.length < 2) return '<div class="weight-chart-empty">Log weigh-ins on two different days to see a trend.</div>';
+    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo || 1, H = h || 104;
+    var pts = vals.map(function (v, i) { return { x: 16 + i * (268 / (vals.length - 1)), y: H - 14 - ((v - lo) / span) * (H - 42) }; });
+    return '<svg class="weight-sparkline" viewBox="0 0 300 ' + H + '" role="img" aria-label="Bodyweight from ' + lo.toFixed(1) + ' to ' + hi.toFixed(1) + ' kg"><polyline points="' + pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ') + '"></polyline>' + pts.map(function (p) { return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.5"></circle>'; }).join('') + '</svg><div class="chart-caption"><span>' + esc(fmtDate(entries[0].date)) + '</span><span>' + esc(fmtDate(entries[entries.length - 1].date)) + '</span></div>';
+  }
+  function latestWeight() {
+    var dated = R.datedWeights(app.weights);
+    if (dated.length) return dated[dated.length - 1];
+    var last = app.weights[app.weights.length - 1];
+    return last ? { kg: num(last.kg), date: last.date } : null;
+  }
+
+  /* ---------- Today ---------- */
+  function renderToday() {
+    var host = $('#view-today'); if (!host) return;
+    var now = new Date(), hour = now.getHours();
+    var greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    var scheduled = todaysWorkout(), w = scheduled || activeWorkout();
+    var s = w ? session(w) : null, st = w ? sessionStats(w, s) : { sets: 0 };
+    var totalSets = w ? w.exercises.reduce(function (n, e) { return n + (s.sets[e.id] || []).length; }, 0) : 0;
+    var food = mealTotals(todayMeals()), t = targets(), lw = latestWeight();
+    var dated = R.datedWeights(app.weights).slice(-8);
+    var monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+    var doneDays = {};
+    logger.history.forEach(function (h) { var k = R.dateKey(h.date); if (k) doneDays[k] = true; });
+    var week = DAYS.map(function (day, i) {
+      var d = new Date(monday); d.setDate(monday.getDate() + i);
+      var key = R.localDay(d), planned = logger.workouts.filter(function (x) { return x.day === day; });
+      return '<div class="day-cell ' + (key === today() ? 'today' : '') + ' ' + (doneDays[key] ? 'done' : '') + '" title="' + esc(planned.map(function (x) { return x.name; }).join(', ') || 'Rest') + '">' + day.slice(0, 1) + '<b>' + d.getDate() + '</b><small>' + esc(planned.length ? planned[0].name : 'Rest') + '</small></div>';
+    }).join('');
+    var meals = todayMeals().slice(-3).reverse().map(function (m) { return '<div class="activity-row"><span><b>' + esc(m.name) + '</b><small>' + round1(num(m.p)) + ' g protein</small></span><strong>' + Math.round(num(m.kcal)) + ' kcal</strong></div>'; }).join('');
+    var acts = app.activities.slice(-3).reverse().map(function (a) { return '<div class="activity-row"><span><b>' + (a.kind === 'steps' ? 'Steps' : 'Cardio') + '</b><small>' + esc(fmtDate(a.date)) + '</small></span><strong>' + (a.kind === 'steps' ? num(a.value).toLocaleString() + ' steps' : num(a.value) + ' min') + '</strong></div>'; }).join('');
+    var sessionCard = w ? '<div class="dash-card-top"><span class="dash-kicker">' + (scheduled ? 'TODAY’S SESSION · ' + esc(weekdayName().toUpperCase()) : 'NEXT SESSION') + '</span><span class="session-status">' + (st.sets ? 'IN PROGRESS' : 'READY') + '</span></div><h4>' + esc(w.name) + '</h4><p>' + w.exercises.length + ' exercises · ' + num(w.minutes) + ' min' + (w.day ? ' · ' + esc(w.day) : '') + '</p><div class="tm-session-line"><span>Sets logged</span><b>' + String(st.sets).padStart(2, '0') + ' / ' + String(totalSets).padStart(2, '0') + '</b></div><div class="session-progress"><span style="--w:' + (totalSets ? Math.round(st.sets / totalSets * 100) : 0) + '%"></span></div><div class="session-footer"><span></span><div class="dash-actions"><button class="button small lime" type="button" data-action="open-workout" data-id="' + esc(w.id) + '">' + (st.sets ? 'Continue' : 'Start workout') + ' ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div></div>' + exList(w, s)
+      : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
+    host.innerHTML = '<div class="today-dashboard">' +
+      '<header class="today-heading"><div><span class="dash-kicker">YOUR TRAINING SPACE</span><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '.</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · Training, food and bodyweight at a glance.</p></div></header>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Edit split ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
+      '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
+      '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<div class="dash-food-list">' + (meals || '<div class="weight-chart-empty">No food logged today yet.</div>') + '</div><button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
+      '<div class="today-lower-grid"><section class="panel today-weight-card"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lw ? 'latest weigh-in' : 'no weigh-in yet') + '</span></div>' + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
+      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + app.activities.length + ' logged</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form><div class="activity-list">' + (acts || '<div class="weight-chart-empty">Log steps or cardio to start your activity history.</div>') + '</div></section></div>' +
+      '</div>';
+  }
+
+  function exList(w, s) {
+    var items = w.exercises.slice(0, 6).map(function (e, i) {
+      var rows = s.sets[e.id] || [], done = rows.length && rows.every(function (x) { return x.done; });
+      return '<li class="' + (done ? 'done' : '') + '"><span>' + String(i + 1).padStart(2, '0') + '</span><span>' + esc(e.name) + '</span><span>' + rows.length + '×' + esc(e.reps) + '</span></li>';
+    }).join('');
+    return items ? '<ol class="tm-ex-list">' + items + (w.exercises.length > 6 ? '<li class="more">+ ' + (w.exercises.length - 6) + ' more</li>' : '') + '</ol>' : '';
+  }
+  function fuelGauge(food, t) {
+    var pct = t.calories ? food.kcal / t.calories : 0, left = Math.round(t.calories - food.kcal), r = 34, c = 2 * Math.PI * r;
+    var ring = '<div class="tm-ring' + (pct > 1 ? ' over' : '') + '"><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="' + r + '" class="tm-ring-bg"></circle><circle cx="42" cy="42" r="' + r + '" class="tm-ring-fg" stroke-dasharray="' + (c * Math.min(1, pct)).toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 42 42)"></circle></svg><span><b>' + Math.round(pct * 100) + '%</b><small>of target</small></span></div>';
+    return '<div class="tm-fuel" role="img" aria-label="' + Math.round(food.kcal) + ' of ' + t.calories + ' kcal eaten">' + ring + '<div><span class="tm-readout">' + Math.abs(left).toLocaleString() + '</span><span class="tm-unit">kcal ' + (left < 0 ? 'over' : 'left') + ' · ' + Math.round(food.kcal).toLocaleString() + ' eaten · ' + todayMeals().length + ' entries</span><div class="macroline tm-protein"><div class="macro-head"><span>Protein</span><span>' + Math.round(food.p) + ' / ' + t.protein + ' g</span></div><div class="track"><i style="--w:' + Math.min(100, Math.round(food.p / Math.max(1, t.protein) * 100)) + '%"></i></div></div></div></div>';
+  }
+
+  /* ---------- Build ---------- */
+  var LOOKS = [
+    { id: 'event', label: 'Event ready', note: 'A date to peak for', set: { goal: 'lose', pace: 'aggressive', protein: 'extra', eventEnabled: true } },
+    { id: 'lean', label: 'Lean & strong', note: 'Recomposition', set: { goal: 'recomp', pace: 'balanced', protein: 'high' } },
+    { id: 'athletic', label: 'Athletic', note: 'Gradual fat loss', set: { goal: 'lose', pace: 'steady', protein: 'high' } },
+    { id: 'cut', label: 'Cut', note: 'Fat loss first', set: { goal: 'lose', pace: 'balanced', protein: 'extra' } },
+    { id: 'size', label: 'Size', note: 'Muscle gain first', set: { goal: 'gain', pace: 'balanced', protein: 'high' } },
+    { id: 'fit', label: 'Get fit', note: 'Build the habit', set: { goal: 'fit', pace: 'steady', protein: 'moderate' } }
+  ];
+  var OLD_LOOKS = { 'Peak Day': 'event', 'Lean & Toned': 'lean', 'Athletic': 'athletic', 'Shredded': 'cut', 'Bodybuilder': 'size', 'Just Get Fit': 'fit' };
+  function opt(value, label, current) { return '<option value="' + esc(value) + '"' + (String(current) === String(value) ? ' selected' : '') + '>' + esc(label) + '</option>'; }
+  function renderBuild() {
+    var host = $('#view-build'); if (!host) return;
+    var b = app.build || {}, lw = latestWeight();
+    var look = OLD_LOOKS[b.look] || b.look || '';
+    host.innerHTML = '<div class="build-page"><div class="page-title-row build-page-heading"><div><span class="dash-kicker">LIFTLY BUILD</span><h3>Your training and nutrition, mapped out.</h3><p>Enter your stats and schedule. Liftly estimates your targets and generates an editable weekly split.</p></div><span class="build-wordmark">L / BUILD</span></div>' +
+      '<div class="build-layout"><form class="panel build-form" id="build-form" novalidate>' +
+      '<div class="build-section-head"><span class="build-step">01</span><div><h4>Start with your basics</h4><p>Used for the starting calorie and macro estimate (adults 18–80).</p></div></div>' +
+      '<div class="build-fields"><label class="build-field">Your name <small>optional</small><input name="name" maxlength="40" value="' + esc(app.name === 'Athlete' ? '' : app.name) + '" placeholder="Athlete"></label>' +
+      '<label class="build-field">Sex <small>for the energy formula</small><select name="sex" required>' + opt('', 'Choose one', b.sex || '') + opt('female', 'Female', b.sex) + opt('male', 'Male', b.sex) + '</select></label>' +
+      '<label class="build-field">Age <small>18–80</small><input name="age" type="number" inputmode="numeric" min="18" max="80" value="' + esc(b.age || '') + '" required></label>' +
+      '<label class="build-field">Height <small>cm</small><input name="height" type="number" inputmode="decimal" min="130" max="220" step="0.5" value="' + esc(b.height || '') + '" required></label>' +
+      '<label class="build-field">Current weight <small>kg</small><input name="weight" type="number" inputmode="decimal" min="35" max="250" step="0.1" value="' + esc(b.weight || (lw ? lw.kg : '')) + '" required></label>' +
+      '<label class="build-field">Typical steps / day<input name="steps" type="number" inputmode="numeric" min="0" max="50000" step="500" value="' + esc(b.steps != null && b.steps !== '' ? b.steps : 6000) + '"></label>' +
+      '<label class="build-field">Lifting experience<select name="experience">' + opt('new', 'New to lifting', b.experience || 'new') + opt('some', 'Under 1 year', b.experience) + opt('regular', '1–3 years', b.experience) + opt('experienced', '3+ years', b.experience) + '</select></label></div>' +
+      '<div class="build-divider"></div><div class="build-section-head"><span class="build-step">02</span><div><h4>Choose your direction</h4><p>Pick a starting point, then fine-tune any setting.</p></div></div>' +
+      '<div class="build-looks" role="group" aria-label="Starting points">' + LOOKS.map(function (l) { return '<button type="button" class="build-look' + (look === l.id ? ' selected' : '') + '" data-action="look" data-look="' + l.id + '" aria-pressed="' + (look === l.id) + '"><b>' + esc(l.label) + '</b><small>' + esc(l.note) + '</small></button>'; }).join('') + '</div><input type="hidden" name="look" value="' + esc(look) + '">' +
+      '<div class="build-fields"><label class="build-field">Main goal<select name="goal">' + opt('recomp', 'Build strength & recomposition', b.goal || 'recomp') + opt('gain', 'Build muscle', b.goal) + opt('lose', 'Lose body fat', b.goal) + opt('fit', 'Get fitter / maintain', b.goal) + '</select></label>' +
+      '<label class="build-field">Pace<select name="pace">' + opt('steady', 'Steady', b.pace || 'balanced') + opt('balanced', 'Balanced', b.pace || 'balanced') + opt('aggressive', 'Faster', b.pace || 'balanced') + '</select></label>' +
+      '<label class="build-field">Target weight <small>kg · optional</small><input name="targetWeight" type="number" min="35" max="250" step="0.1" placeholder="Optional" value="' + esc(b.targetWeight || '') + '"></label>' +
+      '<label class="build-field">Body-fat estimate <small>% · optional</small><input name="bodyFat" type="number" min="3" max="70" step="0.5" placeholder="Leave blank if unknown" value="' + esc(b.bodyFat || '') + '"></label></div>' +
+      '<label class="build-switch"><input type="checkbox" name="eventEnabled"' + (b.eventEnabled ? ' checked' : '') + '><span class="build-switch-ui"></span><span><b>I’m working toward a date</b><small>Compare your pace with an event or goal date.</small></span></label>' +
+      '<label class="build-field build-date-field">Goal date<input name="eventDate" type="date" value="' + esc(b.eventDate || '') + '"' + (b.eventEnabled ? '' : ' disabled') + '></label>' +
+      '<div class="build-divider"></div><div class="build-section-head"><span class="build-step">03</span><div><h4>Make it fit your week</h4><p>The split is built around the time you actually have.</p></div></div>' +
+      '<div class="build-fields"><label class="build-field">Training days<select name="days">' + [3, 4, 5, 6].map(function (n) { return opt(n, n + ' days a week', b.days || 3); }).join('') + '</select></label>' +
+      '<label class="build-field">Session length<select name="sessionLength">' + [45, 60, 75, 90].map(function (n) { return opt(n, n + ' minutes', b.sessionLength || 60); }).join('') + '</select></label>' +
+      '<label class="build-field">Where you train<select name="equipment">' + ['Full gym', 'Home gym', 'Bodyweight'].map(function (x) { return opt(x, x, b.equipment || app.equipment || 'Full gym'); }).join('') + '</select></label>' +
+      '<label class="build-field">Protein target<select name="protein">' + opt('low', 'Low · 1.2 g/kg', b.protein || 'moderate') + opt('moderate', 'Moderate · 1.5 g/kg', b.protein || 'moderate') + opt('high', 'High · 1.8 g/kg', b.protein || 'moderate') + opt('extra', 'Extra · 2.0 g/kg', b.protein || 'moderate') + '</select></label>' +
+      '<label class="build-field">Daily step goal<select name="stepGoal">' + [5000, 7000, 8000, 10000, 12000, 15000].map(function (n) { return opt(n, n.toLocaleString() + ' steps', b.stepGoal || 8000); }).join('') + '</select></label>' +
+      '<label class="build-field">Flexible meals / week<select name="flexMeals">' + [0, 1, 2, 3].map(function (n) { return opt(n, String(n), b.flexMeals || 0); }).join('') + '</select></label></div>' +
+      '<p class="build-error" id="build-error" role="alert"></p>' +
+      '<button class="button lime build-submit" type="submit">' + (app.build ? 'Save & regenerate my split' : 'Build my Liftly setup') + ' <span>↗</span></button><p class="build-save-note">Saved in this browser on this device. Saving replaces only Build-generated workouts; your own workouts and logged history stay.</p></form>' +
+      '<aside class="build-results-column"><div class="panel build-results" id="build-result" aria-live="polite"></div><div class="panel build-plan-card"><span class="dash-kicker">YOUR TRAINING SPLIT</span><h4>' + (logger.workouts.some(function (w) { return w.source === 'build'; }) ? 'Your split is in Training.' : 'Generated when you save.') + '</h4><p>Saving creates one workout per training day in the Training tab. Rename sessions, change days, swap or reorder exercises, and log sets there.</p><div class="build-plan-points">' + logger.workouts.filter(function (w) { return w.source === 'build'; }).map(function (w) { return '<span>' + esc((w.day || '').slice(0, 3).toUpperCase()) + ' <b>' + esc(w.name) + ' · ' + w.exercises.length + ' exercises</b></span>'; }).join('') + '</div><button type="button" class="button ghost small" data-go="training">Open training ↗</button></div></aside></div></div>';
+    updateBuildResult();
+  }
+  function buildFormData(form) {
+    var f = new FormData(form), o = {};
+    f.forEach(function (v, k) { o[k] = String(v).trim(); });
+    o.eventEnabled = !!form.elements.eventEnabled.checked;
+    ['age', 'height', 'weight', 'steps', 'days', 'sessionLength', 'targetWeight', 'stepGoal', 'flexMeals', 'bodyFat'].forEach(function (k) { o[k] = o[k] === '' || o[k] == null ? '' : Number(o[k]); });
+    o.equipment = o.equipment || 'Full gym';
+    return o;
+  }
+  function updateBuildResult() {
+    var form = $('#build-form'), out = $('#build-result');
+    if (!form || !out) return;
+    var d = buildFormData(form), t = R.buildTargets(d);
+    var date = form.elements.eventDate; if (date) date.disabled = !d.eventEnabled;
+    if (!t.valid) { out.innerHTML = '<div class="build-result-empty"><span class="dash-kicker">YOUR ESTIMATE</span><h4>Your starting point appears here.</h4><p>Enter sex, age (18–80), height (130–220 cm) and weight (35–250 kg) to see a personal estimate.</p></div>'; return; }
+    var tl = R.timeline(d, t);
+    var focus = d.goal === 'lose' ? 'about ' + t.weeklyKg + ' kg/week loss (' + t.weeklyPct + '% bodyweight)' : d.goal === 'gain' ? 'about ' + t.weeklyKg + ' kg/week gain' : d.goal === 'recomp' ? 'slow recomposition near maintenance' : 'maintenance and fitness';
+    var hours = Math.round((num(d.days) || 3) * (num(d.sessionLength) || 60) / 60 * 10) / 10;
+    var effortScore = (num(d.days) || 3) * (num(d.sessionLength) || 60) / 60 + ({ steady: 0, balanced: 1, aggressive: 2.5 }[d.pace] || 0) + Math.max(0, (num(d.stepGoal) - num(d.steps)) / 3000);
+    var effort = effortScore < 4 ? 'Easy' : effortScore < 6 ? 'Moderate' : effortScore < 8 ? 'Hard' : 'Very hard';
+    var tlHtml = '';
+    if (tl) {
+      if (!tl.goalMatches) tlHtml = '<div class="build-result-note">Your target weight is a ' + tl.direction + ' of ' + tl.change + ' kg, but your goal is “' + esc(form.elements.goal.selectedOptions[0].textContent) + '”. Choose a matching goal to get a timeline.</div>';
+      else if (tl.weeks) tlHtml = '<div class="build-result-note">Target ' + num(d.targetWeight).toFixed(1) + ' kg: about ' + tl.weeks + ' weeks at this pace (around ' + esc(fmtDate(tl.eta)) + ', if the estimate holds).</div>';
+      if (tl.requiredKgWeek) tlHtml += '<div class="build-result-note' + (tl.requiredPct > 1 ? ' warn' : '') + '">To reach it by ' + esc(fmtDate(d.eventDate)) + ' needs about ' + tl.requiredKgWeek + ' kg/week (' + tl.requiredPct + '% of bodyweight).' + (tl.requiredPct > 1 ? ' That is faster than about 1%/week, which is hard to sustain and risks muscle loss. Consider a later date or a smaller change.' : ' That is within a commonly recommended range.') + '</div>';
+      if (tl.datePassed) tlHtml += '<div class="build-result-note warn">The goal date is today or in the past.</div>';
+    }
+    out.innerHTML = '<div class="build-result-top"><div><span class="dash-kicker">STARTING ESTIMATE</span><h4>What it takes from you.</h4></div><span class="build-chip">' + esc(effort) + '</span></div>' +
+      '<div class="build-result-grid"><div class="build-stat build-stat-hot"><small>EAT</small><strong>' + t.calories.toLocaleString() + '</strong><span>kcal / day</span></div><div class="build-stat"><small>PROTEIN</small><strong>' + t.protein + '<i>g</i></strong><span>per day</span></div><div class="build-stat"><small>CARBS</small><strong>' + t.carbs + '<i>g</i></strong><span>per day</span></div><div class="build-stat"><small>FAT</small><strong>' + t.fat + '<i>g</i></strong><span>per day</span></div></div>' +
+      '<div class="build-result-details"><div><span>Resting energy (Mifflin–St Jeor)</span><b>' + t.rmr.toLocaleString() + ' kcal</b></div><div><span>Estimated maintenance</span><b>' + t.maintenance.toLocaleString() + ' kcal · ×' + t.factor + ' steps factor</b></div><div><span>Training</span><b>' + esc(d.days) + ' days · ' + esc(d.sessionLength) + ' min · ' + hours + ' h/week</b></div><div><span>Walk</span><b>' + num(d.stepGoal || 8000).toLocaleString() + ' steps/day</b></div><div><span>Focus</span><b>' + esc(focus) + '</b></div>' + (t.leanMass ? '<div><span>Lean mass (from your body-fat estimate)</span><b>≈ ' + t.leanMass + ' kg</b></div>' : '') + (num(d.flexMeals) ? '<div><span>Flexible meals</span><b>' + num(d.flexMeals) + '/week within ' + (t.calories * 7).toLocaleString() + ' kcal weekly</b></div>' : '') + '</div>' + tlHtml +
+      '<p class="build-disclaimer">These are starting estimates for healthy adults, not medical advice. Formula estimates of energy needs can be off by a few hundred kcal for an individual. Compare your logged intake with your weight trend over 2–3 weeks. Once you have 14 confirmed food days and 14 weigh-in days, Food & Fuel recalibrates from your own data.</p><div class="build-sources"><a href="science.html#nutrition">How these are calculated ↗</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/2305711/" target="_blank" rel="noopener">Mifflin–St Jeor ↗</a> · <a href="https://pubmed.ncbi.nlm.nih.gov/28698222/" target="_blank" rel="noopener">Protein meta-analysis ↗</a></div>';
+  }
+  function saveBuild(form, opts) {
+    opts = opts || {};
+    var d = buildFormData(form), t = R.buildTargets(d), err = $('#build-error');
+    if (!t.valid) { if (err) err.textContent = 'Check sex, age (18–80), height (130–220 cm) and weight (35–250 kg).'; return; }
+    var replacing = logger.workouts.filter(function (w) { return w.source === 'build'; });
+    var inProgress = replacing.filter(function (w) { var s = logger.sessions[w.id]; return s && Object.keys(s.sets || {}).some(function (k) { return (s.sets[k] || []).some(function (x) { return x.done; }); }); });
+    if (inProgress.length && !opts.confirmed) { askConfirm('Unfinished logged sets in ' + inProgress.map(function (w) { return w.name; }).join(', ') + ' will be discarded when the split is regenerated. Finished workouts in your history are kept.', 'Regenerate split').then(function (ok) { if (ok) saveBuild(form, { confirmed: true }); }); return; }
+    var name = d.name; delete d.name;
+    app.name = name || app.name || 'Athlete';
+    var isNew = !app.build;
+    app.build = Object.assign({}, d, { savedAt: new Date().toISOString(), targets: { calories: t.calories, protein: t.protein, carbs: t.carbs, fat: t.fat } });
+    app.goal = d.goal === 'gain' ? 'Build muscle' : d.goal === 'lose' ? 'Lose body fat' : d.goal === 'fit' ? 'General fitness' : 'Build strength';
+    app.days = d.days; app.equipment = d.equipment;
+    if (isNew) research.blockStart = today();
+    if (R.datedWeights(app.weights).every(function (w) { return w.date !== today(); })) app.weights.push({ date: today(), kg: d.weight });
+    replacing.forEach(function (w) { delete logger.sessions[w.id]; });
+    var split = makeSplit(d);
+    logger.workouts = split.concat(logger.workouts.filter(function (w) { return w.source !== 'build'; }));
+    logger.activeId = (todaysWorkout() || split[0]).id;
+    save();
+    toast('Build saved · ' + split.length + '-day split added to Training · ' + t.calories.toLocaleString() + ' kcal target');
+    setView('training');
+    scrollToApp();
+  }
+
+  /* ---------- Training ---------- */
+  function cueClass(n) {
+    n = n.toLowerCase();
+    if (/squat|lunge|leg press|step.?up|split squat/.test(n)) return 'motion-squat';
+    if (/deadlift|hinge|good morning|romanian|rdl|hip thrust|back extension/.test(n)) return 'motion-hinge';
+    if (/row|pull.?up|chin.?up|pulldown|pull.?down/.test(n)) return 'motion-pull';
+    if (/curl|triceps|pushdown|push.?down|extension/.test(n)) return 'motion-curl';
+    if (/raise|lateral|fly|flye/.test(n)) return 'motion-raise';
+    if (/press|push.?up|dip|bench/.test(n)) return 'motion-push';
+    return 'motion-basic';
+  }
+  function cueText(n) {
+    n = n.toLowerCase();
+    if (/squat|lunge|leg press|step.?up/.test(n)) return 'Lower under control, keep your balance, then drive through your feet to stand.';
+    if (/deadlift|hinge|good morning|romanian|rdl|hip thrust/.test(n)) return 'Move through your hips with a steady trunk, then return to a tall position.';
+    if (/row|pull.?up|chin.?up|pulldown|pull.?down/.test(n)) return 'Pull your elbows toward your sides, pause briefly, then return with control.';
+    if (/curl|triceps|pushdown|push.?down|extension/.test(n)) return 'Move at the elbow while keeping your upper arm steady.';
+    if (/raise|lateral|fly|flye/.test(n)) return 'Lift smoothly through the shoulder and lower without swinging.';
+    if (/press|push.?up|dip|bench/.test(n)) return 'Lower with control, then press away smoothly while keeping your body stable.';
+    return 'Move through a comfortable range, control both directions, and keep each repetition steady.';
+  }
+  function estimateCard(w) {
+    var block = R.blockInfo(app.goal, research.blockStart);
+    var rows = w.exercises.map(function (e) {
+      var est = R.estimateFor(e, logger.history, app.readiness, block);
+      return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(est.detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' : '—') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : 'needs history') + '</small></div></div>';
+    }).join('');
+    return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
+  }
+  function setRow(e, x, i) {
+    var prev = previousSet(e.name, i);
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    return '<tr class="' + (x.done ? 'hl-row-done' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
+      '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
+      '<td><input class="hl-input" type="number" inputmode="numeric" min="0" step="1" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' reps" data-set-field="reps" ' + a + ' value="' + esc(x.reps) + '" placeholder="reps"></td>' +
+      '<td><input class="hl-input" type="number" inputmode="decimal" min="1" max="10" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' RPE" data-set-field="rpe" ' + a + ' value="' + esc(x.rpe) + '" placeholder="—"></td>' +
+      '<td><select class="hl-select" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' type" data-set-field="type" ' + a + '>' + ['Normal', 'Warm-up', 'Drop', 'Failure'].map(function (t) { return '<option' + (x.type === t ? ' selected' : '') + '>' + t + '</option>'; }).join('') + '</select></td>' +
+      '<td><button type="button" class="hl-check' + (x.done ? ' done' : '') + '" data-action="toggle-set" ' + a + ' aria-pressed="' + !!x.done + '">' + (x.done ? '✓ Done' : 'Log set') + '</button></td>' +
+      '<td><button type="button" class="hl-row-remove" data-action="remove-set" ' + a + ' aria-label="Remove set ' + (i + 1) + '">×</button></td></tr>';
+  }
+  function renderTraining() {
+    var host = $('#view-training'); if (!host) return;
+    var w = activeWorkout();
+    if (!w) {
+      host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>';
+      return;
+    }
+    var s = session(w), st = sessionStats(w, s), rest = restLeft(s);
+    var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
+    var cards = w.exercises.map(function (e, idx) {
+      var rows = s.sets[e.id] || [];
+      return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
+        '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
+        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return setRow(e, x, i); }).join('') + '</tbody></table></div>' +
+        '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
+    }).join('');
+    host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
+      '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
+      weekCard(w) +
+      '<div class="hl-summary"><div class="hl-stat"><small>Workout time</small><strong class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</strong></div><div class="hl-stat"><small>Completed sets</small><strong data-stat="sets">' + st.sets + '</strong></div><div class="hl-stat"><small>Volume (working sets)</small><strong data-stat="volume">' + st.volume.toLocaleString() + ' kg</strong></div><div class="hl-stat"><small>Rest target</small><strong>' + logger.restSeconds + 's</strong></div></div>' +
+      '<div class="hl-rest"><div><span class="hl-rest-label">' + (rest ? 'Rest timer running' : 'Rest timer') + '</span><strong class="hl-rest-countdown" aria-live="off">' + fmtTime(rest || (s.pausedRest ? s.pausedRest / 1000 : 0)) + '</strong></div><div class="hl-rest-controls"><button type="button" class="hl-btn" data-action="rest-add">+15s</button><button type="button" class="hl-btn" data-action="rest-toggle">' + (s.restUntil ? 'Pause' : 'Start') + '</button><button type="button" class="hl-btn" data-action="rest-skip">Skip</button></div></div>' +
+      estimateCard(w) + (cards || '<div class="hl-empty">This workout has no exercises yet. Add one to get started.</div>') +
+      '<div class="hl-actions hl-bottom"><button type="button" class="hl-btn" data-action="add-exercise">＋ Add exercise</button>' + (st.sets || s.startedAt ? '<button type="button" class="hl-btn ghost" data-action="discard-session">Discard session</button>' : '') + '<button type="button" class="hl-btn primary" data-action="finish">Finish workout</button></div>' + historyHtml(5) + '</div>';
+  }
+  function weekCard(w) {
+    var ws = weekStatus(), block = R.blockInfo(app.goal, research.blockStart);
+    var next = ws.next && ws.next.id !== w.id ? '<button type="button" class="hl-btn primary" data-action="open-workout" data-id="' + esc(ws.next.id) + '">Start next: ' + esc(ws.next.name) + ' →</button>' : (ws.next ? '<span class="hl-week-next">Up next: this workout' + (ws.next.day ? ' (' + esc(ws.next.day) + ')' : '') + '</span>' : (ws.planned ? '<span class="hl-week-next">All planned workouts done this week ✓</span>' : ''));
+    return '<section class="hl-week"><div class="hl-week-main"><span class="hl-eyebrow">This week</span><strong>' + ws.done + (ws.planned ? ' / ' + ws.planned : '') + ' <small>workouts</small></strong><div class="session-progress"><span style="--w:' + (ws.planned ? Math.min(100, Math.round(ws.done / ws.planned * 100)) : 0) + '%"></span></div></div><div class="hl-week-goal"><span class="hl-eyebrow">' + esc(block.type) + ' block · week ' + block.week + ' of 4</span><p>' + esc(block.guidance) + '</p></div><div class="hl-week-action">' + next + '</div></section>';
+  }
+  function historyHtml(limit) {
+    var list = logger.history.slice(0, limit || logger.history.length);
+    var row = function (h, i) {
+      return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + '</div>';
+    };
+    if (!list.length) return '<section class="hl-history"><h4>Recent workouts</h4><div class="hl-history-item">Finished workouts appear here.</div></section>';
+    var head = list.slice(0, 10).map(row).join(''), rest = list.slice(10).map(function (h, i) { return row(h, i + 10); }).join('');
+    return '<section class="hl-history"><h4>Recent workouts</h4>' + head + (rest ? '<details class="progress-more"><summary>Show all ' + list.length + ' workouts</summary>' + rest + '</details>' : '') + '</section>';
+  }
+  function refreshTrainingStats() {
+    var w = activeWorkout(), host = $('#view-training'); if (!w || !host) return;
+    var s = session(w), st = sessionStats(w, s);
+    var a = $('[data-stat="sets"]', host), b = $('[data-stat="volume"]', host);
+    if (a) a.textContent = st.sets;
+    if (b) b.textContent = st.volume.toLocaleString() + ' kg';
+  }
+  function finishWorkout() {
+    var w = activeWorkout(); if (!w) return;
+    var s = session(w), st = sessionStats(w, s);
+    if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
+    logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { return Object.assign({}, x); }) }; }) });
+    logger.history = logger.history.slice(0, 300);
+    delete logger.sessions[w.id];
+    save(); renderTraining();
+    toast('Workout saved to your history.');
+  }
+
+  /* ---------- Exercise picker (search filters an array and renders one list only) ---------- */
+  function libraryNames() {
+    var seen = {}, out = [];
+    logger.customExercises.concat(exercises).forEach(function (n) { var k = n.toLowerCase(); if (!seen[k]) { seen[k] = true; out.push(n); } });
+    return out;
+  }
+  var LIB_INDEX = null;
+  function libIndex() {
+    if (!LIB_INDEX || LIB_INDEX.length !== libraryNames().length) LIB_INDEX = libraryNames().map(function (n) { var g = group(n); return { name: n, group: g, hay: (n + ' ' + g).toLowerCase() }; });
+    return LIB_INDEX;
+  }
+  function openPicker(mode, replaceId) {
+    ui.picker = { mode: mode, replaceId: replaceId || null };
+    ui.pickerQuery = ''; ui.pickerGroup = '';
+    var el = $('#exercise-picker');
+    if (!el) { el = document.createElement('div'); el.id = 'exercise-picker'; el.className = 'lp-backdrop'; document.body.appendChild(el); }
+    var w = activeWorkout(), target = replaceId && w ? w.exercises.find(function (e) { return e.id === replaceId; }) : null;
+    el.innerHTML = '<div class="lp-modal" role="dialog" aria-modal="true" aria-labelledby="lp-title"><div class="lp-head"><div><span class="dash-kicker">EXERCISE LIBRARY</span><h3 id="lp-title">' + (mode === 'replace' ? 'Replace ' + esc(target ? target.name : 'exercise') : 'Add to ' + esc(w ? w.name : 'workout')) + '</h3></div><button type="button" class="modal-close" data-action="picker-close" aria-label="Close">×</button></div>' +
+      '<input class="lp-search" type="search" data-picker-search placeholder="Search ' + libraryNames().length + ' exercises or a muscle group" aria-label="Search exercises" autocomplete="off">' +
+      '<div class="lp-chips" role="group" aria-label="Filter by muscle group"><button type="button" class="selected" data-action="picker-group" data-group="">All</button>' + groups.map(function (g) { return '<button type="button" data-action="picker-group" data-group="' + esc(g) + '">' + esc(g) + '</button>'; }).join('') + '</div>' +
+      '<form class="lp-custom" data-form="custom-exercise"><input name="name" maxlength="60" placeholder="Not listed? Name a custom exercise" aria-label="Custom exercise name"><button class="button small" type="submit">Add custom</button></form>' +
+      '<div class="lp-count" aria-live="polite"></div><div class="lp-list"></div></div>';
+    el.classList.add('open');
+    renderPickerList();
+    setTimeout(function () { var i = $('[data-picker-search]', el); if (i) i.focus(); }, 30);
+  }
+  function closePicker() { ui.picker = null; var el = $('#exercise-picker'); if (el) { el.classList.remove('open'); el.innerHTML = ''; } }
+  function renderPickerList() {
+    var el = $('#exercise-picker'); if (!el || !ui.picker) return;
+    var q = ui.pickerQuery.trim().toLowerCase(), g = ui.pickerGroup;
+    var terms = q.split(/\s+/).filter(Boolean);
+    var w = activeWorkout(), inWorkout = {};
+    if (w) w.exercises.forEach(function (e) { inWorkout[e.name.toLowerCase()] = true; });
+    var found = libIndex().filter(function (x) { return (!g || x.group === g) && terms.every(function (t) { return x.hay.indexOf(t) >= 0; }); });
+    var LIMIT = 80, shown = found.slice(0, LIMIT);
+    $('.lp-count', el).textContent = found.length ? (found.length > LIMIT ? 'Showing ' + LIMIT + ' of ' + found.length + ' — keep typing to narrow' : found.length + ' exercise' + (found.length === 1 ? '' : 's')) : '';
+    $('.lp-list', el).innerHTML = shown.map(function (x) {
+      var added = inWorkout[x.name.toLowerCase()] && ui.picker.mode === 'add';
+      return '<div class="lp-item"><span><strong>' + esc(x.name) + '</strong><small>' + esc(x.group) + '</small></span><button type="button" data-action="pick-exercise" data-name="' + esc(x.name) + '">' + (ui.picker.mode === 'replace' ? 'Use' : added ? 'Add again' : 'Add') + '</button></div>';
+    }).join('') || '<p class="lp-empty">No matching exercises. Add it as a custom exercise above.</p>';
+    $$('.lp-chips button', el).forEach(function (b) { b.classList.toggle('selected', b.dataset.group === g); });
+  }
+  var pickerSearch = debounce(function (v) { ui.pickerQuery = v; renderPickerList(); }, 70);
+  function pickExercise(name) {
+    var w = activeWorkout(); if (!w || !name) return;
+    var s = session(w), item = { id: uid('e'), name: name, sets: 3, reps: isCompound(name) ? '6-10' : '10-12', weight: '' };
+    var lw = lastWeightFor(name);
+    if (ui.picker && ui.picker.mode === 'replace') {
+      var i = w.exercises.findIndex(function (e) { return e.id === ui.picker.replaceId; });
+      if (i >= 0) { var old = w.exercises[i]; item.sets = old.sets; item.reps = old.reps; delete s.sets[old.id]; delete s.notes[old.id]; w.exercises[i] = item; }
+      else w.exercises.push(item);
+    } else w.exercises.push(item);
+    s.sets[item.id] = Array.from({ length: item.sets }, function () { return blankSet(item, lw); });
+    closePicker(); save(); renderTraining();
+    toast(name + ' added to ' + w.name + '.');
+    var card = $('[data-ex="' + item.id + '"]'); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  /* ---------- Movement cue overlay (kept from the original illustration) ---------- */
+  function openCue(name) {
+    var o = $('#liftly-exercise-demo'); if (!o) return;
+    $('#led-title', o).textContent = name;
+    $('.led-tip', o).textContent = cueText(name);
+    o.className = 'is-open ' + cueClass(name);
+    var c = $('.led-close', o); if (c) c.focus();
+  }
+  function closeCue() { var o = $('#liftly-exercise-demo'); if (o) o.className = ''; }
+
+  /* ---------- Food & fuel ---------- */
+  function foodChoices(q) {
+    var terms = norm(q).split(' ').filter(Boolean);
+    var list = foods.map(function (f, i) { return { f: f, i: i, hay: norm(f.name + ' ' + (f.aliases || []).join(' ')) }; }).filter(function (x) { return terms.every(function (t) { return x.hay.indexOf(t) >= 0; }); });
+    var shown = list.slice(0, 40);
+    return shown.map(function (x) { return '<div class="food-choice"><span>' + esc(x.f.name) + '<small>' + esc(x.f.detail) + ' · ' + x.f.kcal + ' kcal · ' + x.f.p + ' g protein</small></span><button type="button" data-action="food-pick" data-index="' + x.i + '">Use</button></div>'; }).join('') + (list.length > 40 ? '<div class="empty">' + (list.length - 40) + ' more. Keep typing to narrow.</div>' : '') || '<div class="empty">No foods match. Enter it by name and add macros from the label.</div>';
+  }
+  function bar(label, val, goal, cls) { return '<div class="macroline ' + cls + '"><div class="macro-head"><span>' + label + '</span><span>' + Math.round(val) + ' / ' + goal + ' g</span></div><div class="track"><i style="--w:' + Math.min(100, Math.round(val / Math.max(1, goal) * 100)) + '%"></i></div></div>'; }
+  function renderFuel() {
+    var host = $('#view-fuel'); if (!host) return;
+    var meals = todayMeals(), tt = mealTotals(meals), t = targets(), remaining = t.calories - tt.kcal;
+    var l = learning(), snap = research.confirmedFood[today()];
+    var confirmed = snap && Math.abs(num(snap.kcal) - tt.kcal) < 2 && num(snap.count) === meals.length;
+    var trend = R.weightTrend(R.datedWeights(app.weights));
+    var entries = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); }).map(function (x) {
+      var m = x.m;
+      return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.source === 'ai' ? ' · AI estimate' : m.source === 'edited' ? ' · edited' : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
+    }).join('');
+    var editing = ui.food.editIndex != null;
+    host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Log a food and portion, check the macros, then save.</p></div><span class="date-switch">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
+      '<div class="two-col"><div>' +
+      '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + Math.round(tt.kcal).toLocaleString() + ' eaten · ' + (remaining < 0 ? 'over target' : 'on track') + '</span></div><div class="liftly-food-remaining">' + Math.abs(Math.round(remaining)).toLocaleString() + '<small> kcal ' + (remaining < 0 ? 'over' : 'left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + '<p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
+      '<div class="panel"><div class="panel-head"><h4>Today’s log</h4><span class="panel-meta">' + meals.length + ' entries</span></div>' + (entries || '<div class="empty">Nothing logged yet. Add your first food.</div>') + '</div>' +
+      '<form id="fix-custom-food" class="panel liftly-portion-form' + (editing ? ' is-editing' : '') + '" novalidate><div class="panel-head"><h4>' + (editing ? 'Edit entry' : 'Log a meal') + '</h4><span class="liftly-food-tag">' + (editing ? 'EDITING' : 'PORTION ESTIMATE') + '</span></div>' +
+      '<label class="liftly-food-label">Food name<input name="name" list="liftly-food-name-options" placeholder="e.g. paneer, 150 g rice, 2 eggs" autocomplete="off" required></label><datalist id="liftly-food-name-options">' + foods.map(function (f) { return '<option value="' + esc(f.name) + '">'; }).join('') + '</datalist>' +
+      '<div class="liftly-portion-row"><label class="liftly-food-label">Amount<input name="amount" type="number" min="0.1" step="any" value="100" required></label><label class="liftly-food-label">Unit<select name="unit"><option value="g">grams (g)</option><option value="ml">milliliters (ml)</option><option value="piece">piece</option><option value="cup">cup</option><option value="tbsp">tablespoon</option><option value="tsp">teaspoon</option><option value="serving">serving</option></select></label></div>' +
+      '<div class="liftly-food-estimate" id="fix-food-estimate"><strong>0 kcal</strong><span>0P · 0C · 0F</span></div><div class="liftly-food-match" id="fix-food-match" aria-live="polite">Type a food name and portion to estimate macros.</div>' +
+      '<details class="liftly-manual-macros" open><summary>Macros for this portion <span class="macro-hint">editable</span></summary><p id="fix-macro-source" class="liftly-food-match"></p><div class="liftly-manual-grid"><label>Calories<input name="kcal" type="number" min="0" step="any" placeholder="kcal"></label><label>Protein (g)<input name="p" type="number" min="0" step="any" placeholder="g"></label><label>Carbs (g)<input name="c" type="number" min="0" step="any" placeholder="g"></label><label>Fat (g)<input name="f" type="number" min="0" step="any" placeholder="g"></label></div><button type="button" class="hl-link" data-action="food-reset" hidden>Reset to catalog values</button></details>' +
+      (HOSTED ? '<section class="liftly-ai-box claude-food" aria-label="Estimate with Claude"><div class="liftly-ai-head"><b>Not in the catalog?</b><span>Estimate with Claude</span></div><div class="claude-food-actions"><button class="button small ghost" type="button" data-action="claude-food">Estimate this food</button><label class="button small ghost photo-label">From a photo<input type="file" accept="image/*" data-food-photo hidden></label></div><p id="claude-food-status" aria-live="polite">' + (CLOUD ? 'Uses Claude AI.' : 'Uses Claude through your claude.ai account.') + ' Always check the values before adding.</p></section>'
+        : '<section class="liftly-ai-box" aria-label="Optional on-device AI"><div class="liftly-ai-head"><b>On-device AI estimate</b><span>Free · private · no API</span></div><button class="button small ghost" id="liftly-ai-estimate" type="button">Estimate an unlisted food with AI</button><p id="liftly-ai-status" aria-live="polite">Needs HTTPS + WebGPU. The first use downloads several hundred MB, and later use can work offline. The catalog works without it.</p></section>') +
+      '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form>' +
+      '</div><div>' +
+      '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets that learn from your log</h4><p>Confirmed food days and dated weigh-ins recalibrate maintenance. One day never rewrites it.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
+      '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>confirmed food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
+      '<div class="liftly-research-confirm"><div><strong>' + (confirmed ? 'Today’s log is confirmed' : 'Confirm today’s food log') + '</strong><small>' + Math.round(tt.kcal).toLocaleString() + ' kcal · ' + meals.length + ' entries. Confirm only complete days. Editing an entry un-confirms the day until you confirm again.</small></div><button type="button" class="button small' + (confirmed ? ' ghost' : '') + '" data-action="confirm-food"' + (meals.length ? '' : ' disabled') + '>' + (confirmed ? 'Re-confirm' : 'Confirm today') + '</button></div></section>' +
+      '<div class="panel"><div class="panel-head"><h4>Find a food</h4><span class="panel-meta">' + foods.length + ' foods · offline</span></div><div class="form-row"><input id="fix-food-search" type="search" placeholder="Search foods…" aria-label="Search foods" autocomplete="off" value="' + esc(ui.foodQuery) + '"></div><div id="fix-food-options" class="food-list">' + foodChoices(ui.foodQuery) + '</div>' +
+      '<div class="panel-head" style="margin:18px 0 8px"><h4>Saved meal ideas</h4></div><div class="food-list"><button type="button" class="food-choice" data-action="preset" data-preset="bowl"><span>Breakfast bowl<small>Greek yogurt · oats · banana · 355 kcal</small></span><b>＋</b></button><button type="button" class="food-choice" data-action="preset" data-preset="chicken"><span>Chicken &amp; rice<small>Chicken breast · rice · 393 kcal</small></span><b>＋</b></button></div>' +
+      '<p class="food-note">Values are typical estimates. Brands, recipes, cooking methods and portion weights vary, so use the label for packaged food. <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener noreferrer">USDA FoodData Central ↗</a></p></div>' +
+      '</div></div>';
+    if (editing) fillFoodForm(app.meals[ui.food.editIndex]);
+    else updateFoodEstimate();
+  }
+  function foodForm() { return $('#fix-custom-food'); }
+  function setMacroFields(form, m) { form.elements.kcal.value = m ? m.kcal : ''; form.elements.p.value = m ? m.p : ''; form.elements.c.value = m ? m.c : ''; form.elements.f.value = m ? m.f : ''; }
+  function readMacroFields(form) { var p = num(form.elements.p.value), c = num(form.elements.c.value), f = num(form.elements.f.value), k = form.elements.kcal.value === '' ? Math.round(p * 4 + c * 4 + f * 9) : num(form.elements.kcal.value); return { kcal: Math.round(k), p: round1(p), c: round1(c), f: round1(f) }; }
+  function fillFoodForm(m) {
+    var form = foodForm(); if (!form || !m) return;
+    form.elements.name.value = m.name; form.elements.amount.value = m.amount || 1; form.elements.unit.value = m.unit || 'serving';
+    setMacroFields(form, { kcal: Math.round(num(m.kcal)), p: round1(num(m.p)), c: round1(num(m.c)), f: round1(num(m.f)) });
+    ui.food.base = { amount: num(m.amount) || 1, unit: m.unit || 'serving', macros: { kcal: num(m.kcal), p: num(m.p), c: num(m.c), f: num(m.f) } };
+    ui.food.originalName = m.name; ui.food.override = false;
+    updateFoodEstimate(true);
+  }
+  // Recompute the portion's macros. Typed macro values (override) are never overwritten.
+  function updateFoodEstimate(skipRecalc) {
+    var form = foodForm(); if (!form) return;
+    var name = String(form.elements.name.value || '').trim(), food = matchFood(name);
+    var portion = food ? portionFromName(name, food) : null;
+    var useNamePortion = portion && portion.explicit && form.dataset.amountTouched !== 'true' && ui.food.editIndex == null && !ui.food.base;
+    var amount = useNamePortion ? portion.amount : num(form.elements.amount.value), unit = useNamePortion ? portion.unit : form.elements.unit.value;
+    var hint = $('#fix-food-match', form), src = $('#fix-macro-source', form), reset = $('[data-action="food-reset"]', form), btn = $('#confirm-food-meal', form);
+    var editingSameFood = !!ui.food.base && name === ui.food.originalName;
+    var ai = form.dataset.aiEstimate === 'true';
+    if (!skipRecalc && !ui.food.override && !ai) {
+      if (editingSameFood && unit === ui.food.base.unit && ui.food.base.amount > 0) {
+        var k = amount / ui.food.base.amount, bm = ui.food.base.macros;
+        setMacroFields(form, { kcal: Math.round(bm.kcal * k), p: round1(bm.p * k), c: round1(bm.c * k), f: round1(bm.f * k) });
+      } else if (food) setMacroFields(form, scaledFood(food, amount, unit));
+      else if (form.dataset.autofilled === 'true') setMacroFields(form, null);
+      form.dataset.autofilled = food || editingSameFood ? 'true' : 'false';
+    }
+    var m = readMacroFields(form);
+    $('#fix-food-estimate', form).innerHTML = '<strong>' + m.kcal + ' kcal</strong><span>' + m.p + 'P · ' + m.c + 'C · ' + m.f + 'F</span>';
+    var note = '';
+    if (ai) note = 'On-device AI estimate. Check these values before saving.';
+    else if (ui.food.override) note = 'You edited these values. They will be saved as typed.';
+    else if (editingSameFood) note = unit === ui.food.base.unit ? 'Scaled from the ' + (ui.food.base.label === 'ai' ? 'AI estimate' : 'saved entry') + ' (' + ui.food.base.amount + ' ' + ui.food.base.unit + '). Check the values.' : 'Unit changed. Update the macros for this unit.';
+    else if (food) note = 'Matched “' + food.name + '” · ' + amount + ' ' + unit + (useNamePortion ? ' (read from the name)' : '') + (unit === 'ml' ? ' · ml approximated as grams' : '') + ((unit === 'cup' && !food.gramsPerCup) || (unit === 'tbsp' && !food.gramsPerTbsp) || (unit === 'tsp' && !food.gramsPerTsp) ? ' · household measure uses a typical weight' : '') + (unit === 'piece' && !food.gramsPerPiece ? ' · no piece weight for this food, so 1 piece counts as 1 catalog portion' : '') + '.';
+    else note = name ? 'Not in the catalog. Enter macros for this portion from the label, or try the on-device AI.' : 'Type a food name and portion to estimate macros.';
+    if (hint) hint.textContent = note;
+    if (src) src.textContent = food && !ui.food.override && !editingSameFood ? 'Catalog values scale with the amount. Type over any value to correct it.' : 'Type over any value to correct it.';
+    if (reset) reset.hidden = !(food && (ui.food.override || ai));
+    if (btn) btn.textContent = (ui.food.editIndex != null ? 'Save changes' : 'Add to today') + (name ? ' · ' + m.kcal + ' kcal' : '');
+  }
+  function resetFoodForm() {
+    ui.food = { editIndex: null, override: false, base: null, originalName: '' };
+  }
+  function saveFood(form) {
+    var name = String(form.elements.name.value || '').trim(), food = matchFood(name);
+    var portion = food ? portionFromName(name, food) : null;
+    var amount = num(form.elements.amount.value), unit = form.elements.unit.value;
+    if (portion && portion.explicit && !ui.food.override && ui.food.editIndex == null && !ui.food.base && form.dataset.amountTouched !== 'true') { amount = portion.amount; unit = portion.unit; }
+    var m = readMacroFields(form), notice = $('.food-save-notice', form), hint = $('#fix-food-match', form);
+    if (!name) { if (hint) hint.textContent = 'Enter a food name.'; form.elements.name.focus(); return; }
+    if (!(amount > 0)) { if (hint) hint.textContent = 'Enter a portion amount above 0.'; form.elements.amount.focus(); return; }
+    if (!(m.kcal || m.p || m.c || m.f)) { if (hint) hint.textContent = 'This food is not in the catalog. Add at least calories or one macro below.'; form.elements.kcal.focus(); return; }
+    if (m.kcal > 10000 || m.p > 1000 || m.c > 1500 || m.f > 1000) { if (hint) hint.textContent = 'Those values look too large for one entry. Check the amount and unit.'; return; }
+    var prevSource = ui.food.editIndex != null && app.meals[ui.food.editIndex] ? app.meals[ui.food.editIndex].source : '';
+    var source = form.dataset.aiEstimate === 'true' || (ui.food.base && ui.food.base.label === 'ai' && name === ui.food.originalName && !ui.food.override) ? 'ai' : food && (ui.food.override || prevSource === 'edited') ? 'edited' : food ? 'catalog' : (prevSource === 'ai' && !ui.food.override ? 'ai' : 'manual');
+    var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, date: today(), source: source, food: food ? food.name : undefined };
+    var wasEdit = ui.food.editIndex != null;
+    if (wasEdit && app.meals[ui.food.editIndex]) { entry.date = app.meals[ui.food.editIndex].date || today(); app.meals[ui.food.editIndex] = entry; }
+    else app.meals.push(entry);
+    resetFoodForm(); save(); renderFuel();
+    var t = targets(), left = t.calories - mealTotals(todayMeals()).kcal;
+    var n = $('.food-save-notice'); if (n) n.textContent = (wasEdit ? 'Updated ' : 'Added ') + name + ' · ' + m.kcal + ' kcal · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' kcal left' : Math.round(-left).toLocaleString() + ' kcal over');
+  }
+  function addPreset(kind) {
+    var items = kind === 'bowl' ? [foods[0], foods[1], foods[4]] : [foods[3], foods[5]];
+    var t = items.reduce(function (a, x) { a.kcal += x.kcal; a.p += x.p; a.c += x.c; a.f += x.f; return a; }, { kcal: 0, p: 0, c: 0, f: 0 });
+    app.meals.push({ name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: today(), source: 'preset' });
+    save(); renderFuel(); toast('Added ' + (kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice') + ' · ' + t.kcal + ' kcal');
+  }
+
+  /* ---------- Analytics helpers (all from your own logged data) ---------- */
+  var MAJOR_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Quads & legs', 'Hamstrings', 'Glutes & hips', 'Biceps', 'Triceps'];
+  function daysAgoKey(n) { var d = new Date(); d.setDate(d.getDate() - n); return R.localDay(d); }
+  function mondayKey(offsetWeeks) { var d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * (offsetWeeks || 0)); return R.localDay(d); }
+  function dailyIntake() { var by = {}; app.meals.forEach(function (m) { if (m.date) by[m.date] = (by[m.date] || 0) + num(m.kcal); }); return by; }
+  function workingSets(e) { return (e.sets || []).filter(function (s) { return s.done && !/warm/i.test(s.type || ''); }); }
+  function weeklyMuscleSets() {
+    var from = daysAgoKey(6), counts = {};
+    logger.history.forEach(function (h) {
+      var k = R.dateKey(h.date); if (!k || k < from) return;
+      (h.exercises || []).forEach(function (e) { var n = workingSets(e).length; if (n) { var g = group(e.name); counts[g] = (counts[g] || 0) + n; } });
+    });
+    return counts;
+  }
+  function topSetTrends() {
+    var from = daysAgoKey(83), map = {};
+    logger.history.slice().reverse().forEach(function (h) {
+      var k = R.dateKey(h.date); if (!k || k < from) return;
+      (h.exercises || []).forEach(function (e) {
+        var top = Math.max.apply(null, [0].concat(workingSets(e).map(function (s) { return num(s.weight); })));
+        if (top > 0) (map[e.name] = map[e.name] || []).push({ date: k, top: top });
+      });
+    });
+    return Object.keys(map).map(function (n) {
+      var pts = map[n], first = pts[0].top, last = pts[pts.length - 1].top;
+      return { name: n, pts: pts, first: first, last: last, pct: first ? Math.round((last - first) / first * 100) : 0, count: pts.length };
+    }).sort(function (a, b) { return b.count - a.count || b.last - a.last; }).slice(0, 6);
+  }
+  function weekStatus() {
+    var mon = mondayKey(0), doneThisWeek = logger.history.filter(function (h) { return R.dateKey(h.date) >= mon; });
+    var planned = logger.workouts.filter(function (w) { return w.day; });
+    var doneIds = {}; doneThisWeek.forEach(function (h) { doneIds[h.workoutId || h.name] = true; });
+    var todayIdx = DAYS.indexOf(weekdayName());
+    var pending = planned.filter(function (w) { return !doneIds[w.id] && !doneIds[w.name]; })
+      .sort(function (a, b) { return ((DAYS.indexOf(a.day) - todayIdx + 7) % 7) - ((DAYS.indexOf(b.day) - todayIdx + 7) % 7); });
+    return { done: doneThisWeek.length, planned: planned.length, next: pending[0] || null };
+  }
+  function consistencyGrid() {
+    var start = new Date(mondayKey(11) + 'T12:00:00'), done = {}, firstUse = '';
+    logger.history.forEach(function (h) { var k = R.dateKey(h.date); if (k) { done[k] = (done[k] || 0) + 1; if (!firstUse || k < firstUse) firstUse = k; } });
+    if (app.build && app.build.savedAt) { var b = R.dateKey(app.build.savedAt); if (b && (!firstUse || b < firstUse)) firstUse = b; }
+    var plannedDays = {}; logger.workouts.forEach(function (w) { if (w.day) plannedDays[w.day] = true; });
+    var weeks = [], t = today();
+    for (var w = 0; w < 12; w++) {
+      var cells = [];
+      for (var d = 0; d < 7; d++) {
+        var day = new Date(start); day.setDate(start.getDate() + w * 7 + d);
+        var k = R.localDay(day), state = done[k] ? 'done' : k > t ? 'future' : (plannedDays[DAYS[d]] && firstUse && k >= firstUse && k < t) ? 'miss' : 'rest';
+        cells.push({ key: k, state: state });
+      }
+      weeks.push(cells);
+    }
+    var streak = 0, wi = weeks.length - 1;
+    if (!weeks[wi].some(function (c) { return c.state === 'done'; })) wi--;
+    for (; wi >= 0 && weeks[wi].some(function (c) { return c.state === 'done'; }); wi--) streak++;
+    var thisWeekPlanned = Object.keys(plannedDays).length;
+    return { weeks: weeks, streak: streak, total: logger.history.length, thisWeek: weeks[11].filter(function (c) { return c.state === 'done'; }).length, plannedPerWeek: thisWeekPlanned };
+  }
+  function rollingAverage(points, days) {
+    return points.map(function (p) {
+      var win = points.filter(function (q) { var dd = R.dayCount(p.date, q.date); return dd >= 0 && dd < days; });
+      return { date: p.date, kg: win.reduce(function (s, q) { return s + q.kg; }, 0) / win.length };
+    });
+  }
+  function weightCaloriesChart(range) {
+    var start = daysAgoKey(range - 1), t = today(), span = Math.max(1, R.dayCount(t, start));
+    var weights = R.datedWeights(app.weights), inRange = weights.filter(function (w) { return w.date >= start; });
+    var avg = rollingAverage(weights, 7).filter(function (w) { return w.date >= start; });
+    var intake = dailyIntake(), kdays = Object.keys(intake).filter(function (k) { return k >= start && k <= t && intake[k] > 0; }).sort();
+    var narrow = window.innerWidth < 650, tg = targets(), W = narrow ? 340 : 600, H = narrow ? 210 : 230, L = 38, Rr = 44, top = 14, bottom = 196;
+    var x = function (k) { return L + (R.dayCount(k, start) / span) * (W - L - Rr); };
+    var wv = inRange.map(function (w) { return w.kg; }).concat(avg.map(function (w) { return w.kg; }));
+    var lo = wv.length ? Math.min.apply(null, wv) - 0.4 : 0, hi = wv.length ? Math.max.apply(null, wv) + 0.4 : 1;
+    var yw = function (v) { return top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top - 40); };
+    var kmax = Math.max(tg.calories * 1.15, Math.max.apply(null, [0].concat(kdays.map(function (k) { return intake[k]; }))));
+    var yk = function (v) { return bottom - (v / kmax) * 90; };
+    var barW = Math.max(2, Math.min(14, (W - L - Rr) / (span + 1) * 0.7));
+    var svg = '<svg class="wc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Bodyweight and calories, last ' + range + ' days">' +
+      '<line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yk(tg.calories).toFixed(1) + '" y2="' + yk(tg.calories).toFixed(1) + '"></line>' +
+      '<text class="wc-axis" x="' + (W - Rr + 4) + '" y="' + (yk(tg.calories) + 3).toFixed(1) + '">' + tg.calories + '</text>' +
+      kdays.map(function (k) { return '<rect class="wc-bar" x="' + (x(k) - barW / 2).toFixed(1) + '" y="' + yk(intake[k]).toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + (bottom - yk(intake[k])).toFixed(1) + '"><title>' + fmtDate(k) + ': ' + Math.round(intake[k]) + ' kcal</title></rect>'; }).join('') +
+      (wv.length ? '<text class="wc-axis" x="4" y="' + (yw(hi) + 9).toFixed(1) + '">' + hi.toFixed(1) + '</text><text class="wc-axis" x="4" y="' + (yw(lo)).toFixed(1) + '">' + lo.toFixed(1) + '</text>' : '') +
+      inRange.map(function (w) { return '<circle class="wc-dot" cx="' + x(w.date).toFixed(1) + '" cy="' + yw(w.kg).toFixed(1) + '" r="3"><title>' + fmtDate(w.date) + ': ' + w.kg.toFixed(1) + ' kg</title></circle>'; }).join('') +
+      (avg.length > 1 ? '<polyline class="wc-line" points="' + avg.map(function (w) { return x(w.date).toFixed(1) + ',' + yw(w.kg).toFixed(1); }).join(' ') + '"></polyline>' : '') +
+      '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(start)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">Today</text></svg>';
+    var avgKcal = kdays.length ? Math.round(kdays.reduce(function (s, k) { return s + intake[k]; }, 0) / kdays.length) : null;
+    var change = avg.length > 1 && avg[avg.length - 1].date !== avg[0].date ? avg[avg.length - 1].kg - avg[0].kg : null;
+    return { svg: svg, latestAvg: avg.length ? avg[avg.length - 1].kg : null, change: change, avgKcal: avgKcal, kcalDays: kdays.length, weighIns: inRange.length, empty: !inRange.length && !kdays.length };
+  }
+  function energyBalance() {
+    var t = targets(), l = learning(), b = app.build, prior = b && R.buildValid(b) ? R.buildTargets(b).prior : null;
+    var maint = l.ready ? l.value : prior, intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
+    var days = Object.keys(intake).filter(function (k) { return k >= from && k <= to && intake[k] > 0; });
+    var avg = days.length ? days.reduce(function (s, k) { return s + intake[k]; }, 0) / days.length : null;
+    return { formula: prior, measured: l.ready ? l.value : null, learning: l, maint: maint, avgIntake: avg ? Math.round(avg) : null, loggedDays: days.length, kgWeek: avg && maint ? (avg - maint) * 7 / 7700 : null, target: t };
+  }
+  function miniLine(pts) {
+    if (pts.length < 2) return '';
+    var v = pts.map(function (p) { return p.top; }), lo = Math.min.apply(null, v), hi = Math.max.apply(null, v), sp = hi - lo || 1;
+    return '<svg class="mini-line" viewBox="0 0 80 24" aria-hidden="true"><polyline points="' + v.map(function (y, i) { return (2 + i * 76 / (v.length - 1)).toFixed(1) + ',' + (21 - (y - lo) / sp * 18).toFixed(1); }).join(' ') + '"></polyline></svg>';
+  }
+  function signed(v, d) { return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(d); }
+
+  /* ---------- Progress ---------- */
+  function renderProgress() {
+    var host = $('#view-progress'); if (!host) return;
+    var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), lifts = topSetTrends(), sets = weeklyMuscleSets();
+    var weightRows = app.weights.map(function (w, i) { return { w: w, i: i, k: R.dateKey(w.date) }; }).sort(function (a, b) { return (b.k || '').localeCompare(a.k || ''); }).map(function (x) {
+      return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
+    }).join('');
+    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + (x.a.kind === 'steps' ? num(x.a.value).toLocaleString() + ' steps' : num(x.a.value) + ' min cardio') + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" aria-label="Remove activity">×</button></b></div>'; }).join('');
+    var muscleRows = MAJOR_MUSCLES.concat(Object.keys(sets).filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; })).map(function (g) {
+      var n = sets[g] || 0, low = MAJOR_MUSCLES.indexOf(g) >= 0 && n < 6;
+      return '<div class="muscle-row' + (low ? ' low' : '') + '"><span>' + esc(g) + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(n / 20 * 100)) + '%"></i></div><b>' + n + '</b></div>';
+    }).join('');
+    var anySets = Object.keys(sets).length > 0;
+    var ebLine = eb.maint ? (eb.avgIntake ? 'You ate about <b>' + eb.avgIntake.toLocaleString() + ' kcal</b> on ' + eb.loggedDays + ' logged day' + (eb.loggedDays === 1 ? '' : 's') + ' in the last two weeks (today excluded). At ' + eb.maint.toLocaleString() + ' kcal maintenance that predicts about <b>' + signed(eb.kgWeek, 2) + ' kg/week</b>.' + (eb.loggedDays < 10 ? ' With few logged days, treat this as rough.' : '') : 'Log food on a few full days to see what your current eating predicts.') : 'Save a Build setup to get a maintenance estimate.';
+    host.innerHTML = '<div class="page-title-row"><div><h3>Your progress</h3><p>Built only from what you log: weigh-ins, food, finished workouts and activity.</p></div><div class="range-chips" role="group" aria-label="Chart range">' + [[7, '7D'], [28, '28D'], [90, '90D'], [365, '1Y']].map(function (r) { return '<button type="button" data-action="range" data-range="' + r[0] + '" class="' + (range === r[0] ? 'selected' : '') + '" aria-pressed="' + (range === r[0]) + '">' + r[1] + '</button>'; }).join('') + '</div></div>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT · CALORIES · ' + (range === 365 ? '1Y' : range + 'D') + '</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' +
+      '<div class="fuel-glance"><div><strong>' + (chart.latestAvg ? chart.latestAvg.toFixed(1) : '—') + '<i>kg</i></strong><small>7-day average weight</small></div><div><strong>' + (chart.change == null ? '—' : signed(chart.change, 2)) + '<i>kg</i></strong><small>change over this range</small></div><div><strong>' + (chart.avgKcal ? chart.avgKcal.toLocaleString() : '—') + '</strong><small>avg kcal · ' + chart.kcalDays + ' logged day' + (chart.kcalDays === 1 ? '' : 's') + '</small></div></div>' +
+      (chart.empty ? '<p class="empty">Log weigh-ins and food to see your bodyweight and calories together.</p>' : chart.svg + '<div class="wc-legend"><span class="l-line">7-day average weight</span><span class="l-dot">weigh-in</span><span class="l-bar">daily kcal</span><span class="l-target">kcal target</span></div>') +
+      '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><input name="date" type="date" value="' + today() + '" max="' + today() + '" aria-label="Weigh-in date"><button class="button small" type="submit">＋ Log weight</button></form>' +
+      '<details class="progress-more"><summary>All weigh-ins (' + app.weights.length + ')</summary><div class="progress-list">' + (weightRows || '<p class="empty">No weigh-ins yet.</p>') + '</div></details></section>' +
+      '<div class="two-col"><div>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">MAINTENANCE · ESTIMATE</span><a class="text-link" href="science.html#nutrition">Method ↗</a></div><div class="fuel-glance"><div><strong>' + (eb.formula ? eb.formula.toLocaleString() : '—') + '</strong><small>formula estimate (Build)</small></div><div><strong>' + (eb.measured ? eb.measured.toLocaleString() : '—') + '</strong><small>' + (eb.measured ? 'measured from your log' : 'measured · needs data') + '</small></div><div><strong>' + (eb.measured && eb.formula ? signed(eb.measured - eb.formula, 0) : '—') + '</strong><small>measured vs formula</small></div></div>' +
+      '<p class="progress-note">' + ebLine + '</p><p class="progress-note">' + (eb.measured ? 'Learned from ' + eb.learning.observations.length + ' two-week window' + (eb.learning.observations.length === 1 ? '' : 's') + '. Food & Fuel targets use it.' : 'Measured maintenance unlocks at 14 confirmed food days and 14 weigh-in days spanning two weeks. You have ' + eb.learning.confirmedCount + ' and ' + eb.learning.weighIns + '.') + ' Bodyweight change can’t tell fat, muscle and water apart.</p></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">WORKING SETS PER MUSCLE · LAST 7 DAYS</span></div>' + (anySets ? '<div class="muscle-list">' + muscleRows + '</div>' : '<p class="empty">Finish a workout to see weekly sets per muscle group.</p>') + '<p class="progress-note small">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017 ↗</a>). Groups under 6 sets are flagged as low volume. That threshold is a Liftly default, not a rule.</p></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">STRENGTH · TOP SETS · 12 WEEKS</span><a class="text-link" href="science.html#loads">Method ↗</a></div>' + (lifts.length ? lifts.map(function (x) { var k = R.kalmanStrength(R.exerciseObservations(logger.history, x.name)); return '<div class="lift-row"><span><b>' + esc(x.name) + '</b><small>' + x.count + ' session' + (x.count === 1 ? '' : 's') + (k ? ' · e1RM ≈ ' + Math.round(k * 2) / 2 + ' kg' : '') + '</small></span>' + miniLine(x.pts) + '<strong>' + x.last + ' kg<small class="' + (x.pct > 0 ? 'up' : x.pct < 0 ? 'down' : '') + '">' + (x.count > 1 ? signed(x.pct, 0) + '%' : 'first') + '</small></strong></div>'; }).join('') : '<p class="empty">Finish workouts with logged weights to see top-set trends.</p>') + '</section>' +
+      '</div><div>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">CONSISTENCY · 12 WEEKS</span></div><div class="fuel-glance"><div><strong>' + grid.thisWeek + (grid.plannedPerWeek ? '<i>/' + grid.plannedPerWeek + '</i>' : '') + '</strong><small>workouts this week</small></div><div><strong>' + grid.streak + '</strong><small>week streak</small></div><div><strong>' + grid.total + '</strong><small>workouts finished</small></div></div>' +
+      '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
+      '<section class="panel">' + historyHtml().replace('<section class="hl-history">', '<section class="hl-history progress-history">') + '</section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div><p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div></section>' +
+      '</div></div>';
+  }
+
+  /* ================= In-page confirm dialog (browser confirm() is blocked on the hosted page) ================= */
+  function askConfirm(message, okLabel) {
+    return new Promise(function (resolve) {
+      var el = document.createElement('div');
+      el.className = 'lc-backdrop';
+      el.innerHTML = '<div class="lc-dialog" role="alertdialog" aria-modal="true" aria-labelledby="lc-msg"><p id="lc-msg"></p><div class="lc-actions"><button type="button" class="button ghost small" data-lc="no">Cancel</button><button type="button" class="button lime small" data-lc="yes"></button></div></div>';
+      $('#lc-msg', el).textContent = message;
+      $('[data-lc="yes"]', el).textContent = okLabel || 'Confirm';
+      var prev = document.activeElement;
+      function done(v) { document.removeEventListener('keydown', key, true); el.remove(); if (prev && prev.focus) try { prev.focus({ preventScroll: true }); } catch (_) {} resolve(v); }
+      function key(e) { if (e.key === 'Escape') { e.stopPropagation(); done(false); } }
+      el.addEventListener('click', function (e) { var b = e.target.closest('[data-lc]'); if (b) done(b.dataset.lc === 'yes'); else if (e.target === el) done(false); });
+      document.addEventListener('keydown', key, true);
+      document.body.appendChild(el);
+      $('[data-lc="yes"]', el).focus();
+    });
+  }
+
+  /* ================= Hosted mode: claude.ai sign-in, sync, coach, Claude food estimates ================= */
+  var HOSTED = !!(window.claude && typeof window.claude.use === 'function');
+  var CLOUD = !!window.LIFTLY_CLOUD;            // the standalone Liftly website (accounts via Supabase)
+  var IN_CLAUDE = HOSTED && !CLOUD;             // the claude.ai-hosted page
+  var ACCOUNT = CLOUD ? 'your Liftly account' : 'your claude.ai account';
+  var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, queue: Promise.resolve(), timer: 0, unsub: null };
+  function syncLabel() {
+    return { local: 'Saved on this device', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Synced to your account', unavailable: CLOUD ? 'This device only · not signed in' : 'This device only · sign-in sync unavailable', error: 'Sync problem · saved on this device' }[sync.status] || '';
+  }
+  function setSyncStatus(st) {
+    sync.status = st;
+    var el = $('#sync-status');
+    if (el) { el.textContent = syncLabel(); el.dataset.state = st; }
+  }
+  function monthOf(k) { return /^\d{4}-\d{2}/.test(k || '') ? String(k).slice(0, 7) : 'undated'; }
+  function chunkState() {
+    var docs = {}, core = {}, lg = {};
+    Object.keys(app).forEach(function (k) { if (['meals', 'weights', 'activities'].indexOf(k) < 0) core[k] = app[k]; });
+    Object.keys(logger).forEach(function (k) { if (k !== 'history') lg[k] = logger[k]; });
+    docs.core = core; docs.logger = lg; docs.research = research;
+    function chunk(prefix, list, dateOf) { list.forEach(function (x) { var id = prefix + '-' + monthOf(dateOf(x)); (docs[id] = docs[id] || []).push(x); }); }
+    chunk('meals', app.meals, function (m) { return m.date; });
+    chunk('weights', app.weights, function (w) { return R.dateKey(w.date); });
+    chunk('acts', app.activities, function (a) { return a.date; });
+    chunk('hist', logger.history, function (h) { return R.dateKey(h.date); });
+    var out = {};
+    Object.keys(docs).forEach(function (k) { out[k] = JSON.stringify(docs[k]); });
+    return out;
+  }
+  function hasMeaningfulData() { return app.meals.length || app.weights.length || logger.history.length || app.build || app.activities.length || logger.workouts.some(function (w) { return w.source === 'custom'; }); }
+  function applyRemote(docs) {
+    var core = {}, lg = {}, rs = {}, meals = [], weights = [], acts = [], hist = [];
+    Object.keys(docs).forEach(function (k) {
+      var v; try { v = JSON.parse(docs[k]); } catch (_) { return; }
+      if (k === 'core') core = v || {}; else if (k === 'logger') lg = v || {}; else if (k === 'research') rs = v || {};
+      else if (/^meals-/.test(k)) meals = meals.concat(v || []); else if (/^weights-/.test(k)) weights = weights.concat(v || []);
+      else if (/^acts-/.test(k)) acts = acts.concat(v || []); else if (/^hist-/.test(k)) hist = hist.concat(v || []);
+    });
+    meals.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    weights.sort(function (a, b) { return (R.dateKey(a.date) || '').localeCompare(R.dateKey(b.date) || ''); });
+    acts.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
+    hist.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    app = Object.assign({ name: 'Athlete', goal: 'Build strength', days: 3, equipment: 'Full gym', logs: {}, readiness: 'Ready', build: null }, core, { meals: meals, weights: weights, activities: acts });
+    logger = Object.assign({ workouts: [], sessions: {}, customExercises: [], restSeconds: 90 }, lg, { history: hist });
+    research = Object.assign({ confirmedFood: {} }, rs);
+    if (!research.confirmedFood) research.confirmedFood = {};
+    if (!Array.isArray(logger.workouts)) logger.workouts = [];
+    if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
+    LIB_INDEX = null;
+    try { localStorage.setItem(KEY.app, JSON.stringify(app)); localStorage.setItem(KEY.logger, JSON.stringify(logger)); localStorage.setItem(KEY.research, JSON.stringify(research)); } catch (_) {}
+  }
+  function schedulePush() {
+    if (!sync.ready || !sync.db) return;
+    clearTimeout(sync.timer);
+    setSyncStatus('syncing');
+    sync.timer = setTimeout(pushNow, 900);
+  }
+  function pushNow() {
+    clearTimeout(sync.timer); sync.timer = 0;
+    if (!sync.ready || !sync.db) return Promise.resolve();
+    var docs = chunkState(), col = sync.db.collection(sync.base), jobs = [];
+    Object.keys(docs).forEach(function (k) {
+      if (sync.lastSent[k] === docs[k]) return;
+      sync.lastSent[k] = docs[k];
+      jobs.push(function () { return col.doc(k).set({ key: k, json: docs[k], at: Date.now() }); });
+    });
+    Object.keys(sync.lastSent).forEach(function (k) {
+      if (docs[k] == null) { delete sync.lastSent[k]; jobs.push(function () { return col.doc(k).delete(); }); }
+    });
+    if (!jobs.length) { setSyncStatus('synced'); return Promise.resolve(); }
+    sync.queue = sync.queue.then(function () {
+      return jobs.reduce(function (p, job) { return p.then(job); }, Promise.resolve());
+    }).then(function () { saveBase(); if (!sync.timer) setSyncStatus('synced'); }, function (err) {
+      console.warn('Liftly sync write failed', err);
+      Object.keys(docs).forEach(function (k) { if (sync.lastSent[k] === docs[k]) delete sync.lastSent[k]; });
+      setSyncStatus('error');
+      clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000);
+    });
+    return sync.queue;
+  }
+  // Three-way merge per chunk: local (this device), remote (account), base (last version this device synced).
+  function isList(k) { return /^(meals|weights|acts|hist)-/.test(k); }
+  function countItems(str) { var m = {}; try { (JSON.parse(str || '[]') || []).forEach(function (x) { var j = JSON.stringify(x); m[j] = (m[j] || 0) + 1; }); } catch (_) {} return m; }
+  function mergeList(L, Rm, B) {
+    var l = countItems(L), r = countItems(Rm), b = countItems(B), out = [];
+    Object.keys(Object.assign({}, l, r, b)).forEach(function (j) {
+      var nl = l[j] || 0, nr = r[j] || 0, nb = b[j] || 0;
+      // keep remote count, add what this device added, drop what this device deleted
+      var n = Math.max(0, nr + Math.max(0, nl - nb) - Math.max(0, nb - nl));
+      for (var i = 0; i < n; i++) out.push(JSON.parse(j));
+    });
+    return JSON.stringify(out);
+  }
+  function mergeDocs(local, remote, base) {
+    var out = {};
+    Object.keys(Object.assign({}, local, remote, base)).forEach(function (k) {
+      var L = local[k], Rm = remote[k], B = base ? base[k] : undefined, v;
+      if (L === Rm) v = L;
+      else if (base && L === B) v = Rm;            // only the account changed
+      else if (base && Rm === B) v = L;            // only this device changed
+      else if (isList(k)) v = mergeList(L, Rm, B); // both changed: combine entries
+      else v = base ? (L != null ? L : Rm) : (Rm != null ? Rm : L);
+      if (v != null && !(isList(k) && v === '[]')) out[k] = v;
+    });
+    return out;
+  }
+  function baseKey() { return 'liftly-sync-base:' + sync.base; }
+  function saveBase() { try { localStorage.setItem(baseKey(), JSON.stringify(sync.lastSent)); } catch (_) {} }
+  function readBase() { try { return JSON.parse(localStorage.getItem(baseKey()) || 'null'); } catch (_) { return null; } }
+  function sameDocs(a, b) { var ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(function (k) { return a[k] === b[k]; }); }
+  function startSync() {
+    if (!HOSTED) return;
+    var settled = false;
+    var fallback = setTimeout(function () { if (!settled) setSyncStatus('unavailable'); }, 12000);
+    Promise.all([window.claude.use('db'), window.claude.use('user')]).then(function (r) {
+      var db = r[0], user = r[1];
+      if (!db || !user) { settled = true; clearTimeout(fallback); setSyncStatus('unavailable'); return; }
+      return user.id().then(function (id) {
+        if (!id) throw new Error('No user id');
+        sync.db = db; sync.base = 'data/users/' + id;
+        sync.unsub = db.collection(sync.base).onSnapshot(function (snap) {
+          if (snap.metadata && snap.metadata.fromCache && !snap.docs.length) return; // not known yet
+          if (snap.metadata && snap.metadata.hasPendingWrites) return;               // echo of our own write
+          var remote = {};
+          snap.docs.forEach(function (d) { var v = d.data() || {}; var k = v.key || d.id; if (k && typeof v.json === 'string') remote[k] = v.json; });
+          var first = !sync.ready;
+          if (first) { settled = true; clearTimeout(fallback); }
+          var base = first ? readBase() : sync.lastSent;
+          if (!first && sameDocs(remote, sync.lastSent)) { if (!sync.timer) setSyncStatus('synced'); return; }
+          var local = chunkState(), merged = mergeDocs(local, remote, base);
+          sync.lastSent = remote; sync.ready = true; saveBase();
+          if (!sameDocs(merged, local)) {
+            applyRemote(merged);
+            var a = document.activeElement;
+            if (a && a.matches && a.matches('input, textarea, select') && a.closest('.app-main')) sync.pendingRender = true; else render();
+          }
+          if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
+          else setSyncStatus('synced');
+        }, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); setSyncStatus('error'); });
+      });
+    }).catch(function (err) { console.warn('Liftly sync unavailable', err); settled = true; clearTimeout(fallback); setSyncStatus('unavailable'); });
+  }
+  // Send anything pending when the page is hidden or closed.
+  document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sync.timer) pushNow(); });
+  window.addEventListener('pagehide', function () { if (sync.timer) pushNow(); });
+  document.addEventListener('focusout', function () { if (sync.pendingRender) setTimeout(function () { var a = document.activeElement; if (!(a && a.matches && a.matches('input, textarea, select'))) { sync.pendingRender = false; render(); } }, 50); });
+
+  /* ---------- Backup export / import (moves data between the local app and the online one) ---------- */
+  function backupJson() { return JSON.stringify({ liftlyBackup: 1, exportedAt: new Date().toISOString(), app: app, logger: logger, research: research }); }
+  function exportBackup() {
+    var json = backupJson(), name = 'liftly-backup-' + today() + '.json';
+    if (!IN_CLAUDE) {
+      try { var url = URL.createObjectURL(new Blob([json], { type: 'application/json' })); var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(function () { URL.revokeObjectURL(url); }, 2000); toast('Backup downloaded: ' + name); return; } catch (_) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(json).then(function () { toast('Backup copied. Paste it into a text file to keep it.'); }, function () { toast('Could not copy the backup here.'); });
+    else toast('Could not export here.');
+  }
+  function importBackup(file) {
+    var reader = new FileReader();
+    reader.onload = function () {
+      var data; try { data = JSON.parse(String(reader.result)); } catch (_) { toast('That file is not a Liftly backup.'); return; }
+      if (!data || data.liftlyBackup !== 1 || typeof data.app !== 'object' || typeof data.logger !== 'object') { toast('That file is not a Liftly backup.'); return; }
+      var n = { meals: (data.app.meals || []).length, w: (data.app.weights || []).length, h: (data.logger.history || []).length };
+      askConfirm('Replace the data here with this backup from ' + (fmtDate(R.dateKey(data.exportedAt)) || 'an earlier date') + '? It has ' + n.meals + ' food entries, ' + n.w + ' weigh-ins and ' + n.h + ' finished workouts. What is here now will be overwritten' + (sync.ready ? ' on every device signed in to this account.' : '.'), 'Replace with backup').then(function (ok) {
+        if (!ok) return;
+        applyRemote({ core: JSON.stringify(Object.assign({}, data.app, { meals: undefined, weights: undefined, activities: undefined })), logger: JSON.stringify(Object.assign({}, data.logger, { history: undefined })), research: JSON.stringify(data.research || {}), 'meals-import': JSON.stringify(data.app.meals || []), 'weights-import': JSON.stringify(data.app.weights || []), 'acts-import': JSON.stringify(data.app.activities || []), 'hist-import': JSON.stringify(data.logger.history || []) });
+        save(); if (sync.ready) pushNow(); render();
+        toast('Backup restored.');
+      });
+    };
+    reader.readAsText(file);
+  }
+
+  /* ---------- Coach ---------- */
+  var coach = { sample: null, checked: false, busy: false, abort: null, streaming: '' };
+  function coachAvailable() {
+    if (!HOSTED) return Promise.resolve(null);
+    if (coach.checked) return Promise.resolve(coach.sample);
+    return window.claude.use('sample').then(function (s) { coach.sample = s || null; coach.checked = true; return coach.sample; }, function () { coach.checked = true; return null; });
+  }
+  function insights() {
+    var out = [], t = targets(), intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
+    var days = app.meals.filter(function (m) { return m.date >= from && m.date <= to; });
+    var byDay = {}; days.forEach(function (m) { byDay[m.date] = byDay[m.date] || { p: 0, kcal: 0 }; byDay[m.date].p += num(m.p); byDay[m.date].kcal += num(m.kcal); });
+    var dk = Object.keys(byDay);
+    if (!app.build) out.push({ level: 'todo', text: 'Save a Build setup so targets and the split are personal.' });
+    if (dk.length < 7) out.push({ level: 'todo', text: 'Food is logged on ' + dk.length + ' of the last 14 days. Full days make every estimate better.' });
+    else {
+      var pAvg = dk.reduce(function (s, k) { return s + byDay[k].p; }, 0) / dk.length;
+      var hit = dk.filter(function (k) { return byDay[k].p >= t.protein * 0.9; }).length;
+      out.push({ level: pAvg < t.protein * 0.85 ? 'warn' : 'good', text: 'Protein averages ' + Math.round(pAvg) + ' g against a ' + t.protein + ' g target (within 10% on ' + hit + ' of ' + dk.length + ' logged days).' });
+    }
+    var trend = R.weightTrend(R.datedWeights(app.weights).filter(function (w) { return w.date >= daysAgoKey(28); })), lw = latestWeight();
+    if (trend != null && lw) {
+      var pct = trend * 7 / num(lw.kg) * 100, goal = app.build && app.build.goal;
+      var msg = 'Weight trend over 4 weeks: ' + signed(trend * 7, 2) + ' kg/week (' + signed(pct, 2) + '% of bodyweight).';
+      var lvl = 'good';
+      if (goal === 'lose' && pct > -0.1) { lvl = 'warn'; msg += ' That is flat for a fat-loss goal.'; }
+      if (goal === 'lose' && pct < -1) { lvl = 'warn'; msg += ' That is faster than about 1%/week.'; }
+      if (goal === 'gain' && pct < 0.05) { lvl = 'warn'; msg += ' That is flat for a muscle-gain goal.'; }
+      out.push({ level: lvl, text: msg });
+    } else out.push({ level: 'todo', text: 'Weigh in on several different days to see a reliable trend.' });
+    var sets = weeklyMuscleSets(), trained = Object.keys(sets).length;
+    if (trained) {
+      var low = MAJOR_MUSCLES.filter(function (g) { return (sets[g] || 0) < 6; });
+      out.push({ level: low.length > 3 ? 'warn' : low.length ? 'todo' : 'good', text: low.length ? 'Under 6 working sets this week: ' + low.join(', ') + '.' : 'Every major muscle group got 6+ working sets this week.' });
+    }
+    var lifts = topSetTrends().filter(function (x) { return x.count >= 3; });
+    var down = lifts.filter(function (x) { return x.pct < 0; });
+    if (lifts.length) out.push({ level: down.length >= Math.ceil(lifts.length / 2) ? 'warn' : 'good', text: lifts.length - down.length + ' of ' + lifts.length + ' tracked lifts are level or up over 12 weeks' + (down.length ? '. Down: ' + down.map(function (x) { return x.name + ' ' + x.pct + '%'; }).join(', ') : '') + '.' });
+    var block = R.blockInfo(app.goal, research.blockStart);
+    if (block.deload) out.push({ level: 'todo', text: 'This is a deload week: lighter loads and fewer sets, by design.' });
+    var ws = weekStatus();
+    if (ws.planned) out.push({ level: ws.done >= ws.planned ? 'good' : 'todo', text: ws.done + ' of ' + ws.planned + ' planned workouts done this week' + (ws.next ? '. Next up: ' + ws.next.name + (ws.next.day ? ' (' + ws.next.day + ')' : '') + '.' : '.') });
+    void intake; void to;
+    return out;
+  }
+  function coachContext() {
+    var t = targets(), b = app.build || {}, eb = energyBalance(), lw = latestWeight();
+    var w28 = R.datedWeights(app.weights).filter(function (w) { return w.date >= daysAgoKey(28); }).map(function (w) { return w.date + ' ' + w.kg; });
+    var intake = {}; app.meals.filter(function (m) { return m.date >= daysAgoKey(14); }).forEach(function (m) { intake[m.date] = intake[m.date] || { kcal: 0, p: 0 }; intake[m.date].kcal += num(m.kcal); intake[m.date].p += num(m.p); });
+    var sessions = logger.history.slice(0, 10).map(function (h) { return R.dateKey(h.date) + ' ' + h.name + ': ' + (h.exercises || []).map(function (e) { var ws = workingSets(e); return e.name + ' ' + ws.map(function (s) { return num(s.weight) + 'x' + num(s.reps) + (s.rpe ? '@' + s.rpe : ''); }).join(','); }).filter(function (x) { return !/ $/.test(x); }).join('; '); });
+    var lines = [
+      'Date: ' + today() + ' (' + weekdayName() + ')',
+      'Profile: ' + (R.buildValid(b) ? b.sex + ', ' + b.age + ' y, ' + b.height + ' cm, goal ' + b.goal + ' (' + (b.pace || 'balanced') + '), target weight ' + (b.targetWeight || 'none') + (b.eventEnabled && b.eventDate ? ' by ' + b.eventDate : '') + ', ' + b.days + ' days x ' + b.sessionLength + ' min, ' + b.equipment + ', experience ' + (b.experience || 'unknown') + ', protein preference ' + (b.protein || 'moderate') : 'no Build setup saved'),
+      'Targets (' + t.source + '): ' + t.calories + ' kcal, protein ' + t.protein + ' g, carbs ' + t.carbs + ' g, fat ' + t.fat + ' g. Calorie floor in app: ' + (b.sex === 'female' ? 1200 : 1500) + ' kcal.',
+      'Maintenance: formula ' + (eb.formula || 'n/a') + ' kcal; measured from log ' + (eb.measured || 'not yet (' + eb.learning.confirmedCount + '/14 confirmed food days, ' + eb.learning.weighIns + '/14 weigh-in days)'),
+      'Latest weight: ' + (lw ? num(lw.kg).toFixed(1) + ' kg' : 'none') + '. Weigh-ins last 28 days: ' + (w28.join(', ') || 'none'),
+      'Food last 14 days (kcal/protein g): ' + (Object.keys(intake).sort().map(function (k) { return k + ' ' + Math.round(intake[k].kcal) + '/' + Math.round(intake[k].p); }).join(', ') || 'none logged'),
+      'Training block: ' + R.blockInfo(app.goal, research.blockStart).type + ' week ' + R.blockInfo(app.goal, research.blockStart).week + ' of 4. Readiness today: ' + app.readiness + '.',
+      'Split: ' + (logger.workouts.map(function (w) { return (w.day || 'any day') + ' ' + w.name + ' [' + w.exercises.map(function (e) { return e.name + ' ' + e.sets + 'x' + e.reps; }).join(', ') + ']'; }).join(' | ') || 'none'),
+      'Working sets per muscle, last 7 days: ' + (JSON.stringify(weeklyMuscleSets()) || '{}'),
+      'Top-set trends 12 weeks: ' + (topSetTrends().map(function (x) { return x.name + ' ' + x.first + '→' + x.last + ' kg (' + x.count + ' sessions)'; }).join('; ') || 'none'),
+      'Recent sessions (weight x reps @RPE): ' + (sessions.join(' || ') || 'none'),
+      'Steps/cardio last 7 days: ' + (app.activities.filter(function (a) { return a.date >= daysAgoKey(6); }).map(function (a) { return a.date + ' ' + a.kind + ' ' + a.value; }).join(', ') || 'none'),
+      'App checks: ' + insights().map(function (i) { return i.text; }).join(' ')
+    ];
+    return lines.join('\n');
+  }
+  var COACH_RULES = 'You are Liftly Coach, a strength-training and nutrition coach inside the Liftly app. Answer using ONLY the user data below; quote their real numbers. If the data is too thin to answer, say exactly what to log. Calorie and maintenance figures are estimates, so say so when it matters. Never suggest eating below the app calorie floor or losing more than about 1% of bodyweight per week. Do not diagnose; for pain, injury, illness, disordered eating or medication questions, suggest a qualified professional. Be direct and warm. Keep answers under 170 words unless asked for more. Plain text: short paragraphs, "- " bullets, **bold** sparingly, no headings or tables. When useful, end with up to 3 concrete actions for this week.';
+  function coachHtml(text) {
+    var lines = esc(text).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').split('\n'), out = '', inList = false;
+    lines.forEach(function (l) {
+      var m = l.match(/^\s*(?:[-•*]|\d+\.)\s+(.*)$/);
+      if (m) { if (!inList) { out += '<ul>'; inList = true; } out += '<li>' + m[1] + '</li>'; return; }
+      if (inList) { out += '</ul>'; inList = false; }
+      if (l.trim()) out += '<p>' + l + '</p>';
+    });
+    if (inList) out += '</ul>';
+    return out;
+  }
+  function renderCoach() {
+    var host = $('#view-coach'); if (!host) return;
+    var chat = Array.isArray(app.coachChat) ? app.coachChat : [];
+    var list = insights();
+    host.innerHTML = '<div class="page-title-row"><div><h3>Coach</h3><p>A check-in built from your own logs.</p></div></div>' +
+      '<div class="two-col coach-layout"><div>' +
+      '<section class="panel coach-panel"><div class="dash-card-top"><span class="dash-kicker">ASK LIFTLY COACH</span>' + (chat.length ? '<button type="button" class="text-link" data-action="coach-clear">Clear chat</button>' : '') + '</div>' +
+      '<div class="coach-log" id="coach-log" aria-live="polite">' + (chat.length ? chat.map(function (m) { return '<div class="cbubble ' + (m.role === 'user' ? 'me' : 'coach') + '">' + (m.role === 'user' ? '<p>' + esc(m.text) + '</p>' : coachHtml(m.text)) + '</div>'; }).join('') : '<div class="coach-empty"><b>Ask about your training, food or progress.</b><p>The coach reads your targets, food, weigh-ins, sets and lifts, and answers with your numbers.</p></div>') + '</div>' +
+      '<div class="coach-chips">' + ['Brief me on today', 'Why am I plateauing?', 'Should I deload?', 'Should I adjust my calories?', 'Am I eating enough protein?', 'What should I change in my split?'].map(function (q) { return '<button type="button" data-action="coach-ask" data-q="' + esc(q) + '">' + esc(q) + '</button>'; }).join('') + '</div>' +
+      '<form class="coach-form" data-form="coach"><textarea name="q" rows="2" maxlength="600" placeholder="Ask your coach…" aria-label="Message your coach"></textarea><button class="button lime small" type="submit">Send</button></form>' +
+      '<p class="coach-status" id="coach-status">' + (HOSTED ? (CLOUD ? 'Uses Claude AI. A summary of your logs is sent with each question' + (window.LIFTLY_CLOUD_CONFIG && window.LIFTLY_CLOUD_CONFIG.aiDailyLimit ? ' (up to ' + window.LIFTLY_CLOUD_CONFIG.aiDailyLimit + ' AI requests a day)' : '') + '. Advice, not medical care.' : 'Uses Claude through your claude.ai account. Your data summary is sent with each question. Advice, not medical care.') : 'The written coach works in the online version of Liftly. The checks on the right work here.') + '</p></section>' +
+      '</div><div>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">TODAY’S CHECKS</span></div><div class="insight-list">' + list.map(function (i) { return '<div class="insight ' + i.level + '"><i aria-hidden="true"></i><span>' + esc(i.text) + '</span></div>'; }).join('') + '</div><p class="progress-note small">Rule-based checks from your logs, the same numbers the coach sees.</p></section>' +
+      '</div></div>';
+    var log = $('#coach-log'); if (log) log.scrollTop = log.scrollHeight;
+    coachAvailable().then(function (s) {
+      var form = $('#view-coach .coach-form'), st = $('#coach-status');
+      if (!s) { if (form) $$('textarea, button', form).forEach(function (x) { x.disabled = true; }); $$('#view-coach [data-action="coach-ask"]').forEach(function (b) { b.disabled = true; }); if (HOSTED && st) st.textContent = CLOUD ? ((window.LiftlyCloud && window.LiftlyCloud.signedIn()) ? 'The coach isn’t switched on for this site yet. The checks on the right still work.' : 'Sign in to use the coach. The checks on the right still work.') : 'Asking Claude isn’t available in this view. The checks on the right still work.'; }
+    });
+  }
+  function askCoach(question) {
+    question = String(question || '').trim();
+    if (!question || coach.busy) return;
+    coachAvailable().then(function (s) {
+      if (!s) { toast('The coach needs the online version of Liftly.'); return; }
+      if (!Array.isArray(app.coachChat)) app.coachChat = [];
+      app.coachChat.push({ role: 'user', text: question, at: Date.now() });
+      app.coachChat = app.coachChat.slice(-40);
+      save(); renderCoach();
+      coach.busy = true;
+      var log = $('#coach-log'), bubble = document.createElement('div');
+      bubble.className = 'cbubble coach pending'; bubble.innerHTML = '<p>Reading your logs…</p>';
+      if (log) { var empty = $('.coach-empty', log); if (empty) empty.remove(); log.appendChild(bubble); log.scrollTop = log.scrollHeight; }
+      var recent = app.coachChat.slice(-9, -1).map(function (m) { return (m.role === 'user' ? 'User: ' : 'Coach: ') + m.text; }).join('\n');
+      var input = COACH_RULES + '\n\n<user_data>\n' + coachContext() + '\n</user_data>\n' + (recent ? '\n<conversation_so_far>\n' + recent + '\n</conversation_so_far>\n' : '') + '\nUser question: ' + question;
+      coach.abort = new AbortController();
+      s(input, { modelTier: 'default', cache: false, signal: coach.abort.signal, onText: function (p) { if (p && p.text && p.text !== 'Thinking...') { bubble.classList.remove('pending'); bubble.innerHTML = coachHtml(p.text); if (log) log.scrollTop = log.scrollHeight; } } })
+        .then(function (res) {
+          var text = String(res && res.text || '').trim() || 'I could not produce an answer. Try asking again.';
+          app.coachChat.push({ role: 'coach', text: text, at: Date.now() });
+          app.coachChat = app.coachChat.slice(-40);
+          save();
+        }, function (err) {
+          var code = err && err.code;
+          bubble.classList.remove('pending');
+          bubble.innerHTML = '<p>' + esc(code === 'rate_limited' ? 'The coach is busy right now. Try again in a minute.' : code === 'not_granted' ? 'Asking Claude was not allowed in this view.' : 'The coach could not answer: ' + (err && err.message || 'unknown error') + '.') + '</p>';
+        }).then(function () { coach.busy = false; if (ui.view === 'coach') renderCoach(); });
+    });
+  }
+
+  /* ---------- Claude food estimate: by name, or from a photo (hosted only) ---------- */
+  var FOOD_JSON = 'Return ONLY a JSON object with keys: name (short food name), amount (number), unit (one of g, ml, piece, cup, tbsp, tsp, serving), kcal, p, c, f (totals for that exact portion, numbers), confidence ("low"|"medium"|"high"), note (one short sentence on assumptions). Use typical values for a common preparation; Indian dishes are common for this user.';
+  function parseFoodJson(v) {
+    if (typeof v === 'string') { var m = v.match(/\{[\s\S]*\}/); v = m ? JSON.parse(m[0]) : null; }
+    if (!v || typeof v !== 'object') throw new Error('No estimate returned.');
+    var r = { name: String(v.name || '').slice(0, 60), amount: num(v.amount) || 1, unit: ['g', 'ml', 'piece', 'cup', 'tbsp', 'tsp', 'serving'].indexOf(v.unit) >= 0 ? v.unit : 'serving', kcal: Math.round(num(v.kcal)), p: round1(num(v.p)), c: round1(num(v.c)), f: round1(num(v.f)), confidence: String(v.confidence || ''), note: String(v.note || '').slice(0, 200) };
+    if (r.kcal < 0 || r.kcal > 5000 || r.p > 300 || r.c > 600 || r.f > 300 || r.kcal + r.p + r.c + r.f === 0) throw new Error('The estimate looked wrong. Try again or enter values from the label.');
+    return r;
+  }
+  function applyFoodEstimate(form, r, fromPhoto) {
+    if (r.name && (fromPhoto || !String(form.elements.name.value).trim())) form.elements.name.value = r.name;
+    if (fromPhoto) { form.elements.amount.value = r.amount; form.elements.unit.value = r.unit; }
+    form.dataset.aiEstimate = 'true';
+    setMacroFields(form, r);
+    form.elements.kcal.dispatchEvent(new Event('input', { bubbles: true }));
+    var st = $('#claude-food-status', form);
+    if (st) st.textContent = 'Claude estimate' + (r.confidence ? ' · ' + r.confidence + ' confidence' : '') + (r.note ? ' · ' + r.note : '') + ' Check the values, then add.';
+  }
+  function claudeFoodEstimate(form, file) {
+    var st = $('#claude-food-status', form), btns = $$('[data-action="claude-food"], .photo-label', form);
+    coachAvailable().then(function (s) {
+      if (!s) { if (st) st.textContent = 'Claude isn’t available in this view.'; return; }
+      var name = String(form.elements.name.value || '').trim(), amount = num(form.elements.amount.value), unit = form.elements.unit.value;
+      if (!file && (!name || !(amount > 0))) { if (st) st.textContent = 'Enter a food name and portion first, or use a photo.'; return; }
+      btns.forEach(function (b) { b.classList.add('busy'); });
+      if (st) st.textContent = file ? 'Looking at your photo…' : 'Estimating ' + name + '…';
+      var prep = file ? shrinkImage(file) : Promise.resolve(null);
+      prep.then(function (img) {
+        var prompt = file ? 'Estimate the nutrition of the food in this photo. Judge the portion from the plate, utensils and packaging; if several items, total them and name the meal. ' + (name ? 'The user says it is: ' + name + '. ' : '') + FOOD_JSON
+          : 'Estimate the nutrition of this food portion: "' + name + '", ' + amount + ' ' + unit + '. Keep amount and unit exactly as given. ' + FOOD_JSON;
+        var call = typeof s.json === 'function' ? s.json(prompt, img ? { images: [img], modelTier: 'default' } : { modelTier: 'quick' }) : s(prompt, img ? { images: [img] } : {}).then(function (r) { return r.text; });
+        return call;
+      }).then(function (v) {
+        var r = parseFoodJson(v);
+        if (!file) { r.amount = amount; r.unit = unit; }
+        applyFoodEstimate(form, r, !!file);
+      }).catch(function (err) {
+        if (st) st.textContent = (err && err.code === 'rate_limited') ? 'Claude is busy. Try again in a minute.' : (err && err.code === 'not_granted') ? 'Asking Claude was not allowed.' : (err && err.message) || 'Could not estimate this food.';
+      }).then(function () { btns.forEach(function (b) { b.classList.remove('busy'); }); });
+    });
+  }
+  function shrinkImage(file) {
+    return new Promise(function (resolve) {
+      if (!/^image\//.test(file.type)) return resolve(file);
+      var img = new Image(), url = URL.createObjectURL(file);
+      img.onload = function () {
+        var max = 1024, k = Math.min(1, max / Math.max(img.width, img.height));
+        if (k >= 1 && file.size < 1500000) { URL.revokeObjectURL(url); return resolve(file); }
+        var c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url);
+        c.toBlob(function (b) { resolve(b || file); }, 'image/jpeg', 0.85);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    });
+  }
+
+  /* ================= Toast ================= */
+  var toastTimer = 0;
+  function toast(msg) {
+    var el = $('#liftly-toast');
+    if (!el) { el = document.createElement('div'); el.id = 'liftly-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.textContent = msg; el.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+  }
+  function scrollToApp() { var t = $('#trainer'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+  /* ================= Events: one delegated listener per event type ================= */
+  document.addEventListener('click', function (e) {
+    var tab = e.target.closest('.tab[data-view]');
+    if (tab) { setView(tab.dataset.view); return; }
+    var go = e.target.closest('[data-go]');
+    if (go) { e.preventDefault(); setView(go.dataset.go); scrollToApp(); return; }
+    if (e.target.id === 'workout-modal' || e.target.closest('[data-close-workout]')) { closeWorkoutModal(); return; }
+    if (e.target.id === 'exercise-picker') { closePicker(); return; }
+    if (e.target.id === 'liftly-exercise-demo' || e.target.closest('.led-close')) { closeCue(); return; }
+    var el = e.target.closest('[data-action]');
+    if (!el || el.disabled) return;
+    var act = el.dataset.action, w = activeWorkout(), s = w ? session(w) : null, eid = el.dataset.eid;
+    var exIdx = w && eid ? w.exercises.findIndex(function (x) { return x.id === eid; }) : -1;
+    switch (act) {
+      case 'readiness': app.readiness = el.dataset.value; save(); render(); break;
+      case 'open-workout': logger.activeId = el.dataset.id; save(); setView('training'); scrollToApp(); break;
+      case 'new-workout': openWorkoutModal(); break;
+      case 'look': {
+        var look = LOOKS.find(function (l) { return l.id === el.dataset.look; }), form = $('#build-form');
+        if (!look || !form) break;
+        Object.keys(look.set).forEach(function (k) { var f = form.elements[k]; if (!f) return; if (f.type === 'checkbox') f.checked = look.set[k]; else f.value = look.set[k]; });
+        form.elements.look.value = look.id;
+        $$('.build-look', form).forEach(function (b) { var on = b.dataset.look === look.id; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', on); });
+        updateBuildResult(); break;
+      }
+      case 'toggle-set': {
+        var x = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!x) break;
+        x.done = !x.done;
+        if (x.done) {
+          if (!s.startedAt) s.startedAt = Date.now();
+          if (x.type !== 'Warm-up') { logger.restSeconds = isCompound(w.exercises[exIdx] ? w.exercises[exIdx].name : '') ? 180 : 90; s.restUntil = Date.now() + logger.restSeconds * 1000; s.pausedRest = 0; }
+        }
+        save(); renderTraining(); break;
+      }
+      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; rows.push({ weight: last ? last.weight : '', reps: last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1]), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
+      case 'remove-set': if (exIdx >= 0) { var rs = s.sets[eid]; if (rs.length <= 1) { toast('An exercise needs at least one set. Remove the exercise instead.'); break; } rs.splice(Number(el.dataset.si), 1); w.exercises[exIdx].sets = rs.length; save(); renderTraining(); } break;
+      case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var i2 = w.exercises.findIndex(function (x) { return x.id === eid; }); if (i2 < 0) return; w.exercises.splice(i2, 1); delete s.sets[eid]; delete s.notes[eid]; save(); renderTraining(); }; if (logged) askConfirm('Remove ' + ex.name + ' and its logged sets from this session?', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
+      case 'move-ex': { var to = exIdx + Number(el.dataset.dir); if (exIdx >= 0 && to >= 0 && to < w.exercises.length) { var tmp = w.exercises[exIdx]; w.exercises[exIdx] = w.exercises[to]; w.exercises[to] = tmp; save(); renderTraining(); } break; }
+      case 'add-exercise': if (w) openPicker('add'); break;
+      case 'replace-ex': openPicker('replace', eid); break;
+      case 'picker-close': closePicker(); break;
+      case 'picker-group': ui.pickerGroup = el.dataset.group || ''; renderPickerList(); break;
+      case 'pick-exercise': pickExercise(el.dataset.name); break;
+      case 'cue': openCue(el.dataset.name || 'Exercise'); break;
+      case 'finish': finishWorkout(); break;
+      case 'discard-session': if (w) askConfirm('Discard all sets logged in this session? Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; save(); renderTraining(); } }); break;
+      case 'delete-workout': if (w) askConfirm('Delete the workout “' + w.name + '”? Finished sessions stay in your history.', 'Delete workout').then(function (ok) { if (!ok) return; logger.workouts = logger.workouts.filter(function (x) { return x.id !== w.id; }); delete logger.sessions[w.id]; logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null; save(); renderTraining(); toast('Workout deleted.'); }); break;
+      case 'delete-history': { var hi = Number(el.dataset.index), h = logger.history[hi]; if (h) askConfirm('Delete “' + h.name + '” from ' + fmtDate(R.dateKey(h.date)) + ' from your history? This also removes it from strength estimates.', 'Delete').then(function (ok) { var j = logger.history.indexOf(h); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
+      case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;
+      case 'rest-toggle': if (s) { if (s.restUntil) { s.pausedRest = Math.max(0, s.restUntil - Date.now()); s.restUntil = null; } else { s.restUntil = Date.now() + (s.pausedRest || logger.restSeconds * 1000); s.pausedRest = 0; } save(); renderTraining(); } break;
+      case 'rest-skip': if (s) { s.restUntil = null; s.pausedRest = 0; save(); renderTraining(); } break;
+      case 'edit-meal': resetFoodForm(); ui.food.editIndex = Number(el.dataset.index); renderFuel(); var ff = foodForm(); if (ff) { ff.scrollIntoView({ block: 'center', behavior: 'smooth' }); ff.elements.amount.focus({ preventScroll: true }); } break;
+      case 'food-cancel': resetFoodForm(); renderFuel(); break;
+      case 'remove-meal': { var mi = Number(el.dataset.index), meal = app.meals[mi]; if (!meal) break; app.meals.splice(mi, 1); if (ui.food.editIndex === mi) resetFoodForm(); else if (ui.food.editIndex != null && ui.food.editIndex > mi) ui.food.editIndex--; save(); renderFuel(); toast('Removed ' + meal.name + '.'); break; }
+      case 'food-pick': { var fd = foods[Number(el.dataset.index)], fm = foodForm(); if (!fd || !fm) break; if (ui.food.editIndex != null) { resetFoodForm(); renderFuel(); fm = foodForm(); } ui.food.override = false; delete fm.dataset.aiEstimate; fm.elements.name.value = fd.name; fm.elements.amount.value = fd.defaultAmount || 100; fm.elements.unit.value = fd.defaultUnit || 'g'; updateFoodEstimate(); fm.scrollIntoView({ block: 'center', behavior: 'smooth' }); fm.elements.amount.focus({ preventScroll: true }); fm.elements.amount.select(); break; }
+      case 'food-reset': { var fr = foodForm(); if (!fr) break; ui.food.override = false; delete fr.dataset.aiEstimate; updateFoodEstimate(); break; }
+      case 'preset': addPreset(el.dataset.preset); break;
+      case 'confirm-food': { var tm = todayMeals(); research.confirmedFood[today()] = { kcal: mealTotals(tm).kcal, count: tm.length, confirmedAt: new Date().toISOString() }; save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
+      case 'remove-weight': { var wi = Number(el.dataset.index), wt = app.weights[wi]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = app.weights.indexOf(wt); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
+      case 'coach-ask': askCoach(el.dataset.q); break;
+      case 'coach-clear': askConfirm('Clear the coach conversation?', 'Clear').then(function (ok) { if (ok) { app.coachChat = []; save(); renderCoach(); } }); break;
+      case 'claude-food': { var cf = foodForm(); if (cf) claudeFoodEstimate(cf); break; }
+      case 'export-data': exportBackup(); break;
+      case 'sign-out': askConfirm('Sign out of Liftly on this device? Your data stays safe in your account; this device’s copy is removed.', 'Sign out').then(function (ok) { if (ok) { Promise.resolve(pushNow()).catch(function () {}).then(function () { window.LiftlyCloud.signOut(); }); } }); break;
+      case 'sign-in': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn(); break;
+      case 'install-app': if (window.LiftlyInstall) window.LiftlyInstall.show(); break;
+      case 'range': ui.range = Number(el.dataset.range) || 28; renderProgress(); break;
+      case 'remove-activity': { app.activities.splice(Number(el.dataset.index), 1); save(); render(); break; }
+    }
+  });
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (t.matches('[data-picker-search]')) { pickerSearch(t.value); return; }
+    if (t.matches('[data-set-field]')) {
+      var w = activeWorkout(), s = session(w), x = s && s.sets[t.dataset.eid] && s.sets[t.dataset.eid][Number(t.dataset.si)];
+      if (!x) return;
+      x[t.dataset.setField] = t.value;
+      if (!s.startedAt && t.value !== '') s.startedAt = Date.now();
+      refreshTrainingStats(); saveSoon(); return;
+    }
+    if (t.matches('[data-note]')) { var ws = session(activeWorkout()); if (ws) { ws.notes[t.dataset.note] = t.value; saveSoon(); } return; }
+    if (t.id === 'fix-food-search') { ui.foodQuery = t.value; foodSearch(); return; }
+    var ff = t.closest('#fix-custom-food');
+    if (ff) {
+      if (['kcal', 'p', 'c', 'f'].indexOf(t.name) >= 0) {
+        if (ff.dataset.aiEstimate !== 'true') ui.food.override = true;
+        else { ui.food.override = false; ui.food.base = { amount: num(ff.elements.amount.value) || 1, unit: ff.elements.unit.value, macros: readMacroFields(ff), label: 'ai' }; ui.food.originalName = String(ff.elements.name.value || '').trim(); }
+      } else if (t.name === 'name' || t.name === 'amount' || t.name === 'unit') {
+        if (t.name !== 'name') ff.dataset.amountTouched = 'true';
+        if (ff.dataset.aiEstimate === 'true') { delete ff.dataset.aiEstimate; ff.dataset.autofilled = 'true'; }
+      }
+      updateFoodEstimate(); return;
+    }
+    if (t.closest('#build-form')) { updateBuildResult(); return; }
+  });
+  var foodSearch = debounce(function () { var list = $('#fix-food-options'); if (list) list.innerHTML = foodChoices(ui.foodQuery); }, 80);
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
+    if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
+    if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-ex-field]')) { var wa = activeWorkout(), ex = wa && wa.exercises.find(function (x) { return x.id === t.dataset.eid; }); if (ex) { ex.reps = String(t.value).trim().replace('–', '-') || ex.reps; save(); } return; }
+    if (t.matches('[data-w-field]')) {
+      var ww = activeWorkout(); if (!ww) return;
+      var f = t.dataset.wField;
+      if (f === 'name') ww.name = t.value.trim() || ww.name;
+      else if (f === 'day') ww.day = t.value;
+      else if (f === 'minutes') ww.minutes = Math.max(10, Math.min(180, num(t.value) || ww.minutes));
+      save(); renderTraining(); var d = $('.hl-edit'); if (d) d.open = true; toast('Workout updated.'); return;
+    }
+    var ff = t.closest('#fix-custom-food');
+    if (ff && t.name === 'name') {
+      var food = matchFood(t.value), p = food ? portionFromName(t.value, food) : null;
+      if (p && p.explicit && !ui.food.override) { ff.elements.amount.value = p.amount; ff.elements.unit.value = p.unit; }
+      else if (food && !p.explicit && ui.food.editIndex == null && ff.dataset.amountTouched !== 'true') { ff.elements.amount.value = p.amount; ff.elements.unit.value = p.unit; }
+      updateFoodEstimate(); return;
+    }
+    if (ff && (t.name === 'amount' || t.name === 'unit')) { ff.dataset.amountTouched = 'true'; updateFoodEstimate(); return; }
+    if (t.closest('#build-form')) updateBuildResult();
+  });
+
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (form.id === 'build-form') { e.preventDefault(); saveBuild(form); return; }
+    if (form.id === 'fix-custom-food') { e.preventDefault(); saveFood(form); return; }
+    if (form.id === 'workout-form') { e.preventDefault(); createWorkout(form); return; }
+    var kind = form.dataset.form;
+    if (!kind) return;
+    e.preventDefault();
+    var fd = new FormData(form);
+    if (kind === 'weight') {
+      var kg = num(fd.get('weight')), date = String(fd.get('date') || today());
+      if (!(kg >= 30 && kg <= 300)) { toast('Enter a weight between 30 and 300 kg.'); return; }
+      if (date > today()) date = today();
+      app.weights.push({ date: date, kg: round1(kg) });
+      save(); render(); toast('Logged ' + round1(kg).toFixed(1) + ' kg for ' + fmtDate(date) + '.');
+    } else if (kind === 'activity') {
+      var v = num(fd.get('value')), k = String(fd.get('kind') || 'steps');
+      if (!(v > 0 && v < 200001) || (k === 'cardio' && v > 1440)) { toast('Enter a realistic amount.'); return; }
+      app.activities.push({ kind: k === 'cardio' ? 'cardio' : 'steps', value: Math.round(v), date: today() });
+      app.activities = app.activities.slice(-500);
+      save(); render(); toast('Activity logged.');
+    } else if (kind === 'coach') {
+      var q = String(fd.get('q') || '').trim(); if (q) askCoach(q);
+    } else if (kind === 'custom-exercise') {
+      var name = String(fd.get('name') || '').trim().replace(/\s+/g, ' ');
+      if (!name) { form.elements.name.focus(); return; }
+      if (!libraryNames().some(function (n) { return n.toLowerCase() === name.toLowerCase(); })) { logger.customExercises.unshift(name); LIB_INDEX = null; }
+      pickExercise(name);
+    }
+  });
+
+  /* ---------- New workout modal ---------- */
+  function openWorkoutModal() {
+    var m = $('#workout-modal'); if (!m) return;
+    var f = $('#workout-form'); if (f) { f.reset(); f.elements.day.value = weekdayName(); }
+    m.classList.add('open');
+    setTimeout(function () { var n = $('#workout-name'); if (n) n.focus(); }, 30);
+  }
+  function closeWorkoutModal() { var m = $('#workout-modal'); if (m) m.classList.remove('open'); }
+  function createWorkout(form) {
+    var fd = new FormData(form), name = String(fd.get('name') || '').trim();
+    if (!name) { form.elements.name.focus(); return; }
+    var lines = String(fd.get('exercises') || '').split(/\n|,/).map(function (x) { return x.trim(); }).filter(Boolean);
+    var w = { id: uid('w'), name: name, day: String(fd.get('day') || ''), type: String(fd.get('type') || 'Strength'), minutes: Math.max(10, Math.min(180, num(fd.get('duration')) || 45)), equipment: String(fd.get('equipment') || ''), source: 'custom', exercises: lines.map(function (n) { return { id: uid('e'), name: n, sets: 3, reps: isCompound(n) ? '6-10' : '10-12', weight: '' }; }) };
+    logger.workouts.push(w); logger.activeId = w.id;
+    closeWorkoutModal(); save(); setView('training'); scrollToApp();
+    toast(w.name + ' created' + (w.exercises.length ? '.' : '. Add exercises to get started.'));
+    if (!w.exercises.length) openPicker('add');
+  }
+
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && e.target.matches && e.target.matches('.coach-form textarea')) { e.preventDefault(); var f = e.target.form; if (f && f.requestSubmit) f.requestSubmit(); return; }
+    if (e.key !== 'Escape') return;
+    if ($('#liftly-exercise-demo.is-open')) closeCue();
+    else if (ui.picker) closePicker();
+    else closeWorkoutModal();
+  });
+
+  /* ---------- Clocks: only touch two text nodes, only while Training is visible ---------- */
+  setInterval(function () {
+    if (ui.view !== 'training') return;
+    var w = activeWorkout(), host = $('#view-training'); if (!w || !host) return;
+    var s = logger.sessions[w.id]; if (!s) return;
+    var el = $('.hl-elapsed', host); if (el) el.textContent = fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0);
+    if (s.restUntil) {
+      var left = restLeft(s), r = $('.hl-rest-countdown', host), lab = $('.hl-rest-label', host);
+      if (r) r.textContent = fmtTime(left);
+      if (lab) lab.textContent = left ? 'Rest timer running' : 'Rest complete';
+      if (!left) { s.restUntil = null; save(); var b = $('[data-action="rest-toggle"]', host); if (b) b.textContent = 'Start'; }
+    }
+  }, 1000);
+  document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-estimate]')) ui.estimateOpen = e.target.open; }, true);
+
+  // Another tab changed saved data: reload state, then re-render.
+  window.addEventListener('storage', function (e) {
+    if ([KEY.app, KEY.logger, KEY.research].indexOf(e.key) < 0 || !e.newValue) return;
+    try { var v = JSON.parse(e.newValue); if (e.key === KEY.app) app = Object.assign(app, v); else if (e.key === KEY.logger) logger = Object.assign(logger, v); else research = Object.assign(research, v); render(); } catch (_) {}
+  });
+
+  /* ================= Start ================= */
+  var y = $('#year'); if (y) y.textContent = new Date().getFullYear();
+  save();
+  var startView = 'today';
+  try { var qv = new URLSearchParams(location.search).get('view'); if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(qv) >= 0) startView = qv; } catch (_) {}
+  setView(startView);
+  window.LiftlyApp = { version: 4, setView: setView, hosted: HOSTED, cloud: CLOUD };
+  if (HOSTED && !location.hash && hasMeaningfulData()) { var tr = $('#trainer'); if (tr) tr.scrollIntoView({ block: 'start' }); }
+  startSync();
+
+  window.LiftlyToast = toast;
+  if (!IN_CLAUDE && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+    window.addEventListener('load', function () { navigator.serviceWorker.register('./service-worker.js').catch(function () {}); }, { once: true });
+  }
+})();

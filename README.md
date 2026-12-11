@@ -1,0 +1,74 @@
+# Liftly
+
+A strength-training logger, food and macro tracker, bodyweight trend and coach, built as an installable web app.
+
+**Live app:** https://botzy2005.github.io/liftly/ (after the setup below)
+
+- Workouts: Hevy-style set logging, rest timer, exercise library, generated weekly split
+- Food: portion-scaled macros from an offline catalog, plus photo and name estimates from the coach
+- Progress: bodyweight and calorie chart, strength trends, weekly sets per muscle, consistency grid
+- Accounts: email sign-up, private sync between phone and PC, installable on Android and iPhone, works offline
+
+## How it's hosted
+
+| Part | Service | Cost |
+|---|---|---|
+| Website | GitHub Pages, published by `.github/workflows/pages.yml` on every push to `main` | Free |
+| Sign-in and data | Supabase (Auth + Postgres with row-level security) | Free plan |
+| Coach and photo estimates | Supabase Edge Function `liftly-ai`, which calls the Claude API with a per-person daily limit | Pay per use, capped |
+
+The Anthropic API key lives only in Supabase's secret store. Nothing secret is in this repository.
+
+## Setup (one time, about 15 minutes)
+
+> Paste keys only into the Supabase and GitHub dashboards, never into chats or files.
+
+### 1. Supabase
+1. On **supabase.com**, create a **New project**: name `liftly`, region **Mumbai**, and keep the generated database password in your password manager.
+2. Open **SQL Editor**, select **New query**, paste all of `supabase-setup.sql`, and select **Run**.
+3. Open **Authentication**, then **Sign In / Providers**, then **Email**, and turn **Confirm email** off. The built-in sender only sends a few emails an hour.
+4. Open **Authentication**, then **URL Configuration**:
+   - Site URL: `https://botzy2005.github.io/liftly/`
+   - Redirect URLs: add the same address.
+5. Open **Project Settings**, then **API**, and copy the **Project URL** and the **anon / publishable key**.
+
+### 2. Coach (optional)
+1. Get a key on **console.anthropic.com**: add some credit, set a **monthly spend limit**, then create an **API key**.
+2. In Supabase, open **Edge Functions**, select **Deploy a new function**, then **Via Editor**.
+   - Name: `liftly-ai`
+   - Replace the sample code with the contents of `supabase/functions/liftly-ai/index.ts`, then select **Deploy**.
+3. Open **Edge Functions**, then **Secrets**, and add `ANTHROPIC_API_KEY`. These are optional:
+   - `AI_DAILY_LIMIT` (default 40 requests per person per day)
+   - `CLAUDE_MODEL` (default `claude-haiku-5-5`)
+   - `ALLOWED_ORIGIN` = `https://botzy2005.github.io`
+
+### 3. GitHub Pages
+1. In this repository, open **Settings**, then **Pages**, and set **Source** to **GitHub Actions**.
+2. Open **Settings**, then **Secrets and variables**, then **Actions**, then the **Variables** tab, then **New repository variable**, and add:
+   - `SUPABASE_URL`: the Project URL
+   - `SUPABASE_ANON_KEY`: the anon / publishable key (public by design; row-level security protects the data)
+   - Optional: `AI_DAILY_LIMIT` (same number as in Supabase, so the app shows the right limit), or `LIFTLY_AI` = `off` to hide the coach.
+3. Open **Actions**, then **Publish Liftly**, and select **Run workflow**. After about a minute the app is live.
+
+### 4. Use it
+Open https://botzy2005.github.io/liftly/ and create your account.
+- **Install on Android (Chrome):** tap **Install**.
+- **Install on iPhone (Safari):** tap **Share**, then **Add to Home Screen**.
+
+Then share the link with friends. Everyone signs up with their own email, and their data is private to them.
+
+**To bring over your existing logs:** in the old version, open **Progress** and choose **Export backup**. Then sign in on the website, open **Progress**, and choose **Import backup**.
+
+## Updating
+
+Any change pushed to `main` republishes automatically, and installed apps update the next time they open.
+
+## Running locally (no accounts)
+
+Double-click `start-liftly.bat` (needs Node.js) and open http://127.0.0.1:4173. Data stays in that browser.
+
+## Notes
+
+- **Free-plan pause:** a free Supabase project pauses after a week with no use. If sign-in stops working, select **Restore project** in the Supabase dashboard.
+- **Other files:** `netlify/`, `netlify.toml` and `deploy-liftly.bat` are an alternative way to host on Netlify. They aren't needed for GitHub Pages.
+- **License notice:** `vendor/supabase.js` is supabase-js (MIT license, see `vendor/supabase-LICENSE`).

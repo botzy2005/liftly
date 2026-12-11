@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#060607">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+<meta name="description" content="How Liftly estimates working loads, responds to training logs, tracks food, and presents bodyweight data—with research sources and limits shown clearly.">
+<title>Liftly — Science &amp; Methods</title>
+<style>
+:root{color-scheme:dark;--bg:#070708;--panel:#111013;--raised:#171519;--line:#302c32;--text:#f2eff1;--muted:#aaa3aa;--dim:#817a82;--red:#ff3b3f;--soft:#ff858c;--wine:#321117;--font-body:"IBM Plex Sans","Segoe UI",system-ui,sans-serif;--font-display:"Barlow Condensed","Bahnschrift SemiCondensed","Arial Narrow",sans-serif;--font-mono:"JetBrains Mono","Cascadia Code",Consolas,monospace;--shell:min(1160px,calc(100% - 48px))}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:28px}
+body{margin:0;background:radial-gradient(ellipse at 8% -10%,#260d12 0,transparent 34rem),radial-gradient(ellipse at 100% 20%,#170b0e 0,transparent 30rem),linear-gradient(180deg,#070708,#0a090b 55%,#070708);color:var(--text);font:15px/1.6 var(--font-body)}
+body:before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;opacity:.09;background-image:linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px);background-size:72px 72px;mask-image:linear-gradient(#000,transparent 72%)}
+a{color:inherit;text-decoration:none}
+button,a{-webkit-tap-highlight-color:transparent}
+:focus-visible{outline:2px solid var(--red);outline-offset:3px}
+.shell{width:var(--shell);margin:0 auto}
+.topbar{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #2a252a}
+.brand{display:inline-flex;align-items:center;gap:11px;font-weight:800;letter-spacing:-.06em}
+.brand-mark{height:34px;width:34px;display:grid;place-items:center;background:linear-gradient(145deg,#f4515c,#bd2632);border:1px solid #ff7b8344;border-radius:10px;color:#fff;box-shadow:inset 0 1px #ffffff44,0 5px 18px #e5334226}
+.brand-word{font-size:19px;line-height:.95}.brand-word small{display:block;margin-top:5px;color:#988f95;font-size:8px;letter-spacing:.14em}
+.top-meta{color:#918991;font:10px/1.2 var(--font-mono);letter-spacing:.16em;text-transform:uppercase}
+.back{display:inline-flex;align-items:center;gap:9px;color:#d6cfd3;font-size:12px}
+.back:hover{color:#fff}.back i{font-style:normal;color:var(--red)}
+main{padding-bottom:80px}
+.hero{padding:78px 0 54px;border-bottom:1px solid #28242a}
+.kicker,.section-kicker{display:flex;align-items:center;gap:10px;color:#d19da2;font:700 10px/1.3 var(--font-mono);letter-spacing:.17em;text-transform:uppercase}
+.kicker:before{content:"";width:7px;height:7px;border-radius:50%;background:var(--red);box-shadow:0 0 12px #ed465280}
+.hero-grid{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(260px,.8fr);gap:50px;align-items:end;margin-top:25px}
+h1,h2,h3,p{margin-top:0}
+h1,h2,h3{font-family:var(--font-display);text-wrap:balance}
+h1{font-family:var(--font-display);font-size:clamp(58px,8.5vw,104px);font-weight:750;line-height:.88;letter-spacing:-.055em;text-transform:uppercase;margin-bottom:22px}
+h1 em{font-style:normal;color:var(--red)}
+.intro{max-width:660px;color:#b4adb3;font-size:15px;line-height:1.8;margin:0}
+.hero-note{padding:20px 22px;background:linear-gradient(145deg,#181519,#0e0d10);border:1px solid #3a2c31;border-radius:13px;box-shadow:inset 0 1px #ffffff0b,0 15px 30px #0006}
+.hero-note strong{display:block;color:#f4edef;font-size:12px;letter-spacing:.08em;text-transform:uppercase;margin-bottom:8px}
+.hero-note p{color:#a9a2a8;font-size:12px;line-height:1.65;margin:0}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:36px}
+.metric{min-height:91px;padding:16px 17px;background:#0e0d10;border:1px solid #29262c;border-radius:11px}
+.metric b{display:block;color:#f5f1f3;font:700 23px/1.1 var(--font-display);letter-spacing:.02em}
+.metric span{display:block;margin-top:7px;color:#8f8890;font:9px/1.4 var(--font-mono);letter-spacing:.13em;text-transform:uppercase}
+.body-layout{display:grid;grid-template-columns:230px minmax(0,1fr);gap:42px;padding-top:42px;align-items:start}
+.index{position:sticky;top:24px;padding:14px 0}
+.index-label{color:#817a82;font:700 9px/1.4 var(--font-mono);letter-spacing:.16em;text-transform:uppercase;margin:0 0 12px 12px}
+.index a{display:grid;grid-template-columns:30px 1fr auto;gap:9px;align-items:center;padding:13px 12px;border:1px solid transparent;border-radius:9px;color:#aaa3aa;font-size:11px;line-height:1.35}
+.index a span:first-child{color:var(--red);font:700 10px var(--font-mono)}
+.index a small{color:#807980;font:10px var(--font-mono)}
+.index a:hover{background:#151216;border-color:#39272c;color:#f4eff1}
+.methods{min-width:0}
+.method{padding:27px 0 34px;border-top:1px solid #302b31;scroll-margin-top:20px}
+.method:first-child{border-top:0;padding-top:8px}
+.method-head{display:grid;grid-template-columns:55px minmax(0,1fr);gap:16px;margin-bottom:22px}
+.method-number{color:var(--red);font:700 13px var(--font-mono);letter-spacing:.1em;padding-top:7px}
+.method h2{font-family:var(--font-display);text-transform:uppercase;letter-spacing:-.025em;font-size:clamp(26px,3vw,38px);line-height:1.02;margin:0 0 7px}
+.method-lead{color:#aaa3aa;font-size:13px;margin:0;max-width:700px}
+.method-content{margin-left:71px;display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,.72fr);gap:12px}
+.panel{background:linear-gradient(145deg,#171519,#0e0d10);border:1px solid #302c32;border-radius:13px;box-shadow:inset 0 1px #ffffff08,0 10px 24px #0005;padding:19px}
+.panel-label{color:#c59ba0;font:700 9px var(--font-mono);letter-spacing:.16em;text-transform:uppercase;margin-bottom:12px}
+.equation{font:600 clamp(17px,2.2vw,25px)/1.4 var(--font-mono);letter-spacing:-.06em;color:#f4f0f2;overflow-wrap:anywhere}
+.equation .accent{color:var(--soft)}
+.equation-note{color:#89828a;font-size:10px;margin:9px 0 0}
+.example{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px solid #302c32;margin-top:16px;padding-top:14px}
+.example span{color:#958e95;font-size:10px}.example b{color:#f4eff2;font-size:13px}
+.panel p{color:#aaa3aa;font-size:12px;line-height:1.7;margin:0}
+.panel p+p{margin-top:10px}
+.rule{display:flex;gap:11px;align-items:flex-start;color:#d4cdd1;font-size:11px;line-height:1.55;margin:12px 0 0}
+.rule i{flex:none;width:6px;height:6px;margin-top:6px;border-radius:50%;background:var(--red)}
+.sources{display:flex;flex-wrap:wrap;gap:7px;margin:14px 0 0}
+.sources a{display:inline-flex;align-items:center;gap:6px;padding:7px 9px;color:#e4dadd;font-size:10px;line-height:1.25;background:#130f12;border:1px solid #3a292e;border-radius:7px}
+.sources a:after{content:"↗";color:var(--soft);font-size:10px}
+.sources a:hover{background:#271116;border-color:#71333c;color:#fff}
+.truth{display:grid;grid-template-columns:28px 1fr;gap:10px;margin:14px 0 0;padding:13px 14px;background:#241015;border:1px solid #5a252e;border-radius:9px;color:#e3cfd2;font-size:11px;line-height:1.55}
+.truth b{color:#ff848c;font:700 10px var(--font-mono);letter-spacing:.1em}
+.closing{margin-top:28px;padding:30px;border:1px solid #512129;border-radius:15px;background:radial-gradient(ellipse at 100% 0,#48131b,transparent 55%),linear-gradient(145deg,#181316,#0d0c0f);box-shadow:inset 0 1px #ffffff0a,0 18px 35px #0006}
+.closing h2{font:700 27px/1.1 var(--font-display);text-transform:uppercase;letter-spacing:-.02em;margin-bottom:8px}
+.closing p{color:#aaa3aa;font-size:12px;margin:0;max-width:730px}
+.site-foot{display:flex;justify-content:space-between;gap:20px;padding:23px 0 34px;border-top:1px solid #29262c;color:#847e85;font-size:10px}
+.site-foot a{color:#e18a91}.site-foot a:hover{color:#fff}
+@media(max-width:850px){.hero-grid{grid-template-columns:1fr;gap:22px}.hero-note{max-width:500px}.body-layout{grid-template-columns:1fr;gap:20px}.index{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px;padding:0}.index-label{grid-column:1/-1}.method-content{margin-left:0}.method-head{grid-template-columns:40px 1fr}.metrics{margin-top:24px}}
+@media(max-width:560px){:root{--shell:calc(100% - 32px)}.topbar{height:66px}.top-meta{display:none}.hero{padding:55px 0 35px}h1{font-size:clamp(54px,15vw,78px)}.hero-grid{margin-top:20px}.intro{font-size:13px}.metrics{grid-template-columns:repeat(3,1fr);gap:6px}.metric{padding:12px 10px;min-height:78px}.metric b{font-size:19px}.metric span{font-size:8px;letter-spacing:.08em}.body-layout{padding-top:24px}.index{grid-template-columns:1fr 1fr}.index a{grid-template-columns:25px 1fr;padding:10px 8px;font-size:10px}.index a small{display:none}.method{padding:24px 0}.method-head{gap:8px}.method-content{grid-template-columns:1fr}.panel{padding:16px}.site-foot{flex-direction:column}.closing{padding:23px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+.panel,.metric,.hero-note,.closing,.sources a,.truth,.index a{border-radius:3px!important}.brand-mark{border-radius:2px!important;background:var(--red)!important;color:#0a0a0b!important;box-shadow:none!important}h1 em{color:transparent!important;-webkit-text-stroke:1.5px var(--red)}.panel{background:#0b0b0d!important;box-shadow:none!important}
+</style>
+</head>
+<body>
+<header class="shell topbar">
+  <a class="brand" href="index.html" aria-label="Liftly home"><span class="brand-mark">L</span><span class="brand-word">liftly<small>TRAINING, ADAPTED</small></span></a>
+  <div class="top-meta">Research notes · 04 methods</div>
+  <a class="back" href="index.html"><i>←</i> Back to Liftly</a>
+</header>
+<main class="shell">
+  <section class="hero">
+    <div class="kicker">The method · visible by design</div>
+    <div class="hero-grid">
+      <div>
+        <h1>Every estimate.<br><em>Explained.</em></h1>
+        <p class="intro">A number should have a method behind it. This page documents what Liftly calculates from your training, food and weight logs, which values are Liftly defaults, and where public research does not disclose a product’s exact tuning.</p>
+      </div>
+      <aside class="hero-note"><strong>How to read this page</strong><p>Research can inform a calculation without proving every product rule. Each section separates the published evidence from what Liftly currently does.</p></aside>
+    </div>
+    <div class="metrics" aria-label="Science page overview">
+      <div class="metric"><b>04</b><span>Methods</span></div>
+      <div class="metric"><b>10</b><span>Linked sources</span></div>
+      <div class="metric"><b>LIVE</b><span>Personal estimates</span></div>
+    </div>
+  </section>
+  <div class="body-layout">
+    <nav class="index" aria-label="Science topics">
+      <div class="index-label">On this page</div>
+      <a href="#loads"><span>01</span><span>Strength estimates</span><small>2 sources</small></a>
+      <a href="#adjustments"><span>02</span><span>Session adjustments</span><small>2 sources</small></a>
+      <a href="#nutrition"><span>03</span><span>Food &amp; fuel</span><small>2 sources</small></a>
+      <a href="#weight"><span>04</span><span>Bodyweight trends</span><small>5 sources</small></a>
+    </nav>
+    <div class="methods">
+      <section class="method" id="loads">
+        <div class="method-head"><div class="method-number">01</div><div><h2>Strength estimates</h2><p class="method-lead">A completed set can give a useful working estimate. It is not a tested one-rep maximum.</p></div></div>
+        <div class="method-content">
+          <div class="panel">
+            <div class="panel-label">The estimate · Epley-style</div>
+            <div class="equation">e1RM = load × <span class="accent">(1 + reps* / 30)</span></div>
+            <div class="equation-note">reps* = min(10, completed reps + estimated RIR)</div>
+            <div class="example"><span>Worked example · 60 kg × 8 reps</span><b>≈ 76 kg</b></div>
+          </div>
+          <div class="panel">
+            <div class="panel-label">What Liftly uses</div>
+            <p>Only completed, non-warm-up sets with a logged load and 1–10 reps enter the estimate. Liftly takes the best valid set in each session, calculates its Epley e1RM, then smooths session observations with a scalar Kalman update.</p>
+            <div class="rule"><i></i><span>When an RPE from 6–10 is logged, RIR is estimated as 10 − RPE. Missing effort data adds no RIR.</span></div>
+            <div class="rule"><i></i><span>The working-load suggestion inverts Epley for the middle of the planned rep range at roughly 2 RIR, rounds to 0.5 kg, and uses the readiness check-in for a small adjustment.</span></div>
+            <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/16937972/" target="_blank" rel="noopener noreferrer">Reynolds et al. · rep-based 1RM estimates</a><a href="https://pubmed.ncbi.nlm.nih.gov/27531969/" target="_blank" rel="noopener noreferrer">Helms et al. · RIR / RPE scale</a></div>
+          </div>
+        </div>
+      </section>
+      <section class="method" id="adjustments">
+        <div class="method-head"><div class="method-number">02</div><div><h2>Session adjustments</h2><p class="method-lead">The next suggestion responds to the sets you log and your readiness check-in.</p></div></div>
+        <div class="method-content">
+          <div class="panel">
+            <div class="panel-label">How Liftly suggests a working load</div>
+            <div class="equation">load = smoothed e1RM ÷ <span class="accent">(1 + (target reps + 2 RIR) / 30)</span></div>
+            <div class="rule"><i></i><span>Use the median rep target in the exercise prescription. A low-readiness check-in reduces the suggestion by 2.5%; “Feeling great” adds 2.5%.</span></div>
+            <div class="rule"><i></i><span>Each completed session contributes its best valid set. The Kalman filter gives more weight to consistent observations, so one unusual session does not rewrite the estimate.</span></div>
+            <div class="rule"><i></i><span>Liftly runs a four-week block: build a baseline, progress reps, consolidate, then deload. In the deload week suggestions drop about 10% and target 4+ RIR, and the guidance is to do about 40% fewer sets. The week structure is a Liftly default.</span></div>
+            <div class="rule"><i></i><span>Rest timer defaults are 180 seconds for compound movements and 90 seconds for other movements. Warm-up sets remain separate from strength estimates.</span></div>
+          </div>
+          <div class="panel">
+            <div class="panel-label">Evidence &amp; limits</div>
+            <p>Autoregulation is a broad approach, not one universally proven formula. Liftly’s readiness adjustment and Kalman noise settings are product defaults, rounded to the nearest 0.5 kg; use the suggestion as a starting point for the session.</p>
+            <div class="truth"><b>NOTE</b><span>Food intake is shown alongside training, but it does not directly raise or lower the suggested bar weight.</span></div>
+            <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/32813181/" target="_blank" rel="noopener noreferrer">Greig et al. · autoregulation review</a><a href="https://pubmed.ncbi.nlm.nih.gov/27531969/" target="_blank" rel="noopener noreferrer">Helms et al. · effort ratings</a></div>
+          </div>
+        </div>
+      </section>
+      <section class="method" id="nutrition">
+        <div class="method-head"><div class="method-number">03</div><div><h2>Food &amp; fuel</h2><p class="method-lead">Targets start from your Build setup. Once you have enough confirmed food days and weigh-ins, they recalibrate from your own weight response.</p></div></div>
+        <div class="method-content">
+          <div class="panel">
+            <div class="panel-label">Targets and calibration</div>
+            <div class="equation"><span class="accent">maintenance ≈ mean daily intake − 7,700 × weight change (kg/day)</span></div>
+            <p style="margin-top:12px">Build starts with a Mifflin–St Jeor resting-energy estimate multiplied by a step-based activity factor from your typical steps per day. After at least 14 dated weigh-in days and 14 explicitly confirmed food days spanning two weeks, Liftly estimates maintenance from average confirmed intake and the robust weight slope, smooths successive estimates with a Kalman filter, and Food &amp; Fuel targets switch to that learned value.</p>
+            <div class="rule"><i></i><span>The 7,700 kcal/kg conversion is a simplifying approximation, not a fixed biological law. A single weight change is not used as a calorie adjustment.</span></div>
+            <div class="rule"><i></i><span>Activity multipliers are Liftly defaults: 1.2 below 5,000 steps/day, 1.35 at 5,000–7,999, 1.5 at 8,000–11,999, and 1.65 above that.</span></div>
+            <div class="truth"><b>LIVE</b><span>Goal adjustments are Liftly defaults. Fat loss uses a 10% / 15% / 20% deficit for steady / balanced / faster pace. Muscle gain adds 100 / 200 / 300 kcal. Recomposition sits 5% below maintenance. The floor is 1,200 kcal (female formula) or 1,500 kcal (male). Protein is your chosen g/kg × bodyweight, fat is the larger of 25% of calories or 0.6 g/kg, and carbs fill the rest.</span></div>
+          </div>
+          <div class="panel">
+            <div class="panel-label">Research context</div>
+            <p>Build offers protein targets of 1.2, 1.5, 1.8 or 2.0 g per kg of bodyweight. An optional body-fat estimate is only used to show approximate lean mass. It does not change the targets.</p>
+            <p>A resistance-training meta-analysis found that average gains in fat-free mass plateaued around 1.6 g protein per kg bodyweight per day. This population-level result does not establish an individual requirement or a personal ceiling.</p>
+            <div class="sources"><a href="https://pubmed.ncbi.nlm.nih.gov/28698222/" target="_blank" rel="noopener noreferrer">Morton et al. · protein meta-analysis</a><a href="https://pubmed.ncbi.nlm.nih.gov/2305711/" target="_blank" rel="noopener noreferrer">Mifflin et al. · resting energy</a></div>
+          </div>
+        </div>
+      </section>
+      <section class="method" id="weight">
+        <div class="method-head"><div class="method-number">04</div><div><h2>Bodyweight trends</h2><p class="method-lead">Check-ins are observations; one reading alone cannot explain a change in body composition.</p></div></div>
+        <div class="method-content">
+          <div class="panel">
+            <div class="panel-label">Robust trend and energy estimate</div>
+            <div class="equation">median((w<sub>j</sub> − w<sub>i</sub>) / (t<sub>j</sub> − t<sub>i</sub>)) <span class="accent">→</span> kg/week</div>
+            <p style="margin-top:12px">The progress view uses a Theil–Sen median slope for dated weigh-ins, which is less sensitive to a single unusual reading than a simple end-to-end change. Confirmed food days and weight trends feed a Kalman-smoothed maintenance estimate after the calibration threshold is reached.</p>
+            <div class="truth"><b>LIMIT</b><span>Unconfirmed food days are excluded. Bodyweight does not identify whether mass change came from fat, muscle, water or other tissue.</span></div>
+          </div>
+          <div class="panel">
+            <div class="panel-label">Research context</div>
+            <div class="equation">x̂<sub>k</sub> = x̂<sub>k−1</sub> + K<sub>k</sub>(z<sub>k</sub> − x̂<sub>k−1</sub>)</div>
+            <p style="margin-top:12px">Here, z is the observed maintenance from confirmed intake and weight trend. Liftly uses the scalar gain K = P/(P+R); each new observation updates the previous estimate in proportion to its uncertainty. Liftly’s process and measurement variances (65² and 500² kcal²) are its own defaults, not published constants.</p>
+            <div class="sources"><a href="https://doi.org/10.1007/978-94-011-2546-8_20" target="_blank" rel="noopener noreferrer">Theil · rank-invariant regression</a><a href="https://doi.org/10.1080/01621459.1968.10480934" target="_blank" rel="noopener noreferrer">Sen · median-slope estimator</a><a href="https://pubmed.ncbi.nlm.nih.gov/26040640/" target="_blank" rel="noopener noreferrer">Sanghvi et al. · free-living intake validation</a><a href="https://doi.org/10.1115/1.3662552" target="_blank" rel="noopener noreferrer">Kalman · recursive state estimation</a><a href="https://pubmed.ncbi.nlm.nih.gov/13434132/" target="_blank" rel="noopener noreferrer">Wishnofsky · energy and weight approximation</a></div>
+          </div>
+        </div>
+      </section>
+      <section class="closing">
+        <h2>Train on the evidence. Keep the estimates honest.</h2>
+        <p>Published research informs these calculations, but no paper fixes every parameter a product needs. Liftly marks its own choices as product defaults: the Kalman noise values, deficit sizes, macro split, readiness adjustment and four-week block. Research-informed estimates are still estimates, not guarantees, and they are not medical advice.</p>
+      </section>
+    </div>
+  </div>
+</main>
+<footer class="shell site-foot"><a href="index.html">← Back to Liftly</a><span>Liftly · Science &amp; methods · Sources link to PubMed records</span></footer>
+</body>
+</html>
