@@ -1269,13 +1269,44 @@
     #view-training .th-long{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#view-training .th-short{display:inline}
   }
   @media(min-width:651px){#view-training .th-short{display:none}}
+
+  /* ==== App mode: "Your space" as its own full-screen app (html.in-app, routes #/today …) ==== */
+  .tab .ts{display:none}
+  html.in-app,html.in-app body{background:var(--t-bg)!important}
+  html.in-app .topbar,html.in-app main>section:not(#trainer),html.in-app .ticker,html.in-app body>.footer,
+  html.in-app #trainer .section-head,html.in-app #trainer .below-app{display:none!important}
+  html.in-app #trainer{padding:0!important;margin:0!important;background:var(--t-bg)!important;scroll-margin-top:0}
+  html.in-app #trainer>.shell{width:100%!important;max-width:none!important;margin:0!important;padding:0!important}
+  html.in-app .app-shell{display:grid!important;grid-template-columns:228px minmax(0,1fr)!important;gap:0!important;min-height:100vh;min-height:100dvh;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+  html.in-app .app-sidebar{position:sticky;top:0;align-self:start;height:100vh;height:100dvh;overflow:auto;display:flex!important;flex-direction:column;padding:22px 14px!important;margin:0!important;border:0!important;border-right:1px solid var(--t-line)!important;background:#070709}
+  html.in-app .app-sidebar .brand{margin:0 0 26px 6px!important}
+  html.in-app .app-sidebar .side-label{display:block!important}
+  html.in-app .app-sidebar .sidebar-bottom{display:block!important;margin-top:auto}
+  html.in-app .app-sidebar .tab{width:100%!important;font-size:12.5px!important;padding:11px 12px!important;gap:11px!important;margin:1px 0!important}
+  html.in-app .app-sidebar .tab:focus-visible{outline:2px solid var(--t-red);outline-offset:-2px}
+  html.in-app .app-main{padding:22px clamp(16px,3vw,40px) 40px!important;min-width:0}
+  html.in-app .app-main .view{max-width:1180px}
+  html.in-app .app-main .view.active{animation:viewIn .18s ease-out}
+  @keyframes viewIn{from{opacity:.4;transform:translateY(4px)}to{opacity:1;transform:none}}
+  @media (prefers-reduced-motion:reduce){html.in-app .app-main .view.active{animation:none}}
+  @media(max-width:760px){
+    html.in-app .app-shell{display:block!important}
+    html.in-app .app-sidebar{position:fixed!important;top:auto;left:0;right:0;bottom:0;z-index:900;height:auto;flex-direction:row;display:grid!important;grid-template-columns:repeat(6,1fr);gap:0;padding:4px 2px calc(4px + env(safe-area-inset-bottom))!important;border-right:0!important;border-top:1px solid var(--t-line-2)!important;background:#070709f7;backdrop-filter:blur(10px)}
+    html.in-app .app-sidebar .brand,html.in-app .app-sidebar .side-label,html.in-app .app-sidebar .sidebar-bottom{display:none!important}
+    html.in-app .app-sidebar .tab{flex-direction:column!important;justify-content:center;gap:3px!important;padding:7px 0 6px!important;margin:0!important;min-height:52px;font-size:10px!important;letter-spacing:.02em;text-align:center;border:0!important;border-top:2px solid transparent!important;border-radius:0!important;background:transparent!important}
+    html.in-app .app-sidebar .tab .ti{font-size:17px!important;width:auto}
+    html.in-app .app-sidebar .tab .tl{display:none}html.in-app .app-sidebar .tab .ts{display:block}
+    html.in-app .app-sidebar .tab.active{border-top-color:var(--t-red)!important;color:#fff!important}
+    html.in-app .app-main{padding:14px 14px calc(84px + env(safe-area-inset-bottom))!important}
+    html.in-app #liftly-toast{bottom:calc(76px + env(safe-area-inset-bottom))!important}
+  }
 </style>
 </head>
 <body>
   <header class="shell topbar">
     <a class="brand" href="#home" aria-label="Liftly home"><span class="brand-mark">L</span><span class="brand-word">liftly<small>TRAINING, ADAPTED</small></span></a>
-    <nav class="navlinks" aria-label="Main navigation"><a href="#method">The method</a><a href="#features">What you get</a><a href="#trainer">Explore the app</a><a href="science.html">Science</a></nav>
-    <span class="acct-slot top-acct" id="acct-slot-top"></span><a class="nav-cta" href="#trainer">Open the trainer <span aria-hidden="true">↗</span></a>
+    <nav class="navlinks" aria-label="Main navigation"><a href="#method">The method</a><a href="#features">What you get</a><a href="#/today">Explore the app</a><a href="science.html">Science</a></nav>
+    <span class="acct-slot top-acct" id="acct-slot-top"></span><a class="nav-cta" href="#/today">Open the trainer <span aria-hidden="true">↗</span></a>
   </header>
   <main>
     <section class="shell hero" id="home">
@@ -1283,7 +1314,7 @@
         <div class="eyebrow">Strength, with a plan</div>
         <h1>Your program,<br><span>recalculated.</span></h1>
         <p class="hero-copy">Training that remembers what you lifted, adapts when life gets in the way, and gives you a clear next step. One considered plan for your workouts, food, and progress.</p>
-        <div class="hero-actions"><a class="button lime" href="#trainer">Open the trainer preview <span aria-hidden="true">↗</span></a><a class="button ghost" href="#method">See how it works <span aria-hidden="true">↓</span></a></div>
+        <div class="hero-actions"><a class="button lime" href="#/today">Open the trainer <span aria-hidden="true">↗</span></a><a class="button ghost" href="#method">See how it works <span aria-hidden="true">↓</span></a></div>
         <div class="micro-proof"><span class="dots"><i></i><i></i><i></i></span>Built around your numbers, not a generic template</div>
       </div>
       <div class="visual-wrap" aria-label="Preview of the Liftly app">
@@ -1315,15 +1346,15 @@
       <div class="shell">
         <div class="section-head"><div><div class="eyebrow">A closer look</div><h2>Your training, all in one place.</h2></div><p class="section-intro">Set up your Build, log sets, add meals and track weigh-ins. Everything saves in this browser.</p></div>
         <div class="app-shell">
-          <aside class="app-sidebar">
+          <aside class="app-sidebar" aria-label="Your space">
             <a class="brand" href="#home"><span class="brand-mark">L</span><span class="brand-word">liftly<small>TRAINING, ADAPTED</small></span></a>
             <div class="side-label">Your space</div>
-            <button class="tab active" data-view="today"><span class="ti">⌂</span>Today</button>
-            <button class="tab" data-view="build"><span class="ti">✦</span>Build</button>
-            <button class="tab" data-view="training"><span class="ti">↗</span>Training</button>
-            <button class="tab" data-view="fuel"><span class="ti">◒</span>Food & fuel</button>
-            <button class="tab" data-view="progress"><span class="ti">⌁</span>Progress</button>
-            <button class="tab" data-view="coach"><span class="ti">✳</span>Coach</button>
+            <button type="button" class="tab active" data-view="today" aria-current="page"><span class="ti" aria-hidden="true">⌂</span><span class="tl">Today</span><span class="ts" aria-hidden="true">Today</span></button>
+            <button type="button" class="tab" data-view="build"><span class="ti" aria-hidden="true">✦</span><span class="tl">Build</span><span class="ts" aria-hidden="true">Build</span></button>
+            <button type="button" class="tab" data-view="training"><span class="ti" aria-hidden="true">↗</span><span class="tl">Training</span><span class="ts" aria-hidden="true">Train</span></button>
+            <button type="button" class="tab" data-view="fuel"><span class="ti" aria-hidden="true">◒</span><span class="tl">Food & fuel</span><span class="ts" aria-hidden="true">Food</span></button>
+            <button type="button" class="tab" data-view="progress"><span class="ti" aria-hidden="true">⌁</span><span class="tl">Progress</span><span class="ts" aria-hidden="true">Progress</span></button>
+            <button type="button" class="tab" data-view="coach"><span class="ti" aria-hidden="true">✳</span><span class="tl">Coach</span><span class="ts" aria-hidden="true">Coach</span></button>
             <div class="sidebar-bottom"><strong>Your training, your history.</strong>Every logged session helps you see what is changing.</div>
           </aside>
           <div class="app-main">

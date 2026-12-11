@@ -519,13 +519,48 @@
     else if (ui.view === 'coach') renderCoach();
     refreshAccount();
   }
-  function setView(v) {
-    if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(v) < 0) v = 'today';
-    ui.view = v;
-    $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); b.setAttribute('aria-selected', on ? 'true' : 'false'); });
-    $$('.app-main .view').forEach(function (el) { el.classList.toggle('active', el.id === 'view-' + v); });
-    render();
+  /* ---------- Routing: each area is its own screen at #/today, #/build, #/training, #/fuel, #/progress, #/coach ---------- */
+  var VIEWS = ['today', 'build', 'training', 'fuel', 'progress', 'coach'];
+  var VIEW_TITLES = { today: 'Today', build: 'Build', training: 'Training', fuel: 'Food & fuel', progress: 'Progress', coach: 'Coach' };
+  var LANDING_TITLE = document.title;
+  function routeFromHash() {
+    var h = location.hash || '', m = /^#\/([a-z]+)/.exec(h);
+    if (m && VIEWS.indexOf(m[1]) >= 0) return m[1];
+    if (h === '#trainer') return 'today';
+    return null;
   }
+  // opts.stay: switch the view without opening the full-screen app (landing-page preview).
+  // opts.replace: rewrite the address instead of adding a history entry.
+  function setView(v, opts) {
+    opts = opts || {};
+    if (VIEWS.indexOf(v) < 0) v = 'today';
+    var changed = ui.view !== v || !ui.inApp;
+    ui.view = v;
+    $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); b.removeAttribute('aria-selected'); });
+    $$('.app-main .view').forEach(function (el) { var on = el.id === 'view-' + v; el.classList.toggle('active', on); el.hidden = !on; });
+    if (!opts.stay) {
+      ui.inApp = true; ui.landingChosen = false;
+      document.documentElement.classList.add('in-app');
+      document.title = VIEW_TITLES[v] + ' · Liftly';
+      var h = '#/' + v;
+      if (location.hash !== h) { try { history[opts.replace ? 'replaceState' : 'pushState'](null, '', location.pathname + location.search + h); } catch (_) { location.hash = h; } }
+    }
+    render();
+    if (!opts.stay && changed) window.scrollTo(0, 0);
+  }
+  function leaveApp() {
+    if (!ui.inApp) return;
+    ui.inApp = false; ui.landingChosen = true;
+    document.documentElement.classList.remove('in-app');
+    document.title = LANDING_TITLE;
+  }
+  function onRoute() {
+    var v = routeFromHash();
+    if (v) { if (v !== ui.view || !ui.inApp) setView(v, { replace: true }); }
+    else leaveApp();
+  }
+  window.addEventListener('popstate', onRoute);
+  window.addEventListener('hashchange', onRoute);
 
   function readinessButtons() {
     return '<div class="liftly-readiness"><span>How ready do you feel?</span>' + ['Low energy', 'Ready', 'Feeling great'].map(function (r) {
@@ -564,17 +599,18 @@
       var key = R.localDay(d), planned = logger.workouts.filter(function (x) { return x.day === day; });
       return '<div class="day-cell ' + (key === today() ? 'today' : '') + ' ' + (doneDays[key] ? 'done' : '') + '" title="' + esc(planned.map(function (x) { return x.name; }).join(', ') || 'Rest') + '">' + day.slice(0, 1) + '<b>' + d.getDate() + '</b><small>' + esc(planned.length ? planned[0].name : 'Rest') + '</small></div>';
     }).join('');
-    var meals = todayMeals().slice(-3).reverse().map(function (m) { return '<div class="activity-row"><span><b>' + esc(m.name) + '</b><small>' + round1(num(m.p)) + ' g protein</small></span><strong>' + Math.round(num(m.kcal)) + ' kcal</strong></div>'; }).join('');
-    var acts = app.activities.slice(-3).reverse().map(function (a) { return '<div class="activity-row"><span><b>' + (a.kind === 'steps' ? 'Steps' : 'Cardio') + '</b><small>' + esc(fmtDate(a.date)) + '</small></span><strong>' + (a.kind === 'steps' ? num(a.value).toLocaleString() + ' steps' : num(a.value) + ' min') + '</strong></div>'; }).join('');
+    var todayActs = app.activities.filter(function (a) { return a.date === today(); });
+    var stepsToday = todayActs.filter(function (a) { return a.kind === 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
+    var cardioToday = todayActs.filter(function (a) { return a.kind !== 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
     var sessionCard = w ? '<div class="dash-card-top"><span class="dash-kicker">' + (scheduled ? 'TODAY’S SESSION · ' + esc(weekdayName().toUpperCase()) : 'NEXT SESSION') + '</span><span class="session-status">' + (st.sets ? 'IN PROGRESS' : 'READY') + '</span></div><h4>' + esc(w.name) + '</h4><p>' + w.exercises.length + ' exercises · ' + num(w.minutes) + ' min' + (w.day ? ' · ' + esc(w.day) : '') + '</p><div class="tm-session-line"><span>Sets logged</span><b>' + String(st.sets).padStart(2, '0') + ' / ' + String(totalSets).padStart(2, '0') + '</b></div><div class="session-progress"><span style="--w:' + (totalSets ? Math.round(st.sets / totalSets * 100) : 0) + '%"></span></div><div class="session-footer"><span></span><div class="dash-actions"><button class="button small lime" type="button" data-action="open-workout" data-id="' + esc(w.id) + '">' + (st.sets ? 'Continue' : 'Start workout') + ' ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div></div>' + exList(w, s)
       : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
     host.innerHTML = '<div class="today-dashboard">' +
       '<header class="today-heading"><div><span class="dash-kicker">YOUR TRAINING SPACE</span><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '.</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · Training, food and bodyweight at a glance.</p></div></header>' +
-      briefCard() + vacationCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Edit split ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' + vacationControl() +
+      briefCard() + vacationCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Open Training ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
       '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
-      '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<div class="dash-food-list">' + (meals || '<div class="weight-chart-empty">No food logged today yet.</div>') + '</div><button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
+      '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
       '<div class="today-lower-grid"><section class="panel today-weight-card"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lw ? 'latest weigh-in' : 'no weigh-in yet') + '</span></div>' + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
-      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + app.activities.length + ' logged</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form><div class="activity-list">' + (acts || '<div class="weight-chart-empty">Log steps or cardio to start your activity history.</div>') + '</div></section></div>' +
+      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + (stepsToday || cardioToday ? (stepsToday ? stepsToday.toLocaleString() + ' steps' : '') + (stepsToday && cardioToday ? ' · ' : '') + (cardioToday ? cardioToday + ' min cardio' : '') + ' today' : 'nothing logged today') + '</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form></section></div>' +
       '</div>';
   }
 
@@ -749,7 +785,7 @@
     var host = $('#view-training'); if (!host) return;
     var w = activeWorkout();
     if (!w) {
-      host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>';
+      host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>' + vacationControl();
       return;
     }
     var s = session(w), st = sessionStats(w, s), rest = restLeft(s);
@@ -764,7 +800,7 @@
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
       '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
-      weekCard(w) +
+      weekCard(w) + vacationControl() +
       '<div class="hl-summary"><div class="hl-stat"><small>Workout time</small><strong class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</strong></div><div class="hl-stat"><small>Completed sets</small><strong data-stat="sets">' + st.sets + '</strong></div><div class="hl-stat"><small>Volume (working sets)</small><strong data-stat="volume">' + st.volume.toLocaleString() + ' kg</strong></div><div class="hl-stat"><small>Rest target</small><strong>' + logger.restSeconds + 's</strong></div></div>' +
       '<div class="hl-rest"><div><span class="hl-rest-label">' + (rest ? 'Rest timer running' : 'Rest timer') + '</span><strong class="hl-rest-countdown" aria-live="off">' + fmtTime(rest || (s.pausedRest ? s.pausedRest / 1000 : 0)) + '</strong></div><div class="hl-rest-controls"><button type="button" class="hl-btn" data-action="rest-add">+15s</button><button type="button" class="hl-btn" data-action="rest-toggle">' + (s.restUntil ? 'Pause' : 'Start') + '</button><button type="button" class="hl-btn" data-action="rest-skip">Skip</button></div></div>' +
       estimateCard(w) + (cards || '<div class="hl-empty">This workout has no exercises yet. Add one to get started.</div>') +
@@ -1730,7 +1766,7 @@
           var remote = {};
           snap.docs.forEach(function (d) { var v = d.data() || {}; var k = v.key || d.id; if (k && typeof v.json === 'string') remote[k] = v.json; });
           var first = !sync.ready;
-          if (first) { settled = true; clearTimeout(fallback); }
+          if (first) { settled = true; clearTimeout(fallback); if (CLOUD && !ui.inApp && !ui.landingChosen && !/^#(method|features|home)$/.test(location.hash)) setView('today', { replace: true }); }
           var base = first ? readBase() : sync.lastSent;
           if (!first && sameDocs(remote, sync.lastSent)) { if (!sync.timer) setSyncStatus('synced'); return; }
           var local = chunkState(), merged = mergeDocs(local, remote, base);
@@ -1972,7 +2008,7 @@
     el.textContent = msg; el.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
   }
-  function scrollToApp() { var t = $('#trainer'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+  function scrollToApp() { if (ui.inApp) return; var t = $('#trainer'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
   /* ================= Events: one delegated listener per event type ================= */
   document.addEventListener('click', function (e) {
@@ -2201,11 +2237,13 @@
   /* ================= Start ================= */
   var y = $('#year'); if (y) y.textContent = new Date().getFullYear();
   save();
-  var startView = 'today';
-  try { var qv = new URLSearchParams(location.search).get('view'); if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(qv) >= 0) startView = qv; } catch (_) {}
-  setView(startView);
+  // Open straight into the app for anyone already using it; first-time visitors see the landing page.
+  var startView = routeFromHash(), qs = new URLSearchParams(location.search);
+  // older installed-app shortcuts look like ?app=1&view=fuel#trainer: the ?view= wins over #trainer
+  if ((!startView || location.hash === '#trainer') && VIEWS.indexOf(qs.get('view')) >= 0) startView = qs.get('view');
+  if (!startView && !location.hash && (IN_CLAUDE || qs.get('app') === '1' || hasMeaningfulData())) startView = 'today';
+  if (startView) setView(startView, { replace: true }); else setView('today', { stay: true });
   window.LiftlyApp = { refreshAccount: function () { refreshAccount(); }, version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
-  if (HOSTED && !location.hash && hasMeaningfulData()) { var tr = $('#trainer'); if (tr) tr.scrollIntoView({ block: 'start' }); }
   startSync();
 
   window.LiftlyToast = toast;

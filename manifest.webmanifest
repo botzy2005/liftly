@@ -3,7 +3,7 @@
   "short_name": "Liftly",
   "description": "Strength training logger, food and macro tracking, bodyweight trends and a coach that reads your logs.",
   "id": "./",
-  "start_url": "./?app=1#trainer",
+  "start_url": "./?app=1#/today",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait-primary",
@@ -16,7 +16,7 @@
     { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
-    { "name": "Log a workout", "url": "./?app=1&view=training#trainer", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
-    { "name": "Log food", "url": "./?app=1&view=fuel#trainer", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+    { "name": "Log a workout", "url": "./?app=1#/training", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Log food", "url": "./?app=1#/fuel", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
   ]
 }
