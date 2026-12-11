@@ -316,12 +316,35 @@
     return { reps: t, basis: basis, model: model, prev: prev, range: r };
   }
 
+  /* ---------- Treadmill energy (ACSM metabolic equations) ----------
+     Walking: VO2 = 3.5 + 0.1·S + 1.8·S·G     Running: VO2 = 3.5 + 0.2·S + 0.9·S·G
+     S = speed in m/min, G = incline as a fraction, VO2 in ml/kg/min. ~5 kcal per litre of O2.
+     Gross includes resting energy (3.5 ml/kg/min = 1 MET); net is the extra burned by the exercise.
+     Walking equation is meant for ~3–6.5 km/h, running for 8 km/h+; in between, the person picks. */
+  function treadmill(opts) {
+    var kmh = number(opts.kmh), incline = number(opts.incline), minutes = number(opts.minutes), kg = number(opts.kg);
+    if (!(kmh >= 1 && kmh <= 25)) return { error: 'Speed should be between 1 and 25 km/h.' };
+    if (!(incline >= 0 && incline <= 15)) return { error: 'Incline should be between 0 and 15%.' };
+    if (!(minutes >= 1 && minutes <= 300)) return { error: 'Time should be between 1 and 300 minutes.' };
+    if (!(kg >= 30 && kg <= 300)) return { error: 'Add your bodyweight to estimate calories.' };
+    var mode = opts.mode === 'walk' || opts.mode === 'run' ? opts.mode : (kmh < 6.5 ? 'walk' : kmh >= 8 ? 'run' : 'walk');
+    var S = kmh * 1000 / 60, G = incline / 100;
+    var vo2 = mode === 'walk' ? 3.5 + 0.1 * S + 1.8 * S * G : 3.5 + 0.2 * S + 0.9 * S * G;
+    var perMin = vo2 * kg / 1000 * 5, netPerMin = (vo2 - 3.5) * kg / 1000 * 5;
+    return {
+      mode: mode, auto: !(opts.mode === 'walk' || opts.mode === 'run'), inBetween: kmh >= 6.5 && kmh < 8,
+      vo2: Math.round(vo2 * 10) / 10, mets: Math.round(vo2 / 3.5 * 10) / 10,
+      kcal: Math.round(perMin * minutes), netKcal: Math.round(netPerMin * minutes), kcalPerMin: Math.round(perMin * 10) / 10,
+      km: Math.round(kmh * minutes / 60 * 100) / 100
+    };
+  }
+
   window.LiftlyResearch = {
     today: today, localDay: localDay, dateKey: dateKey, dayCount: dayCount, number: number,
     datedWeights: datedWeights, weightTrend: weightTrend, stepFactor: stepFactor,
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill
   };
 })();

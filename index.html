@@ -1300,6 +1300,30 @@
     html.in-app .app-main{padding:14px 14px calc(84px + env(safe-area-inset-bottom))!important}
     html.in-app #liftly-toast{bottom:calc(76px + env(safe-area-inset-bottom))!important}
   }
+
+  /* ---- morning weigh-in, yesterday check, treadmill ---- */
+  html body .today-weight-card.due{border-color:var(--t-red-2)!important}
+  html body .today-weight-card.due .dash-kicker{color:var(--t-red)}
+  .weigh-tip{margin:4px 0 10px;color:var(--t-muted);font-size:13px}
+  .yc-dialog{width:min(430px,100%);display:block}
+  .yc-dialog h3{margin:4px 0 6px;font:700 26px/1.05 var(--t-display);text-transform:uppercase;color:var(--t-ink)}
+  .yc-lead{margin:0 0 14px;color:var(--t-muted);font-size:13.5px;line-height:1.5}
+  .yc-field{display:grid;gap:5px;margin:0 0 12px;font-size:13px;font-weight:600;color:var(--t-ink)}
+  .yc-field small{font-weight:400;color:var(--t-dim)}
+  .yc-field input{height:44px;padding:0 12px;background:#070709;color:var(--t-ink);border:1px solid var(--t-line-2);font:500 16px var(--t-body)}
+  .yc-field input:focus{outline:none;border-color:var(--t-red);box-shadow:0 0 0 3px #ff3b3f33}
+  .yc-have{margin:0 0 10px;color:var(--t-ok);font-size:13px}.yc-err{min-height:1em;margin:0 0 8px;color:#ff8a8c;font-size:13px}
+  .tm-calc{margin:14px 0;border:1px solid var(--t-line);background:var(--t-panel)}
+  .tm-calc>summary{cursor:pointer;padding:13px 16px;font:600 11px var(--t-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--t-ink)}
+  .tm-calc>summary span{margin-left:8px;color:var(--t-dim);letter-spacing:.04em;text-transform:none;font-family:var(--t-body)}
+  .tm-calc form{padding:0 16px 16px}
+  .tm-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+  .tm-grid label{display:grid;gap:4px;font-size:12px;color:var(--t-muted)}.tm-grid small{color:var(--t-dim)}
+  .tm-grid input,.tm-grid select{height:42px;padding:0 10px;background:#070709;color:var(--t-ink);border:1px solid var(--t-line-2);font:500 15px var(--t-body);min-width:0}
+  .tm-out{margin:14px 0 12px}.tm-big{display:flex;align-items:baseline;gap:12px}
+  .tm-big strong{font:700 44px/1 var(--t-display);color:var(--t-red)}.tm-big span{color:var(--t-ink);font-size:14px}.tm-big small{display:block;color:var(--t-muted);font-size:12px;margin-top:3px}
+  .tm-note{margin:8px 0 0;color:var(--t-dim);font-size:12px}.tm-err{color:var(--t-amber);font-size:13px}
+  @media(max-width:650px){.tm-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.tm-grid label:last-child{grid-column:1/-1}}
 </style>
 </head>
 <body>

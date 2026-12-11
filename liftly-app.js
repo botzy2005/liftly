@@ -602,6 +602,8 @@
     var todayActs = app.activities.filter(function (a) { return a.date === today(); });
     var stepsToday = todayActs.filter(function (a) { return a.kind === 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
     var cardioToday = todayActs.filter(function (a) { return a.kind !== 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
+    var cardioKcal = todayActs.reduce(function (n, a) { return n + num(a.kcal); }, 0);
+    var due = !weighedToday(), lwToday = app.weights.filter(function (x) { return R.dateKey(x.date) === today(); }).slice(-1)[0];
     var sessionCard = w ? '<div class="dash-card-top"><span class="dash-kicker">' + (scheduled ? 'TODAY’S SESSION · ' + esc(weekdayName().toUpperCase()) : 'NEXT SESSION') + '</span><span class="session-status">' + (st.sets ? 'IN PROGRESS' : 'READY') + '</span></div><h4>' + esc(w.name) + '</h4><p>' + w.exercises.length + ' exercises · ' + num(w.minutes) + ' min' + (w.day ? ' · ' + esc(w.day) : '') + '</p><div class="tm-session-line"><span>Sets logged</span><b>' + String(st.sets).padStart(2, '0') + ' / ' + String(totalSets).padStart(2, '0') + '</b></div><div class="session-progress"><span style="--w:' + (totalSets ? Math.round(st.sets / totalSets * 100) : 0) + '%"></span></div><div class="session-footer"><span></span><div class="dash-actions"><button class="button small lime" type="button" data-action="open-workout" data-id="' + esc(w.id) + '">' + (st.sets ? 'Continue' : 'Start workout') + ' ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div></div>' + exList(w, s)
       : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
     host.innerHTML = '<div class="today-dashboard">' +
@@ -609,8 +611,8 @@
       briefCard() + vacationCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Open Training ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
       '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
       '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
-      '<div class="today-lower-grid"><section class="panel today-weight-card"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lw ? 'latest weigh-in' : 'no weigh-in yet') + '</span></div>' + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
-      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + (stepsToday || cardioToday ? (stepsToday ? stepsToday.toLocaleString() + ' steps' : '') + (stepsToday && cardioToday ? ' · ' : '') + (cardioToday ? cardioToday + ' min cardio' : '') + ' today' : 'nothing logged today') + '</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form></section></div>' +
+      '<div class="today-lower-grid"><section class="panel today-weight-card' + (due ? ' due' : '') + '"><div class="dash-card-top"><span class="dash-kicker">' + (due ? (hour < 12 ? 'MORNING WEIGH-IN' : 'NO WEIGH-IN TODAY') : 'BODYWEIGHT') + '</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lwToday ? 'today' + (lwToday.at ? ' at ' + esc(lwToday.at) : '') : lw ? 'last weigh-in ' + esc(fmtDate(lw.date)) : 'no weigh-in yet') + '</span></div>' + (due ? '<p class="weigh-tip">' + (hour < 12 ? 'Best now: after the bathroom, before food or water, same scale each day.' : 'Weigh in first thing tomorrow morning for the most consistent number.') + '</p>' : '') + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
+      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + (stepsToday || cardioToday ? (stepsToday ? stepsToday.toLocaleString() + ' steps' : '') + (stepsToday && cardioToday ? ' · ' : '') + (cardioToday ? cardioToday + ' min cardio' + (cardioKcal ? ' (' + cardioKcal + ' kcal)' : '') : '') + ' today' : 'nothing logged today') + '</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form></section></div>' +
       '</div>';
   }
 
@@ -785,7 +787,7 @@
     var host = $('#view-training'); if (!host) return;
     var w = activeWorkout();
     if (!w) {
-      host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>' + vacationControl();
+      host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>' + treadmillPanel() + vacationControl();
       return;
     }
     var s = session(w), st = sessionStats(w, s), rest = restLeft(s);
@@ -800,7 +802,7 @@
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
       '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
-      weekCard(w) + vacationControl() +
+      weekCard(w) + treadmillPanel() + vacationControl() +
       '<div class="hl-summary"><div class="hl-stat"><small>Workout time</small><strong class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</strong></div><div class="hl-stat"><small>Completed sets</small><strong data-stat="sets">' + st.sets + '</strong></div><div class="hl-stat"><small>Volume (working sets)</small><strong data-stat="volume">' + st.volume.toLocaleString() + ' kg</strong></div><div class="hl-stat"><small>Rest target</small><strong>' + logger.restSeconds + 's</strong></div></div>' +
       '<div class="hl-rest"><div><span class="hl-rest-label">' + (rest ? 'Rest timer running' : 'Rest timer') + '</span><strong class="hl-rest-countdown" aria-live="off">' + fmtTime(rest || (s.pausedRest ? s.pausedRest / 1000 : 0)) + '</strong></div><div class="hl-rest-controls"><button type="button" class="hl-btn" data-action="rest-add">+15s</button><button type="button" class="hl-btn" data-action="rest-toggle">' + (s.restUntil ? 'Pause' : 'Start') + '</button><button type="button" class="hl-btn" data-action="rest-skip">Skip</button></div></div>' +
       estimateCard(w) + (cards || '<div class="hl-empty">This workout has no exercises yet. Add one to get started.</div>') +
@@ -1128,9 +1130,9 @@
     var host = $('#view-progress'); if (!host) return;
     var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), lifts = topSetTrends(), sets = weeklyMuscleSets();
     var weightRows = app.weights.map(function (w, i) { return { w: w, i: i, k: R.dateKey(w.date) }; }).sort(function (a, b) { return (b.k || '').localeCompare(a.k || ''); }).map(function (x) {
-      return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
+      return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) + (x.w.at ? ' · ' + esc(x.w.at) : '') : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
     }).join('');
-    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + (x.a.kind === 'steps' ? num(x.a.value).toLocaleString() + ' steps' : num(x.a.value) + ' min cardio') + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" aria-label="Remove activity">×</button></b></div>'; }).join('');
+    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + activityLabel(x.a) + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" aria-label="Remove activity">×</button></b></div>'; }).join('');
     var muscleRows = MAJOR_MUSCLES.concat(Object.keys(sets).filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; })).map(function (g) {
       var n = sets[g] || 0, low = MAJOR_MUSCLES.indexOf(g) >= 0 && n < 6;
       return '<div class="muscle-row' + (low ? ' low' : '') + '"><span>' + esc(g) + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(n / 20 * 100)) + '%"></i></div><b>' + n + '</b></div>';
@@ -1585,6 +1587,77 @@
     var first = f[0], last = f[f.length - 1];
     if (ev.shiftKey && (document.activeElement === first || document.activeElement === $('#ob-title', ob.el))) { ev.preventDefault(); last.focus(); }
     else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
+  }
+
+  /* ================= Morning weigh-in, yesterday check, treadmill calculator ================= */
+  function nowHM() { var d = new Date(); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); }
+  function weighedToday() { return app.weights.some(function (w) { return R.dateKey(w.date) === today(); }); }
+  function yesterdayGaps() {
+    var y = daysAgoKey(1), meals = app.meals.filter(function (m) { return m.date === y; });
+    var steps = app.activities.filter(function (a) { return a.date === y && a.kind === 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
+    return { day: y, kcal: Math.round(mealTotals(meals).kcal), entries: meals.length, steps: steps, missingFood: !meals.length, missingSteps: !steps };
+  }
+  // Shown once a day, after the first weigh-in, when yesterday has no food or no steps logged.
+  function yesterdayCheck() {
+    var g = yesterdayGaps();
+    if (!g.missingFood && !g.missingSteps) return;
+    app.yesterdayCheck = today(); save();
+    var el = document.createElement('div');
+    el.className = 'lc-backdrop yc-backdrop';
+    el.innerHTML = '<form class="lc-dialog yc-dialog" role="dialog" aria-modal="true" aria-labelledby="yc-title" novalidate>' +
+      '<span class="dash-kicker">YESTERDAY · ' + esc(fmtDate(g.day).toUpperCase()) + '</span><h3 id="yc-title">Fill in yesterday?</h3>' +
+      '<p class="yc-lead">' + (g.missingFood && g.missingSteps ? 'No food and no steps were logged yesterday.' : g.missingFood ? 'No food was logged yesterday.' : 'No steps were logged yesterday.') + ' A rough total still helps your weight trend and maintenance estimate. Leave anything blank to skip it.</p>' +
+      (g.missingFood ? '<label class="yc-field">Calories eaten <small>kcal · total for the day</small><input name="kcal" type="number" inputmode="numeric" min="0" max="10000" step="1" placeholder="e.g. 2200"></label><label class="yc-field">Protein <small>g · optional</small><input name="p" type="number" inputmode="numeric" min="0" max="600" step="1" placeholder="e.g. 120"></label>' : '<p class="yc-have">Food: ' + g.kcal.toLocaleString() + ' kcal in ' + g.entries + ' entr' + (g.entries === 1 ? 'y' : 'ies') + ' ✓</p>') +
+      (g.missingSteps ? '<label class="yc-field">Steps <small>from your phone or watch</small><input name="steps" type="number" inputmode="numeric" min="0" max="100000" step="1" placeholder="e.g. 8000"></label>' : '<p class="yc-have">Steps: ' + g.steps.toLocaleString() + ' ✓</p>') +
+      '<p class="yc-err" role="alert"></p><div class="lc-actions"><button type="button" class="button ghost small" data-yc="skip">Skip</button><button type="submit" class="button lime small">Save to yesterday</button></div></form>';
+    var prev = document.activeElement;
+    function close() { document.removeEventListener('keydown', key, true); el.remove(); if (prev && prev.focus) try { prev.focus({ preventScroll: true }); } catch (_) {} }
+    function key(e) { if (e.key === 'Escape') { e.stopPropagation(); close(); } }
+    el.addEventListener('click', function (e) { if (e.target === el || e.target.closest('[data-yc="skip"]')) close(); });
+    el.querySelector('form').addEventListener('submit', function (e) {
+      e.preventDefault();
+      var f = e.target, err = f.querySelector('.yc-err'), kcalV = f.elements.kcal ? f.elements.kcal.value.trim() : '', pV = f.elements.p ? f.elements.p.value.trim() : '', stV = f.elements.steps ? f.elements.steps.value.trim() : '';
+      var kcal = num(kcalV), p = num(pV), steps = num(stV);
+      if (kcalV && !(kcal > 0 && kcal <= 10000)) { err.textContent = 'Calories should be between 1 and 10,000.'; f.elements.kcal.focus(); return; }
+      if (pV && !(p >= 0 && p <= 600)) { err.textContent = 'Protein should be between 0 and 600 g.'; f.elements.p.focus(); return; }
+      if (pV && kcalV && p * 4 > kcal) { err.textContent = 'That much protein is more calories than the total. Check both numbers.'; f.elements.p.focus(); return; }
+      if (pV && !kcalV) { err.textContent = 'Add the calorie total too, or clear protein.'; f.elements.kcal.focus(); return; }
+      if (stV && !(steps > 0 && steps <= 100000)) { err.textContent = 'Steps should be between 1 and 100,000.'; f.elements.steps.focus(); return; }
+      if (!kcalV && !stV) { close(); return; }
+      var saved = [];
+      if (kcalV) { app.meals.push({ name: 'Yesterday · quick total', amount: 1, unit: 'serving', kcal: Math.round(kcal), p: pV ? Math.round(p) : 0, c: 0, f: 0, date: g.day, source: 'quick' }); saved.push(Math.round(kcal).toLocaleString() + ' kcal'); }
+      if (stV) { app.activities.push({ kind: 'steps', value: Math.round(steps), date: g.day }); app.activities = app.activities.slice(-500); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
+      save(); close(); render(); toast('Added to ' + fmtDate(g.day) + ': ' + saved.join(' · ') + '.');
+    });
+    document.addEventListener('keydown', key, true);
+    document.body.appendChild(el);
+    var first = el.querySelector('input'); if (first) first.focus();
+  }
+  function bodyKg() { var lw = latestWeight(); return lw ? num(lw.kg) : app.build && num(app.build.weight) ? num(app.build.weight) : ''; }
+  function treadmillPanel() {
+    var kg = bodyKg(), last = app.treadmill || { kmh: 5, incline: 6, minutes: 30, mode: 'auto' };
+    return '<details class="tm-calc"' + (ui.treadOpen ? ' open' : '') + ' data-tm-details><summary>Treadmill calculator <span>calories from speed + incline</span></summary>' +
+      '<form data-form="treadmill" novalidate><div class="tm-grid">' +
+      '<label>Speed <small>km/h</small><input name="kmh" type="number" inputmode="decimal" min="1" max="25" step="0.1" value="' + esc(last.kmh) + '" required></label>' +
+      '<label>Incline <small>%</small><input name="incline" type="number" inputmode="decimal" min="0" max="15" step="0.5" value="' + esc(last.incline) + '" required></label>' +
+      '<label>Time <small>min</small><input name="minutes" type="number" inputmode="numeric" min="1" max="300" step="1" value="' + esc(last.minutes) + '" required></label>' +
+      '<label>Bodyweight <small>kg</small><input name="kg" type="number" inputmode="decimal" min="30" max="300" step="0.1" value="' + esc(kg) + '" required></label>' +
+      '<label>Pace<select name="mode"><option value="auto"' + (last.mode === 'auto' ? ' selected' : '') + '>Auto</option><option value="walk"' + (last.mode === 'walk' ? ' selected' : '') + '>Walking</option><option value="run"' + (last.mode === 'run' ? ' selected' : '') + '>Running</option></select></label>' +
+      '</div><div class="tm-out" aria-live="polite">' + treadmillResultHtml(R.treadmill({ kmh: last.kmh, incline: last.incline, minutes: last.minutes, kg: kg, mode: last.mode })) + '</div>' +
+      '<button class="button small lime" type="submit">Log as cardio</button></form></details>';
+  }
+  function treadmillResultHtml(r) {
+    if (r.error) return '<p class="tm-err">' + esc(r.error) + '</p>';
+    return '<div class="tm-big"><strong>' + r.kcal + '</strong><span>kcal burned<small>' + r.netKcal + ' above resting · ' + r.kcalPerMin + ' kcal/min · ' + r.mets + ' METs · ' + r.km + ' km</small></span></div>' +
+      '<p class="tm-note">' + (r.mode === 'walk' ? 'Walking' : 'Running') + ' equation (ACSM)' + (r.inBetween && r.auto ? '. At 6.5–8 km/h, pick Walking or Running to match what you are doing.' : '.') + ' An estimate: handrail holding lowers the real burn, and individuals vary by about 10–20%.</p>';
+  }
+  function updateTreadmill(f) {
+    var out = f.querySelector('.tm-out'); if (!out) return;
+    out.innerHTML = treadmillResultHtml(R.treadmill({ kmh: f.elements.kmh.value, incline: f.elements.incline.value, minutes: f.elements.minutes.value, kg: f.elements.kg.value, mode: f.elements.mode.value }));
+  }
+  function activityLabel(a) {
+    if (a.kind === 'steps') return num(a.value).toLocaleString() + ' steps';
+    return num(a.value) + ' min ' + (a.note ? esc(a.note) : 'cardio') + (a.kcal ? ' · ' + num(a.kcal) + ' kcal' : '');
   }
 
   /* ================= In-page confirm dialog (browser confirm() is blocked on the hosted page) ================= */
@@ -2093,6 +2166,7 @@
   document.addEventListener('input', function (e) {
     var t = e.target;
     if (t.matches('[data-picker-search]')) { pickerSearch(t.value); return; }
+    if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
     if (t.matches('[data-set-field]')) {
       var w = activeWorkout(), s = session(w), x = s && s.sets[t.dataset.eid] && s.sets[t.dataset.eid][Number(t.dataset.si)];
       if (!x) return;
@@ -2124,8 +2198,10 @@
   });
   var foodSearch = debounce(function () { var list = $('#fix-food-options'); if (list) list.innerHTML = foodChoices(ui.foodQuery); }, 80);
 
+  document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-tm-details]')) ui.treadOpen = e.target.open; }, true);
   document.addEventListener('change', function (e) {
     var t = e.target;
+    if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
     if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
     if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
@@ -2168,8 +2244,18 @@
       var kg = num(fd.get('weight')), date = String(fd.get('date') || today());
       if (!(kg >= 30 && kg <= 300)) { toast('Enter a weight between 30 and 300 kg.'); return; }
       if (date > today()) date = today();
-      app.weights.push({ date: date, kg: round1(kg) });
-      save(); render(); toast('Logged ' + round1(kg).toFixed(1) + ' kg for ' + fmtDate(date) + '.');
+      var firstToday = date === today() && !weighedToday();
+      var entry = { date: date, kg: round1(kg) }; if (date === today()) entry.at = nowHM();
+      app.weights.push(entry);
+      save(); render(); toast('Logged ' + round1(kg).toFixed(1) + ' kg for ' + fmtDate(date) + (entry.at ? ' at ' + entry.at : '') + '.');
+      if (firstToday && app.yesterdayCheck !== today()) setTimeout(yesterdayCheck, 350);
+    } else if (kind === 'treadmill') {
+      var tr = R.treadmill({ kmh: fd.get('kmh'), incline: fd.get('incline'), minutes: fd.get('minutes'), kg: fd.get('kg'), mode: fd.get('mode') });
+      if (tr.error) { toast(tr.error); return; }
+      app.treadmill = { kmh: num(fd.get('kmh')), incline: num(fd.get('incline')), minutes: num(fd.get('minutes')), mode: String(fd.get('mode') || 'auto') };
+      app.activities.push({ kind: 'cardio', value: Math.round(num(fd.get('minutes'))), kcal: tr.kcal, netKcal: tr.netKcal, note: 'treadmill · ' + num(fd.get('kmh')) + ' km/h · ' + num(fd.get('incline')) + '%', date: today() });
+      app.activities = app.activities.slice(-500);
+      save(); render(); toast('Logged ' + Math.round(num(fd.get('minutes'))) + ' min treadmill · ' + tr.kcal + ' kcal.');
     } else if (kind === 'activity') {
       var v = num(fd.get('value')), k = String(fd.get('kind') || 'steps');
       if (!(v > 0 && v < 200001) || (k === 'cardio' && v > 1440)) { toast('Enter a realistic amount.'); return; }
