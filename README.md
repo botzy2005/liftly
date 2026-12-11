@@ -80,3 +80,10 @@ After someone signs up (or signs in without a finished profile), Liftly asks fiv
 ## If the site says "Sync problem · saved on this device"
 
 Open **Sync problem** (or Progress → Your data) to see the reason. "Permission denied" means the database tables are missing their API permissions: open Supabase → **SQL Editor**, paste the whole of `supabase-setup.sql` and click **Run** (it is safe to run again). Liftly keeps everything on the device meanwhile and uploads it on the next sync. Signing out or switching accounts never deletes a device's logs: they are set aside for that account and come back when it signs in again.
+
+## Everything runs from GitHub
+
+- **Website:** every push to `main` runs **Publish Liftly**, which builds the site with your `SUPABASE_URL` / `SUPABASE_ANON_KEY` variables and publishes it to GitHub Pages.
+- **Supabase:** any change under `supabase/` (or **Actions → Set up Supabase → Run workflow**) applies the database setup in `supabase/migrations/` and deploys the `liftly-ai` function with its settings. One-time: create a token at supabase.com/dashboard/account/tokens and add it as the repository **secret** `SUPABASE_ACCESS_TOKEN`. To switch on the AI coach, also add the secret `ANTHROPIC_API_KEY` (it only ever goes to Supabase, never into the website). Optional variables: `AI_DAILY_LIMIT`, `CLAUDE_MODEL`, `ALLOWED_ORIGIN`.
+- **Database changes:** add a new file to `supabase/migrations/` (named `YYYYMMDDHHMMSS_what.sql`); never edit one that has already run. `supabase-setup.sql` stays as the copy-paste version of the same setup.
+- **Your PC:** run `link-to-github.bat` once (needs Git for Windows). After that, `push-to-github.bat` sends your edits and `get-from-github.bat` brings in new ones.

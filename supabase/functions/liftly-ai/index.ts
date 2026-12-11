@@ -1,7 +1,8 @@
 // Liftly AI endpoint as a Supabase Edge Function (name: liftly-ai).
 // Only signed-in Liftly users can call it; each person gets AI_DAILY_LIMIT requests per day (UTC).
 // Secrets (Edge Functions -> Secrets): ANTHROPIC_API_KEY (required), AI_DAILY_LIMIT, CLAUDE_MODEL, ALLOWED_ORIGIN (optional).
-// SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase automatically.
+// SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase automatically. LIFTLY_PUBLIC_KEY (the site's publishable key,
+// set by the GitHub workflow) is preferred, for projects where the legacy anon key is turned off.
 const MODEL_DEFAULT = 'claude-haiku-5-5';
 const MAX_PROMPT = 60000;
 const MAX_IMAGE_B64 = 2_800_000;
@@ -28,7 +29,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return reply(405, { code: 'method', message: 'Use POST.' });
 
   const SUPA = (Deno.env.get('SUPABASE_URL') || '').replace(/\/$/, '');
-  const ANON = Deno.env.get('SUPABASE_ANON_KEY') || '';
+  const ANON = Deno.env.get('LIFTLY_PUBLIC_KEY') || Deno.env.get('SUPABASE_ANON_KEY') || '';
   const KEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
   if (!SUPA || !ANON || !KEY) return reply(503, { code: 'not_granted', message: 'The AI coach is not switched on for this site yet.' });
 

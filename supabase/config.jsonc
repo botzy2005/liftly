@@ -1,0 +1,9 @@
+{
+  // Settings the Supabase CLI uses when GitHub Actions deploys Liftly (.github/workflows/supabase.yml).
+  "project_id": "liftly",
+  "functions": {
+    // The function checks the user's sign-in itself, and the browser's CORS preflight carries no token,
+    // so Supabase's gateway check stays off for it.
+    "liftly-ai": { "verify_jwt": false }
+  }
+}
