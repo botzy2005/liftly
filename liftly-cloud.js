@@ -17,8 +17,24 @@
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (_) {} }
-  function clearLocalLiftly() {
-    try { Object.keys(localStorage).forEach(function (k) { if (LIFTLY_KEYS.indexOf(k) >= 0 || k.indexOf('liftly-sync-base:') === 0) localStorage.removeItem(k); }); } catch (_) {}
+  // Never deletes Liftly data outright: the current copy is set aside per account ("stash") so that
+  // logs that had not synced yet come back the next time that account signs in on this browser.
+  var STASH = 'liftly-stash:';
+  function liftlyKeys() { var out = []; try { Object.keys(localStorage).forEach(function (k) { if (LIFTLY_KEYS.indexOf(k) >= 0 || k.indexOf('liftly-sync-base:') === 0) out.push(k); }); } catch (_) {} return out; }
+  function clearLocalLiftly(ownerId) {
+    var keys = liftlyKeys(), copy = {};
+    keys.forEach(function (k) { copy[k] = lsGet(k); });
+    if (keys.length) {
+      var name = STASH + (ownerId || 'guest-' + Date.now());
+      try { localStorage.setItem(name, JSON.stringify({ at: new Date().toISOString(), keys: copy })); }
+      catch (_) { return false; } // storage full: keep everything in place rather than lose it
+    }
+    keys.forEach(lsDel);
+    return true;
+  }
+  function restoreStash(uid) {
+    var raw = lsGet(STASH + uid); if (!raw) return false;
+    try { var st = JSON.parse(raw); Object.keys(st.keys || {}).forEach(function (k) { if (st.keys[k] != null) lsSet(k, st.keys[k]); }); lsDel(STASH + uid); return true; } catch (_) { return false; }
   }
   function esc(v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 
@@ -67,7 +83,16 @@
     var owner = lsGet(OWNER);
     // A different person used Liftly in this browser: wipe their copy and restart before anything syncs,
     // because the app has already loaded it into memory. (The new session survives the reload.)
-    if (owner && owner !== uid) { clearLocalLiftly(); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); location.reload(); return; }
+    if (owner && owner !== uid) {
+      if (!clearLocalLiftly(owner)) { notice('This browser’s storage is full, so Liftly can’t switch accounts safely. Export a backup from Progress first.'); return; }
+      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); location.reload(); return;
+    }
+    // Coming back to this account after signing out: bring back its set-aside copy (including anything that had not synced).
+    // Any guest logs made meanwhile are set aside too, so nothing is lost.
+    if (!owner && lsGet(STASH + uid)) {
+      if (liftlyKeys().length && !clearLocalLiftly(null)) { notice('This browser’s storage is full. Export a backup from Progress first.'); return; }
+      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); location.reload(); return;
+    }
     lsSet(OWNER, uid); lsDel(SKIP);
     var wasSkipping = authResolvedAsGuest;
     closeGate();
@@ -196,13 +221,17 @@
     signedIn: function () { return !!session; },
     signOut: function () {
       if (!client) return Promise.resolve();
-      return client.auth.signOut().catch(function () {}).then(function () { clearLocalLiftly(); lsDel(OWNER); lsDel(SKIP); location.reload(); });
+      var owner = lsGet(OWNER);
+      return client.auth.signOut().catch(function () {}).then(function () { clearLocalLiftly(owner); lsDel(OWNER); lsDel(SKIP); location.reload(); });
     },
-    openSignIn: function () { showGate('signin'); }
+    available: function () { return !!client; },
+    guest: function () { return !session && lsGet(SKIP) === '1'; },
+    openSignIn: function (mode) { if (!client) { if (window.LiftlyToast) window.LiftlyToast('Accounts aren’t available on this site right now.'); return; } showGate(mode === 'signup' ? 'signup' : 'signin', true); }
   };
 
   /* ---------- Sign-in screen ---------- */
   var gate = null;
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && gateOpen() && gateDismissible) { var b = gate.querySelector('[data-lg="skip"]'); if (b) b.click(); } });
   function gateOpen() { return !!(gate && gate.isConnected); }
   function whenReady(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true }); else fn(); }
   function closeGate() { if (gate) { gate.remove(); gate = null; document.documentElement.classList.remove('lg-locked'); } }
@@ -210,7 +239,9 @@
   // A confirmation or reset link that failed (expired, already used) comes back with the error in the URL.
   var linkError = (function () { try { var h = new URLSearchParams(String(location.hash || '').replace(/^#/, '') + '&' + String(location.search || '').replace(/^\?/, '')); return h.get('error_description') || ''; } catch (_) { return ''; } })();
   if (linkError) { try { history.replaceState(null, '', location.pathname); } catch (_) {} }
-  function showGate(mode) {
+  var gateDismissible = false;
+  function showGate(mode, dismissible) {
+    if (dismissible != null) gateDismissible = !!dismissible;
     whenReady(function () {
       if (!gate) { gate = document.createElement('div'); gate.id = 'liftly-gate'; gate.className = 'lg-backdrop'; document.body.appendChild(gate); }
       document.documentElement.classList.add('lg-locked');
@@ -221,8 +252,8 @@
       else if (mode === 'reset') body = '<form data-lg-form="reset"><label class="lg-field">New password <small>8+ characters</small><input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="button lime" type="submit">Save password</button></form>';
       else body = '<form data-lg-form="' + mode + '"><label class="lg-field">Email<input name="email" type="email" autocomplete="email" required></label><label class="lg-field">Password' + (mode === 'signup' ? ' <small>8+ characters</small>' : '') + '<input name="password" type="password" autocomplete="' + (mode === 'signup' ? 'new-password' : 'current-password') + '" minlength="' + (mode === 'signup' ? 8 : 1) + '" required></label><button class="button lime" type="submit">' + (mode === 'signup' ? 'Create account' : 'Sign in') + '</button></form>' +
         '<div class="lg-row">' + (mode === 'signup' ? '<button type="button" class="lg-link" data-lg="to-signin">I already have an account</button>' : '<button type="button" class="lg-link" data-lg="to-signup">Create an account</button><button type="button" class="lg-link" data-lg="to-forgot">Forgot password?</button>') + '</div>' +
-        '<button type="button" class="lg-skip" data-lg="skip">Use without an account (this device only)</button>';
-      gate.innerHTML = '<div class="lg-card" role="dialog" aria-modal="true" aria-labelledby="lg-title"><div class="lg-brand"><span class="brand-mark">L</span><span>LIFTLY</span></div><span class="dash-kicker">' + (mode === 'signup' ? 'NEW ACCOUNT' : mode === 'reset' || mode === 'forgot' ? 'PASSWORD' : 'WELCOME BACK') + '</span><h2 id="lg-title">' + titles[mode] + '</h2>' + body + '<p class="lg-msg" role="alert"></p><p class="lg-fine">Your training, food and weight logs sync privately to your account. Only you can read them.</p></div>';
+        '<button type="button" class="lg-skip" data-lg="skip">' + (gateDismissible ? 'Not now · keep using this device only' : 'Use without an account (this device only)') + '</button>';
+      gate.innerHTML = '<div class="lg-card" role="dialog" aria-modal="true" aria-labelledby="lg-title">' + (gateDismissible ? '<button type="button" class="lg-close" data-lg="skip" aria-label="Close">×</button>' : '') + '<div class="lg-brand"><span class="brand-mark">L</span><span>LIFTLY</span></div><span class="dash-kicker">' + (mode === 'signup' ? 'NEW ACCOUNT' : mode === 'reset' || mode === 'forgot' ? 'PASSWORD' : 'WELCOME BACK') + '</span><h2 id="lg-title">' + titles[mode] + '</h2>' + body + '<p class="lg-msg" role="alert"></p><p class="lg-fine">Your training, food and weight logs sync privately to your account. Only you can read them.</p></div>';
       var first = gate.querySelector('input,button'); if (first) first.focus();
       if (linkError && mode === 'signin') { notice('That link didn’t work (' + linkError.replace(/\+/g, ' ') + '). Sign in, or create the account again to get a new link.'); linkError = ''; }
     });
@@ -244,7 +275,7 @@
     var b = e.target.closest && e.target.closest('[data-lg]'); if (!b || !gate || !gate.contains(b)) return;
     var a = b.dataset.lg;
     if (a === 'to-signin') showGate('signin'); else if (a === 'to-signup') showGate('signup'); else if (a === 'to-forgot') showGate('forgot');
-    else if (a === 'skip') { lsSet(SKIP, '1'); closeGate(); resolveAuth(null); }
+    else if (a === 'skip') { lsSet(SKIP, '1'); gateDismissible = false; closeGate(); resolveAuth(null); if (window.LiftlyApp && window.LiftlyApp.refreshAccount) window.LiftlyApp.refreshAccount(); }
     else if (a === 'resend' && client && pendingEmail) { b.disabled = true; client.auth.resend({ type: 'signup', email: pendingEmail, options: { emailRedirectTo: appUrl() } }).then(function (r) { if (r && r.error) throw r.error; notice('Sent again. Check your inbox and spam folder.'); }).catch(function (err) { notice(friendly(err)); }).then(function () { b.disabled = false; }); }
   });
   document.addEventListener('submit', function (e) {

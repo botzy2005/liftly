@@ -76,3 +76,7 @@ Double-click `start-liftly.bat` (needs Node.js) and open http://127.0.0.1:4173. 
 ## First-run profile setup
 
 After someone signs up (or signs in without a finished profile), Liftly asks five short questions: name, age, sex, height, weight, goal, experience, training days and where they train. It waits until their saved data has loaded, so returning users are never asked twice. The answers fill the same fields as **Build**, sync to their account and can be edited later in Build. People who already filled in Build with their name skip it.
+
+## If the site says "Sync problem · saved on this device"
+
+Open **Sync problem** (or Progress → Your data) to see the reason. "Permission denied" means the database tables are missing their API permissions: open Supabase → **SQL Editor**, paste the whole of `supabase-setup.sql` and click **Run** (it is safe to run again). Liftly keeps everything on the device meanwhile and uploads it on the next sync. Signing out or switching accounts never deletes a device's logs: they are set aside for that account and come back when it signs in again.

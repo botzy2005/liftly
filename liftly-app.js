@@ -489,7 +489,7 @@
     else if (ui.view === 'fuel') renderFuel();
     else if (ui.view === 'progress') renderProgress();
     else if (ui.view === 'coach') renderCoach();
-    var st = $('#sync-status'); if (st) { st.textContent = syncLabel(); st.dataset.state = sync.status; }
+    refreshAccount();
   }
   function setView(v) {
     if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(v) < 0) v = 'today';
@@ -1087,7 +1087,7 @@
       '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
       '<section class="panel">' + historyHtml().replace('<section class="hl-history">', '<section class="hl-history progress-history">') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div><p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div></section>' +
       '</div></div>';
   }
 
@@ -1548,10 +1548,32 @@
   function syncLabel() {
     return { local: 'Saved on this device', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Synced to your account', unavailable: CLOUD ? 'This device only · not signed in' : 'This device only · sign-in sync unavailable', error: 'Sync problem · saved on this device' }[sync.status] || '';
   }
+  function syncProblem(err) {
+    var m = String((err && (err.message || err.code)) || err || '');
+    sync.errorText = /permission denied|42501/i.test(m) ? 'Your account’s database won’t let Liftly read or save (permission denied). The site owner needs to run the latest supabase-setup.sql. Your logs are safe on this device and will sync once that is fixed.'
+      : /jwt|token|401|not signed/i.test(m) ? 'Your sign-in has expired. Sign out and sign in again; your logs on this device are kept and will sync.'
+      : /fetch|network|failed to/i.test(m) ? 'Can’t reach your account right now (offline?). Your logs are safe on this device and will sync when you’re back online.'
+      : 'Your account couldn’t be reached' + (m ? ' (' + m.slice(0, 120) + ')' : '') + '. Your logs are safe on this device and will sync when it works again.';
+    setSyncStatus('error');
+  }
+  // Header account control: Sign in / Create account for guests, the account menu when signed in.
+  function accountHtml() {
+    if (!CLOUD) return '';
+    var lc = window.LiftlyCloud, inn = lc && lc.signedIn && lc.signedIn();
+    if (inn) return '<button type="button" class="acct-btn signed" data-action="account-menu" aria-haspopup="dialog" title="' + esc(lc.email()) + '"><span class="acct-dot" aria-hidden="true"></span><span class="acct-text">Account</span></button>';
+    return '<button type="button" class="acct-btn" data-action="open-signin">Sign in</button><button type="button" class="acct-btn primary" data-action="open-signup">Create account</button>';
+  }
+  function refreshAccount() {
+    var el = $('#acct-slot'); if (el) el.innerHTML = accountHtml();
+    var top = $('#acct-slot-top'); if (top) top.innerHTML = accountHtml();
+    var st = $('#sync-status'); if (st) { st.textContent = syncLabel(); st.dataset.state = sync.status; st.title = sync.status === 'error' ? (sync.errorText || '') : ''; }
+  }
   function setSyncStatus(st) {
     sync.status = st;
     var el = $('#sync-status');
-    if (el) { el.textContent = syncLabel(); el.dataset.state = st; }
+    if (el) { el.textContent = syncLabel(); el.dataset.state = st; el.title = st === 'error' ? (sync.errorText || '') : ''; }
+    if (st !== 'error') sync.errorText = '';
+    var slot = $('#acct-slot'); if (slot) slot.innerHTML = accountHtml(); var slotTop = $('#acct-slot-top'); if (slotTop) slotTop.innerHTML = accountHtml();
   }
   function monthOf(k) { return /^\d{4}-\d{2}/.test(k || '') ? String(k).slice(0, 7) : 'undated'; }
   function chunkState() {
@@ -1614,7 +1636,7 @@
     }).then(function () { saveBase(); if (!sync.timer) setSyncStatus('synced'); }, function (err) {
       console.warn('Liftly sync write failed', err);
       Object.keys(docs).forEach(function (k) { if (sync.lastSent[k] === docs[k]) delete sync.lastSent[k]; });
-      setSyncStatus('error');
+      syncProblem(err);
       clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000);
     });
     return sync.queue;
@@ -1691,7 +1713,7 @@
           if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
           else setSyncStatus('synced');
           maybeOnboard();
-        }, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); setSyncStatus('error'); });
+        }, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); syncProblem(err); });
       });
     }).catch(function (err) { console.warn('Liftly sync unavailable', err); settled = true; clearTimeout(fallback); setSyncStatus('unavailable'); });
   }
@@ -1990,6 +2012,10 @@
       case 'coach-clear': askConfirm('Clear the coach conversation?', 'Clear').then(function (ok) { if (ok) { app.coachChat = []; save(); renderCoach(); } }); break;
       case 'claude-food': { var cf = foodForm(); if (cf) claudeFoodEstimate(cf); break; }
       case 'export-data': exportBackup(); break;
+      case 'open-signin': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signin'); break;
+      case 'open-signup': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signup'); break;
+      case 'sync-info': askConfirm(sync.status === 'error' ? (sync.errorText || 'Liftly couldn’t sync.') + ' Try again now?' : syncLabel(), sync.status === 'error' ? 'Try again' : 'OK').then(function (ok) { if (ok && sync.status === 'error') { if (sync.ready) pushNow(); else location.reload(); } }); break;
+      case 'account-menu': askConfirm('Signed in as ' + (window.LiftlyCloud ? window.LiftlyCloud.email() : '') + '. ' + syncLabel() + '. Sign out on this device? Your logs here are set aside for this account, not deleted, and come back when you sign in again.', 'Sign out').then(function (ok) { if (ok && window.LiftlyCloud) Promise.resolve(sync.ready ? pushNow() : null).catch(function () {}).then(function () { window.LiftlyCloud.signOut(); }); }); break;
       case 'sign-out': askConfirm('Sign out of Liftly on this device? Your data stays safe in your account; this device’s copy is removed.', 'Sign out').then(function (ok) { if (ok) { Promise.resolve(pushNow()).catch(function () {}).then(function () { window.LiftlyCloud.signOut(); }); } }); break;
       case 'sign-in': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn(); break;
       case 'install-app': if (window.LiftlyInstall) window.LiftlyInstall.show(); break;
@@ -2141,7 +2167,7 @@
   var startView = 'today';
   try { var qv = new URLSearchParams(location.search).get('view'); if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(qv) >= 0) startView = qv; } catch (_) {}
   setView(startView);
-  window.LiftlyApp = { version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
+  window.LiftlyApp = { refreshAccount: function () { refreshAccount(); }, version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
   if (HOSTED && !location.hash && hasMeaningfulData()) { var tr = $('#trainer'); if (tr) tr.scrollIntoView({ block: 'start' }); }
   startSync();
 

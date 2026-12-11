@@ -1228,13 +1228,29 @@
     .ob-choices.four .ob-options{grid-template-columns:repeat(4,1fr)}
     .ob-next{min-width:0;flex:1}
   }
+
+  /* ---- account control ---- */
+  .acct-slot{display:inline-flex;gap:6px;align-items:center}
+  .acct-btn{display:inline-flex;align-items:center;gap:7px;height:32px;padding:0 12px;background:transparent;color:var(--t-ink);border:1px solid var(--t-line-2);font:600 11px var(--t-mono);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;white-space:nowrap}
+  .acct-btn:hover{border-color:#5a5660}.acct-btn.primary{background:var(--t-red);color:#0a0a0b;border-color:var(--t-red)}
+  .acct-btn:focus-visible,html body button.sync-status:focus-visible{outline:2px solid var(--t-red);outline-offset:2px}
+  .acct-dot{width:7px;height:7px;border-radius:50%;background:var(--t-ok)}
+  html body button.sync-status{cursor:pointer;background:transparent;font:inherit}
+  html body .sync-status[data-state=error]{color:var(--t-amber)!important;border-color:#6b5320!important}
+  @media(max-width:600px){html body .sync-status[data-state=error]{display:inline-block!important;max-width:130px}}
+  .sync-err-note{color:var(--t-amber)!important}
+  .top-acct{margin-right:10px}.top-acct .acct-btn.primary{display:none}
+  @media(max-width:600px){.top-acct .acct-btn{height:36px}.topbar .nav-cta{padding-left:10px;padding-right:10px}}
+  .lg-close{position:absolute;top:10px;right:12px;width:34px;height:34px;background:none;border:0;color:var(--t-muted);font-size:24px;cursor:pointer}
+  .lg-close:focus-visible{outline:2px solid var(--t-red)}
+  @media(max-width:600px){.acct-btn{height:30px;padding:0 9px;font-size:10px}.acct-btn.primary{display:none}.acct-text{display:none}.app-top-right{gap:6px;flex-wrap:wrap;justify-content:flex-end}}
 </style>
 </head>
 <body>
   <header class="shell topbar">
     <a class="brand" href="#home" aria-label="Liftly home"><span class="brand-mark">L</span><span class="brand-word">liftly<small>TRAINING, ADAPTED</small></span></a>
     <nav class="navlinks" aria-label="Main navigation"><a href="#method">The method</a><a href="#features">What you get</a><a href="#trainer">Explore the app</a><a href="science.html">Science</a></nav>
-    <a class="nav-cta" href="#trainer">Open the trainer <span aria-hidden="true">↗</span></a>
+    <span class="acct-slot top-acct" id="acct-slot-top"></span><a class="nav-cta" href="#trainer">Open the trainer <span aria-hidden="true">↗</span></a>
   </header>
   <main>
     <section class="shell hero" id="home">
@@ -1286,7 +1302,7 @@
             <div class="sidebar-bottom"><strong>Your training, your history.</strong>Every logged session helps you see what is changing.</div>
           </aside>
           <div class="app-main">
-            <div class="app-top"><div class="app-top-left"><strong id="app-date">TODAY · TUESDAY</strong><span id="app-sub">Your training space</span></div><div class="app-top-right"><span class="sync-status" id="sync-status" role="status"></span><div class="avatar" id="user-avatar">A</div></div></div>
+            <div class="app-top"><div class="app-top-left"><strong id="app-date">TODAY · TUESDAY</strong><span id="app-sub">Your training space</span></div><div class="app-top-right"><button type="button" class="sync-status" id="sync-status" role="status" data-action="sync-info"></button><span class="acct-slot" id="acct-slot"></span><div class="avatar" id="user-avatar">A</div></div></div>
             <div class="view active" id="view-today"></div>
             <div class="view" id="view-build"></div>
             <div class="view" id="view-training"></div>

@@ -38,6 +38,15 @@ drop policy if exists "own usage insert" on public.liftly_ai_usage;
 create policy "own usage read"   on public.liftly_ai_usage for select using (auth.uid() = user_id);
 create policy "own usage insert" on public.liftly_ai_usage for insert with check (auth.uid() = user_id and created_at >= now() - interval '1 minute');
 
+-- 3b) Table permissions for the API roles. New Supabase projects no longer grant these automatically,
+-- and without them every request fails with "permission denied" even though the policies above are correct.
+-- Signed-out visitors (anon) get nothing; signed-in people get only what the policies allow on their own rows.
+revoke all on public.liftly_docs     from anon;
+revoke all on public.liftly_ai_usage from anon;
+grant select, insert, update, delete on public.liftly_docs     to authenticated;
+grant select, insert                 on public.liftly_ai_usage to authenticated;
+grant usage, select on all sequences in schema public to authenticated;
+
 -- 4) Live updates between a person's phone and PC.
 do $$ begin
   alter publication supabase_realtime add table public.liftly_docs;
