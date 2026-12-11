@@ -354,6 +354,11 @@
     if (b && R.buildValid(b)) {
       var l = learning(), t = R.buildTargets(b, l.ready ? l.value : null);
       t.source = l.ready ? 'learned' : 'build';
+      if (vacationState().active) {
+        t.calories = Math.max(b.sex === 'female' ? 1200 : 1500, Math.round(t.maintenance / 25) * 25);
+        t.carbs = Math.max(0, Math.round((t.calories - t.protein * 4 - t.fat * 9) / 4));
+        t.weeklyKg = 0; t.vacation = true;
+      }
       return t;
     }
     return { valid: false, calories: 2100, protein: 145, carbs: 220, fat: 70, source: 'default' };
@@ -367,6 +372,7 @@
   function activeWorkout() { return findWorkout(logger.activeId) || logger.workouts[0] || null; }
   function todaysWorkout() {
     var wd = weekdayName();
+    if (vacationState().active) return null;
     return logger.workouts.find(function (w) { return w.day === wd; }) || null;
   }
   function blankSet(e, lastWeight) { return { weight: lastWeight != null ? lastWeight : (e.weight || ''), reps: String(R.repRange(e.reps)[1]), rpe: '', type: 'Normal', done: false }; }
@@ -476,6 +482,7 @@
     var a = $('#user-avatar'); if (a) a.textContent = String(app.name || 'A').trim().slice(0, 1).toUpperCase() || 'A';
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
+    settleVacation();
     if (ui.view === 'today') renderToday();
     else if (ui.view === 'build') renderBuild();
     else if (ui.view === 'training') renderTraining();
@@ -535,7 +542,7 @@
       : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
     host.innerHTML = '<div class="today-dashboard">' +
       '<header class="today-heading"><div><span class="dash-kicker">YOUR TRAINING SPACE</span><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '.</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · Training, food and bodyweight at a glance.</p></div></header>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Edit split ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
+      briefCard() + vacationCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Edit split ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' + vacationControl() +
       '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
       '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<div class="dash-food-list">' + (meals || '<div class="weight-chart-empty">No food logged today yet.</div>') + '</div><button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
       '<div class="today-lower-grid"><section class="panel today-weight-card"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lw ? 'latest weigh-in' : 'no weigh-in yet') + '</span></div>' + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
@@ -639,6 +646,18 @@
     var replacing = logger.workouts.filter(function (w) { return w.source === 'build'; });
     var inProgress = replacing.filter(function (w) { var s = logger.sessions[w.id]; return s && Object.keys(s.sets || {}).some(function (k) { return (s.sets[k] || []).some(function (x) { return x.done; }); }); });
     if (inProgress.length && !opts.confirmed) { askConfirm('Unfinished logged sets in ' + inProgress.map(function (w) { return w.name; }).join(', ') + ' will be discarded when the split is regenerated. Finished workouts in your history are kept.', 'Regenerate split').then(function (ok) { if (ok) saveBuild(form, { confirmed: true }); }); return; }
+    var split = commitBuild(d, {});
+    toast('Build saved · ' + split.length + '-day split added to Training · ' + t.calories.toLocaleString() + ' kcal target');
+    setView('training');
+    scrollToApp();
+  }
+  // Writes a Build setup into app state. Shared by the Build form and first-run onboarding.
+  // opts.keepSplit: keep the current workouts instead of generating a new split.
+  function commitBuild(d, opts) {
+    opts = opts || {};
+    d = Object.assign({}, d);
+    var t = R.buildTargets(d);
+    var replacing = opts.keepSplit ? [] : logger.workouts.filter(function (w) { return w.source === 'build'; });
     var name = d.name; delete d.name;
     app.name = name || app.name || 'Athlete';
     var isNew = !app.build;
@@ -647,14 +666,14 @@
     app.days = d.days; app.equipment = d.equipment;
     if (isNew) research.blockStart = today();
     if (R.datedWeights(app.weights).every(function (w) { return w.date !== today(); })) app.weights.push({ date: today(), kg: d.weight });
-    replacing.forEach(function (w) { delete logger.sessions[w.id]; });
-    var split = makeSplit(d);
-    logger.workouts = split.concat(logger.workouts.filter(function (w) { return w.source !== 'build'; }));
-    logger.activeId = (todaysWorkout() || split[0]).id;
+    var split = opts.keepSplit ? logger.workouts.filter(function (w) { return w.source === 'build'; }) : makeSplit(d);
+    if (!opts.keepSplit) {
+      replacing.forEach(function (w) { delete logger.sessions[w.id]; });
+      logger.workouts = split.concat(logger.workouts.filter(function (w) { return w.source !== 'build'; }));
+      var tw = todaysWorkout(); logger.activeId = (tw || split[0]).id;
+    }
     save();
-    toast('Build saved · ' + split.length + '-day split added to Training · ' + t.calories.toLocaleString() + ' kcal target');
-    setView('training');
-    scrollToApp();
+    return split;
   }
 
   /* ---------- Training ---------- */
@@ -853,7 +872,7 @@
         : '<section class="liftly-ai-box" aria-label="Optional on-device AI"><div class="liftly-ai-head"><b>On-device AI estimate</b><span>Free · private · no API</span></div><button class="button small ghost" id="liftly-ai-estimate" type="button">Estimate an unlisted food with AI</button><p id="liftly-ai-status" aria-live="polite">Needs HTTPS + WebGPU. The first use downloads several hundred MB, and later use can work offline. The catalog works without it.</p></section>') +
       '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form>' +
       '</div><div>' +
-      '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets that learn from your log</h4><p>Confirmed food days and dated weigh-ins recalibrate maintenance. One day never rewrites it.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
+      microPanel() + foodHistoryPanel() + '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets that learn from your log</h4><p>Confirmed food days and dated weigh-ins recalibrate maintenance. One day never rewrites it.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
       '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>confirmed food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
       '<div class="liftly-research-confirm"><div><strong>' + (confirmed ? 'Today’s log is confirmed' : 'Confirm today’s food log') + '</strong><small>' + Math.round(tt.kcal).toLocaleString() + ' kcal · ' + meals.length + ' entries. Confirm only complete days. Editing an entry un-confirms the day until you confirm again.</small></div><button type="button" class="button small' + (confirmed ? ' ghost' : '') + '" data-action="confirm-food"' + (meals.length ? '' : ' disabled') + '>' + (confirmed ? 'Re-confirm' : 'Confirm today') + '</button></div></section>' +
       '<div class="panel"><div class="panel-head"><h4>Find a food</h4><span class="panel-meta">' + foods.length + ' foods · offline</span></div><div class="form-row"><input id="fix-food-search" type="search" placeholder="Search foods…" aria-label="Search foods" autocomplete="off" value="' + esc(ui.foodQuery) + '"></div><div id="fix-food-options" class="food-list">' + foodChoices(ui.foodQuery) + '</div>' +
@@ -965,7 +984,7 @@
   }
   function weekStatus() {
     var mon = mondayKey(0), doneThisWeek = logger.history.filter(function (h) { return R.dateKey(h.date) >= mon; });
-    var planned = logger.workouts.filter(function (w) { return w.day; });
+    var planned = vacationState().active ? [] : logger.workouts.filter(function (w) { return w.day; });
     var doneIds = {}; doneThisWeek.forEach(function (h) { doneIds[h.workoutId || h.name] = true; });
     var todayIdx = DAYS.indexOf(weekdayName());
     var pending = planned.filter(function (w) { return !doneIds[w.id] && !doneIds[w.name]; })
@@ -982,7 +1001,7 @@
       var cells = [];
       for (var d = 0; d < 7; d++) {
         var day = new Date(start); day.setDate(start.getDate() + w * 7 + d);
-        var k = R.localDay(day), state = done[k] ? 'done' : k > t ? 'future' : (plannedDays[DAYS[d]] && firstUse && k >= firstUse && k < t) ? 'miss' : 'rest';
+        var k = R.localDay(day), state = done[k] ? 'done' : k > t ? 'future' : (plannedDays[DAYS[d]] && firstUse && k >= firstUse && k < t && !inVacation(k)) ? 'miss' : 'rest';
         cells.push({ key: k, state: state });
       }
       weeks.push(cells);
@@ -1058,7 +1077,7 @@
       (chart.empty ? '<p class="empty">Log weigh-ins and food to see your bodyweight and calories together.</p>' : chart.svg + '<div class="wc-legend"><span class="l-line">7-day average weight</span><span class="l-dot">weigh-in</span><span class="l-bar">daily kcal</span><span class="l-target">kcal target</span></div>') +
       '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><input name="date" type="date" value="' + today() + '" max="' + today() + '" aria-label="Weigh-in date"><button class="button small" type="submit">＋ Log weight</button></form>' +
       '<details class="progress-more"><summary>All weigh-ins (' + app.weights.length + ')</summary><div class="progress-list">' + (weightRows || '<p class="empty">No weigh-ins yet.</p>') + '</div></details></section>' +
-      '<div class="two-col"><div>' +
+      goalCurvePanel() + '<div class="two-col"><div>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">MAINTENANCE · ESTIMATE</span><a class="text-link" href="science.html#nutrition">Method ↗</a></div><div class="fuel-glance"><div><strong>' + (eb.formula ? eb.formula.toLocaleString() : '—') + '</strong><small>formula estimate (Build)</small></div><div><strong>' + (eb.measured ? eb.measured.toLocaleString() : '—') + '</strong><small>' + (eb.measured ? 'measured from your log' : 'measured · needs data') + '</small></div><div><strong>' + (eb.measured && eb.formula ? signed(eb.measured - eb.formula, 0) : '—') + '</strong><small>measured vs formula</small></div></div>' +
       '<p class="progress-note">' + ebLine + '</p><p class="progress-note">' + (eb.measured ? 'Learned from ' + eb.learning.observations.length + ' two-week window' + (eb.learning.observations.length === 1 ? '' : 's') + '. Food & Fuel targets use it.' : 'Measured maintenance unlocks at 14 confirmed food days and 14 weigh-in days spanning two weeks. You have ' + eb.learning.confirmedCount + ' and ' + eb.learning.weighIns + '.') + ' Bodyweight change can’t tell fat, muscle and water apart.</p></section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">WORKING SETS PER MUSCLE · LAST 7 DAYS</span></div>' + (anySets ? '<div class="muscle-list">' + muscleRows + '</div>' : '<p class="empty">Finish a workout to see weekly sets per muscle group.</p>') + '<p class="progress-note small">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017 ↗</a>). Groups under 6 sets are flagged as low volume. That threshold is a Liftly default, not a rule.</p></section>' +
@@ -1070,6 +1089,436 @@
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div><p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div></section>' +
       '</div></div>';
+  }
+
+  /* ================= Sodium & potassium (typical values, estimates) ================= */
+  // mg per 100 g (as eaten). First match wins, so specific names come before general ones.
+  var MICRO = [
+    [/peanut butter|nut butter/, 420, 650], [/protein powder|whey|isolate|casein/, 450, 650], [/sweet potato|shakarkand/, 50, 340],
+    [/potato|aloo/, 8, 420], [/greek yog|skyr/, 40, 150], [/yog|curd|dahi|lassi|buttermilk|chaas/, 45, 155], [/paneer|cottage/, 35, 90],
+    [/cheese/, 620, 100], [/butter/, 300, 25], [/ghee|oil/, 2, 3], [/milk/, 45, 150], [/egg|omelet|omelette/, 125, 135],
+    [/tuna/, 250, 230], [/salmon|fish|mackerel|sardine|rohu|pomfret/, 70, 350], [/prawn|shrimp|crab/, 150, 200],
+    [/chicken|turkey/, 75, 250], [/beef|steak|mutton|lamb|goat|pork|ham/, 70, 310], [/bacon|sausage|salami/, 1100, 300],
+    [/tofu|soya|soy chunk|nutrela/, 20, 250], [/lentil|dal|daal|sambar|moong|toor|masoor/, 200, 330], [/chickpea|chana|rajma|kidney|bean|hummus/, 150, 360],
+    [/peanut|almond|cashew|walnut|pista|nuts|seed|chia|flax/, 8, 650], [/oat|muesli|granola|cereal|cornflake/, 40, 380],
+    [/roti|chapati|chapatti|paratha|naan|phulka|tortilla|wrap/, 330, 190], [/bread|toast|bun|bagel|pav/, 480, 150], [/dosa|idli|uttapam/, 260, 110],
+    [/poha|upma|khichdi|pulao|biryani|fried rice/, 330, 140], [/pasta|noodle|macaroni|spaghetti/, 220, 90], [/rice|quinoa|couscous/, 5, 45],
+    [/pizza|burger|sandwich|fries|nugget|samosa|pakora/, 520, 240], [/chips|crisps|namkeen|bhujia|popcorn/, 600, 800], [/biscuit|cookie|cracker|rusk|cake|brownie|muffin/, 380, 150],
+    [/chocolate|candy|sweet|ice cream|gulab|ladoo|halwa|jalebi/, 60, 260], [/banana/, 1, 360], [/avocado/, 7, 485], [/coconut water/, 105, 250],
+    [/apple|pear|grape|orange|mango|papaya|pineapple|melon|berry|berries|kiwi|peach|fruit|guava|pomegranate/, 2, 190],
+    [/spinach|palak|broccoli|kale|cabbage|cauliflower|gobi|bhindi|okra|capsicum|pepper|carrot|beet|peas|beans|brinjal|baingan/, 40, 320],
+    [/tomato|onion|cucumber|lettuce|salad|veg/, 10, 200], [/soup|curry|gravy|sabzi|masala/, 340, 220], [/juice|smoothie|shake/, 15, 200],
+    [/coffee|tea|chai/, 3, 60], [/cola|soda|soft drink|energy drink/, 10, 3], [/sugar|honey|jaggery/, 5, 20], [/salt|pickle|achar|sauce|ketchup|soy sauce/, 1500, 200]
+  ];
+  var MICRO_DEFAULT = [150, 220];
+  function entryGrams(m, food) {
+    var amt = num(m.amount);
+    if (food && amt > 0 && m.unit) return Math.max(1, portionFactor(food, amt, m.unit) * (Number(food.servingGrams) || 100));
+    if (amt > 0 && (m.unit === 'g' || m.unit === 'ml')) return amt;
+    return Math.max(10, num(m.kcal) / 1.5); // rough density fallback: ~1.5 kcal per gram
+  }
+  function entryMicro(m) {
+    if (m.na != null || m.k != null) return { na: num(m.na), k: num(m.k), known: true };
+    var name = String(m.food || m.name || '').toLowerCase(), food = matchFood(m.food || m.name);
+    var row = MICRO.find(function (r) { return r[0].test(name); }), per = row ? [row[1], row[2]] : MICRO_DEFAULT;
+    var g = entryGrams(m, food);
+    return { na: per[0] * g / 100, k: per[1] * g / 100, known: !!row };
+  }
+  function microTotals(list) {
+    var a = { na: 0, k: 0, n: 0, guessed: 0 };
+    list.forEach(function (m) { var x = entryMicro(m); a.na += x.na; a.k += x.k; a.n++; if (!x.known) a.guessed++; });
+    return a;
+  }
+  function microTargets() {
+    var sex = app.build && app.build.sex;
+    return { na: 2300, k: sex === 'female' ? 2600 : sex === 'male' ? 3400 : 3000 };
+  }
+  function microBar(label, v, target, cap) {
+    var pct = target ? v / target : 0, over = cap && pct > 1;
+    return '<div class="micro-row' + (over ? ' over' : '') + '"><span>' + label + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(pct * 100)) + '%"></i></div><b>' + Math.round(v).toLocaleString() + '<small> / ' + (cap ? '≤ ' : '') + target.toLocaleString() + ' mg</small></b></div>';
+  }
+  function microPanel() {
+    var list = todayMeals(), m = microTotals(list), mt = microTargets();
+    return '<section class="panel micro-panel"><div class="dash-card-top"><span class="dash-kicker">SODIUM · POTASSIUM · ESTIMATE</span><span class="activity-count">today</span></div>' +
+      (list.length ? microBar('Sodium', m.na, mt.na, true) + microBar('Potassium', m.k, mt.k, false) +
+        '<p class="progress-note">Sodium is an upper limit (about 2,300 mg a day); potassium is an adequate-intake target for ' + (app.build && app.build.sex ? 'your sex' : 'adults') + '. Estimated from typical values per food' + (m.guessed ? ', and rough for ' + m.guessed + ' unlisted ' + (m.guessed === 1 ? 'entry' : 'entries') : '') + '. Salt added at the table and cooking salt are mostly not counted, so real sodium is usually higher.</p>'
+        : '<p class="empty">Log food to see sodium and potassium for today.</p>') + '</section>';
+  }
+
+  /* ================= 30-day food history ================= */
+  function foodHistory(n) {
+    var by = {};
+    app.meals.forEach(function (m) { if (m.date) (by[m.date] = by[m.date] || []).push(m); });
+    var days = [], t = today(), tg = targets();
+    for (var i = n - 1; i >= 0; i--) {
+      var k = daysAgoKey(i), list = by[k] || [], tot = mealTotals(list), mic = microTotals(list), snap = research.confirmedFood[k];
+      days.push({ key: k, list: list, kcal: tot.kcal, p: tot.p, c: tot.c, f: tot.f, na: mic.na, kmg: mic.k, logged: list.length > 0, today: k === t, confirmed: !!(snap && Math.abs(num(snap.kcal) - tot.kcal) < 2) });
+    }
+    var done = days.filter(function (d) { return d.logged && !d.today; });
+    var avg = function (key) { return done.length ? done.reduce(function (s, d) { return s + d[key]; }, 0) / done.length : null; };
+    return { days: days, done: done, avgKcal: avg('kcal'), avgP: avg('p'), avgNa: avg('na'), avgK: avg('kmg'), proteinHit: done.filter(function (d) { return d.p >= tg.protein * 0.9; }).length, calHit: done.filter(function (d) { return Math.abs(d.kcal - tg.calories) <= tg.calories * 0.1; }).length, target: tg };
+  }
+  function foodHistoryPanel() {
+    var h = foodHistory(30), tg = h.target, W = 600, H = 150, L = 6, Rr = 40, bottom = 130, top = 10;
+    var kmax = Math.max(tg.calories * 1.25, Math.max.apply(null, [0].concat(h.days.map(function (d) { return d.kcal; })))), bw = (W - L - Rr) / 30;
+    var y = function (v) { return bottom - v / kmax * (bottom - top); };
+    var bars = h.days.map(function (d, i) {
+      if (!d.logged) return '<rect class="fh-none" x="' + (L + i * bw + 1).toFixed(1) + '" y="' + (bottom - 2) + '" width="' + (bw - 2).toFixed(1) + '" height="2"></rect>';
+      var near = Math.abs(d.kcal - tg.calories) <= tg.calories * 0.1, cls = d.today ? 'fh-today' : near ? 'fh-hit' : d.kcal > tg.calories ? 'fh-over' : 'fh-under';
+      return '<rect class="fh-bar ' + cls + '" x="' + (L + i * bw + 1).toFixed(1) + '" y="' + y(d.kcal).toFixed(1) + '" width="' + (bw - 2).toFixed(1) + '" height="' + (bottom - y(d.kcal)).toFixed(1) + '"><title>' + esc(fmtDate(d.key)) + ': ' + Math.round(d.kcal) + ' kcal · ' + round1(d.p) + ' g protein</title></rect>';
+    }).join('');
+    var svg = '<svg class="fh-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Calories per day, last 30 days"><line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(tg.calories).toFixed(1) + '" y2="' + y(tg.calories).toFixed(1) + '"></line><text class="wc-axis" x="' + (W - Rr + 4) + '" y="' + (y(tg.calories) + 3).toFixed(1) + '">' + tg.calories + '</text>' + bars +
+      '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(h.days[0].key)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">Today</text></svg>';
+    var shown = ui.historyAll ? h.days.slice().reverse() : h.days.slice().reverse().slice(0, 14);
+    var rows = shown.filter(function (d) { return d.logged && !d.today; }).map(function (d) {
+      return '<details class="fh-day"><summary><span>' + esc(fmtDate(d.key)) + (d.today ? ' · today' : '') + (d.confirmed ? ' <i class="fh-ok" title="Confirmed day">✓</i>' : '') + '</span><b>' + Math.round(d.kcal).toLocaleString() + ' kcal</b><small>' + Math.round(d.p) + 'P · ' + Math.round(d.c) + 'C · ' + Math.round(d.f) + 'F · Na ' + Math.round(d.na).toLocaleString() + ' · K ' + Math.round(d.kmg).toLocaleString() + '</small></summary>' +
+        d.list.map(function (m) { return '<div class="meal-row"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F</small></span><b>' + Math.round(num(m.kcal)) + ' kcal</b></div>'; }).join('') +
+        (d.today ? '' : '<button class="button small ghost" type="button" data-action="copy-day" data-day="' + d.key + '">Copy this day to today</button>') + '</details>';
+    }).join('');
+    var tile = function (v, u, l) { return '<div><strong>' + v + (u ? '<i>' + u + '</i>' : '') + '</strong><small>' + l + '</small></div>'; };
+    var n = h.done.length;
+    return '<section class="panel food-history"><div class="dash-card-top"><span class="dash-kicker">FOOD HISTORY · 30 DAYS</span><span class="activity-count">' + n + ' day' + (n === 1 ? '' : 's') + ' logged</span></div>' +
+      (n || h.days[29].logged ? '<div class="fuel-glance">' + tile(h.avgKcal ? Math.round(h.avgKcal).toLocaleString() : '—', 'kcal', 'average / logged day') + tile(h.avgP ? Math.round(h.avgP) : '—', 'g', 'average protein') + tile(n ? h.proteinHit + '/' + n : '—', '', 'days protein ≥ 90%') + '</div>' +
+        '<div class="fuel-glance">' + tile(h.avgNa ? Math.round(h.avgNa).toLocaleString() : '—', 'mg', 'avg sodium (est.)') + tile(h.avgK ? Math.round(h.avgK).toLocaleString() : '—', 'mg', 'avg potassium (est.)') + tile(n ? h.calHit + '/' + n : '—', '', 'days within ±10% kcal') + '</div>' + svg +
+        '<div class="wc-legend"><span class="l-bar">within ±10% of target</span><span class="fh-key over">over</span><span class="fh-key under">under</span></div><div class="fh-list">' + rows + '</div>' +
+        (h.days.filter(function (d) { return d.logged && !d.today; }).length > 14 || ui.historyAll ? '<button type="button" class="text-link" data-action="history-all">' + (ui.historyAll ? 'Show last 14 days' : 'Show all 30 days') + '</button>' : '')
+        : '<p class="empty">Nothing logged in the last 30 days. Your daily totals, averages and sodium/potassium will build up here.</p>') + '</section>';
+  }
+
+  /* ================= Goal curve ================= */
+  function goalCurve() {
+    var b = app.build; if (!b || !R.buildValid(b)) return { reason: 'Save a Build setup to see your goal curve.' };
+    var t = targets(), tl = R.timeline(b, t), target = num(b.targetWeight);
+    if (!tl) return { reason: 'Add a target weight in Build to draw the curve.' };
+    var series = rollingAverage(R.datedWeights(app.weights), 7).filter(function (w) { return w.date >= daysAgoKey(83); });
+    var cur = series.length ? series[series.length - 1] : { date: today(), kg: num(b.weight) };
+    var plan = tl.goalMatches && t.weeklyKg > 0 ? t.weeklyKg : 0, dir = tl.direction === 'lose' ? -1 : 1;
+    var remaining = Math.abs(target - cur.kg), crossed = (dir < 0 && cur.kg <= target) || (dir > 0 && cur.kg >= target);
+    var planWeeks = plan && !crossed ? Math.min(78, Math.ceil(remaining / plan)) : 0;
+    var planEnd = R.localDay(new Date(new Date(today() + 'T12:00:00').getTime() + planWeeks * 7 * 86400000));
+    var ev = b.eventEnabled && /^\d{4}-\d{2}-\d{2}$/.test(b.eventDate || '') && b.eventDate > today() ? b.eventDate : '';
+    var trend = R.weightTrend(R.datedWeights(app.weights).filter(function (w) { return w.date >= daysAgoKey(28); }));
+    var trendOk = trend != null && !crossed && ((dir < 0 && trend < -0.0005) || (dir > 0 && trend > 0.0005));
+    var trendDays = trendOk ? Math.min(540, Math.ceil(remaining / Math.abs(trend))) : 0;
+    var trendEta = trendOk ? R.localDay(new Date(new Date(today() + 'T12:00:00').getTime() + trendDays * 86400000)) : '';
+    var startKey = series.length ? series[0].date : daysAgoKey(28);
+    var endKey = [planEnd, ev, trendEta && trendDays <= 365 ? trendEta : '', R.localDay(new Date(Date.now() + 28 * 86400000))].filter(Boolean).sort().pop();
+    var W = 600, H = 220, L = 40, Rr = 14, top = 14, bottom = 190, span = Math.max(1, R.dayCount(endKey, startKey));
+    var x = function (k) { return L + R.dayCount(k, startKey) / span * (W - L - Rr); };
+    var vals = series.map(function (w) { return w.kg; }).concat([target, cur.kg]);
+    var lo = Math.min.apply(null, vals) - 0.6, hi = Math.max.apply(null, vals) + 0.6, y = function (v) { return top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top); };
+    var pts = function (a) { return a.map(function (p) { return x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1); }).join(' '); };
+    var svg = '<svg class="gc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Goal curve: weight trend and projection to ' + target + ' kg">' +
+      '<line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(target).toFixed(1) + '" y2="' + y(target).toFixed(1) + '"></line><text class="wc-axis" x="2" y="' + (y(target) + 3).toFixed(1) + '">' + target + '</text>' +
+      '<line class="gc-today" x1="' + x(today()).toFixed(1) + '" x2="' + x(today()).toFixed(1) + '" y1="' + top + '" y2="' + bottom + '"></line>' +
+      (ev ? '<line class="gc-event" x1="' + x(ev).toFixed(1) + '" x2="' + x(ev).toFixed(1) + '" y1="' + top + '" y2="' + bottom + '"></line><text class="wc-axis" text-anchor="end" x="' + (x(ev) - 3).toFixed(1) + '" y="' + (top + 9) + '">event</text>' : '') +
+      (ev && !crossed ? '<polyline class="gc-need" points="' + pts([[cur.date, cur.kg], [ev, target]]) + '"></polyline>' : '') +
+      (planWeeks ? '<polyline class="gc-plan" points="' + pts([[cur.date, cur.kg], [planEnd, target]]) + '"></polyline>' : '') +
+      (trendOk ? '<polyline class="gc-trend" points="' + pts([[cur.date, cur.kg], [trendDays <= 365 ? trendEta : endKey, trendDays <= 365 ? target : cur.kg + (trend > 0 ? 1 : -1) * Math.abs(trend) * span]]) + '"></polyline>' : '') +
+      (series.length > 1 ? '<polyline class="wc-line" points="' + pts(series.map(function (w) { return [w.date, w.kg]; })) + '"></polyline>' : '') +
+      '<circle class="wc-dot" cx="' + x(cur.date).toFixed(1) + '" cy="' + y(cur.kg).toFixed(1) + '" r="4"></circle>' +
+      '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(startKey)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">' + esc(fmtDate(endKey)) + '</text></svg>';
+    return { svg: svg, cur: cur, target: target, tl: tl, plan: plan, planWeeks: planWeeks, planEnd: planEnd, ev: ev, trend: trend, trendOk: trendOk, trendEta: trendEta, trendDays: trendDays, crossed: crossed, remaining: remaining, hasWeights: series.length > 0 };
+  }
+  function goalCurvePanel() {
+    var g = goalCurve();
+    if (g.reason) return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">GOAL CURVE</span><button class="text-link" type="button" data-go="build">Open Build ↗</button></div><p class="empty">' + esc(g.reason) + '</p></section>';
+    var notes = [];
+    if (g.crossed) notes.push('Your 7-day average is already at or past ' + g.target + ' kg. Time to set the next target.');
+    else {
+      if (g.planWeeks) notes.push('Plan pace ' + g.plan.toFixed(2) + ' kg/week → ' + g.target + ' kg around <b>' + esc(fmtDate(g.planEnd)) + '</b> (' + g.planWeeks + ' weeks).');
+      else if (!g.tl.goalMatches) notes.push('Your goal in Build does not match the direction to ' + g.target + ' kg, so there is no plan line.');
+      if (g.ev) notes.push('To reach it by ' + esc(fmtDate(g.ev)) + ' you would need ' + (g.tl.requiredKgWeek != null ? g.tl.requiredKgWeek.toFixed(2) + ' kg/week' + (g.tl.requiredPct > 1 ? ' (' + g.tl.requiredPct + '% of bodyweight, aggressive)' : '') : 'a faster pace') + '.');
+      if (g.trendOk) notes.push('Your logged trend is ' + signed(g.trend * 7, 2) + ' kg/week' + (g.trendDays <= 365 ? ' → ' + g.target + ' kg around <b>' + esc(fmtDate(g.trendEta)) + '</b> if it holds.' : ': more than a year away at this rate.'));
+      else if (g.hasWeights) notes.push('Your 4-week trend is flat or moving away from ' + g.target + ' kg, so there is no trend projection yet.');
+      else notes.push('Log weigh-ins on several days to add your real trend to the curve.');
+    }
+    return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">GOAL CURVE · ' + g.cur.kg.toFixed(1) + ' → ' + g.target + ' KG</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' + g.svg +
+      '<div class="wc-legend"><span class="l-line">7-day average</span><span class="gc-key plan">plan pace</span><span class="gc-key trend">your trend</span>' + (g.ev ? '<span class="gc-key need">needed for event</span>' : '') + '</div>' +
+      notes.map(function (n) { return '<p class="progress-note">' + n + '</p>'; }).join('') + '<p class="progress-note">Projections are estimates: real weight moves in steps and water swings.</p></section>';
+  }
+
+  /* ================= Vacation mode ================= */
+  function vacationState() {
+    var v = app.vacation, t = today();
+    if (v && v.from && v.from <= t && (!v.until || t <= v.until)) return { active: true, from: v.from, until: v.until || '', days: R.dayCount(t, v.from) + 1 };
+    return { active: false };
+  }
+  function inVacation(k) {
+    var all = (app.vacations || []).concat(app.vacation && app.vacation.from ? [{ from: app.vacation.from, to: app.vacation.until || today() }] : []);
+    return all.some(function (r) { return k >= r.from && k <= r.to; });
+  }
+  function endVacation(endKey) {
+    var v = app.vacation; if (!v || !v.from) return;
+    var to = endKey && endKey >= v.from ? endKey : today(), pausedDays = Math.max(0, R.dayCount(to, v.from) + 1);
+    app.vacations = (app.vacations || []).concat([{ from: v.from, to: to }]).slice(-20);
+    if (research.blockStart) { var d = new Date(research.blockStart + 'T12:00:00'); d.setDate(d.getDate() + pausedDays); var shifted = R.localDay(d); research.blockStart = shifted > today() ? today() : shifted; }
+    app.vacation = null; app.welcomeBack = to;
+  }
+  function settleVacation() {
+    var v = app.vacation;
+    if (v && v.until && today() > v.until) { endVacation(v.until); save(); }
+  }
+  function welcomeBack() { var w = app.welcomeBack; return w && today() >= w && today() <= R.localDay(new Date(new Date(w + 'T12:00:00').getTime() + 7 * 86400000)) ? w : ''; }
+  function vacationCard() {
+    var v = vacationState(), wb = welcomeBack();
+    if (v.active) return '<section class="panel vac-card active"><div class="dash-card-top"><span class="dash-kicker">VACATION MODE · DAY ' + v.days + '</span><button class="text-link" type="button" data-action="vac-end">End now ↗</button></div><p>Training is paused' + (v.until ? ' until <b>' + esc(fmtDate(v.until)) + '</b>' : '') + ', missed sessions are not counted, and calories are set to maintenance so you hold weight. Log food and weight if you like; nothing is required.</p></section>';
+    return (wb ? '<section class="panel vac-card back"><div class="dash-card-top"><span class="dash-kicker">WELCOME BACK</span></div><p>Your training block was shifted by the days you were away. For the first week back, start with loads about 10% lighter than last time and keep 2–3 reps in reserve.</p></section>' : '');
+  }
+  function vacationControl() {
+    if (vacationState().active) return '';
+    var min = today(), def = R.localDay(new Date(Date.now() + 7 * 86400000));
+    return '<details class="vac-start"><summary>Going away? Vacation mode</summary><form data-form="vacation"><label>Back on<input type="date" name="until" min="' + min + '" value="' + def + '"></label><button class="button small ghost" type="submit">Start vacation mode</button></form><p class="progress-note">Pauses workouts and streak penalties and sets calories to maintenance. Ends by itself on the date you pick, and your training block is shifted by the days away.</p></details>';
+  }
+
+  /* ================= Morning brief ================= */
+  function morningBrief() {
+    var t = targets(), now = new Date(), vac = vacationState(), lines = [], y = daysAgoKey(1), yl = app.meals.filter(function (m) { return m.date === y; });
+    var w = todaysWorkout(), ws = weekStatus(), bi = R.blockInfo(app.goal, research.blockStart);
+    if (vac.active) lines.push({ k: 'TRAINING', text: 'Vacation mode is on' + (vac.until ? ' until ' + fmtDate(vac.until) : '') + '. Nothing is scheduled; rest well.' });
+    else if (w) lines.push({ k: 'TRAINING', text: w.name + ' today · ' + w.exercises.length + ' exercises · about ' + num(w.minutes) + ' min.' + (bi.deload ? ' Deload week: keep it light.' : '') });
+    else lines.push({ k: 'TRAINING', text: 'Rest day.' + (ws.next ? ' Next up: ' + ws.next.name + (ws.next.day ? ' on ' + ws.next.day : '') + '.' : '') + ' ' + ws.done + ' of ' + ws.planned + ' planned workouts done this week.' });
+    if (yl.length) {
+      var yt = mealTotals(yl), ym = microTotals(yl), diff = Math.round(yt.kcal - t.calories);
+      lines.push({ k: 'YESTERDAY', text: Math.round(yt.kcal).toLocaleString() + ' kcal (' + (diff >= 0 ? '+' : '−') + Math.abs(diff).toLocaleString() + ' vs target) · protein ' + Math.round(yt.p) + ' g of ' + t.protein + ' g.' + (ym.na > 2300 ? ' Sodium was about ' + Math.round(ym.na).toLocaleString() + ' mg, over the 2,300 mg limit.' : '') });
+    } else lines.push({ k: 'YESTERDAY', text: 'No food was logged yesterday. Logging full days sharpens your targets.' });
+    lines.push({ k: 'TODAY', text: t.calories.toLocaleString() + ' kcal · ' + t.protein + ' g protein' + (vac.active ? ' (maintenance while on vacation)' : '') + '.' });
+    var lw = latestWeight(), trend = R.weightTrend(R.datedWeights(app.weights).filter(function (x) { return x.date >= daysAgoKey(28); }));
+    if (lw) lines.push({ k: 'WEIGHT', text: num(lw.kg).toFixed(1) + ' kg' + (trend != null ? ' · 4-week trend ' + signed(trend * 7, 2) + ' kg/week' : '') + (lw.date && lw.date < daysAgoKey(6) ? ' · last weigh-in ' + fmtDate(lw.date) + ', weigh in today for a fresher trend' : '') + '.' });
+    var watch = vac.active ? null : insights().find(function (i) { return i.level === 'warn'; });
+    if (watch) lines.push({ k: 'WATCH', text: watch.text });
+    if (app.readiness && app.readiness !== 'Ready') lines.push({ k: 'READINESS', text: 'You marked “' + app.readiness + '”. Adjust load by feel; the logger already scales suggestions.' });
+    return { title: now.getHours() < 12 ? 'MORNING BRIEF' : now.getHours() < 18 ? 'AFTERNOON BRIEF' : 'EVENING BRIEF', lines: lines };
+  }
+  function briefCard() {
+    if (app.briefDismissed === today()) return '';
+    var br = morningBrief();
+    return '<section class="panel brief-card"><div class="dash-card-top"><span class="dash-kicker">' + br.title + ' · ' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()) + '</span><button class="text-link" type="button" data-action="brief-dismiss" aria-label="Hide today’s brief">Hide ×</button></div><div class="brief-lines">' +
+      br.lines.map(function (l) { return '<div><span>' + l.k + '</span><p>' + esc(l.text) + '</p></div>'; }).join('') + '</div>' +
+      (HOSTED ? '<button class="button small ghost" type="button" data-action="brief-coach">Ask Coach to expand this</button>' : '') + '</section>';
+  }
+
+  /* ================= First-run profile onboarding (website accounts) =================
+     Opens only when: this is the Liftly website (CLOUD), the user is signed in, the first cloud snapshot has
+     loaded and merged (sync.ready), and the synced profile is not complete. Answers are written into the same
+     fields Build uses (app.name, app.build, app.goal/days/equipment) and pushed with the normal sync. */
+  var OB_DRAFT = 'liftly-onboarding-draft';
+  var OB_STEPS = [
+    { id: 'about', title: 'About you', lead: 'A few basics so your targets fit you.' },
+    { id: 'body', title: 'Your body', lead: 'Used for your calorie and protein estimates.' },
+    { id: 'goal', title: 'Your goal', lead: 'This shapes your calorie target and rep ranges.' },
+    { id: 'training', title: 'Your training', lead: 'Your weekly split is built around this.' },
+    { id: 'review', title: 'Check and save', lead: 'Edit anything before you save.' }
+  ];
+  var OB_GOALS = [['recomp', 'Build strength', 'Get stronger on the big lifts, lose a little fat'], ['gain', 'Gain muscle', 'Add size with a small calorie surplus'], ['lose', 'Lose fat', 'Steady fat loss while keeping muscle'], ['fit', 'General fitness', 'Feel fitter and maintain your weight']];
+  var OB_EXP = [['new', 'New to lifting', 'Under 3 months'], ['some', 'Beginner', 'Under 1 year'], ['regular', 'Intermediate', '1–3 years'], ['experienced', 'Advanced', '3+ years']];
+  var OB_EQUIP = [['Full gym', 'Full gym', 'Barbells, machines, cables'], ['Home gym', 'Home', 'Dumbbells and a bench'], ['Bodyweight', 'Bodyweight only', 'No equipment needed']];
+  var ob = { el: null, step: 0, data: null, errors: {}, saving: false };
+  function profileComplete() {
+    if (app.profileCompletedAt) return true;
+    // People who already set up Build with their name before onboarding existed are treated as done.
+    return !!(app.build && R.buildValid(app.build) && app.name && app.name !== 'Athlete' && app.build.experience && app.build.equipment);
+  }
+  function obSignedIn() { return CLOUD && window.LiftlyCloud && window.LiftlyCloud.signedIn && window.LiftlyCloud.signedIn(); }
+  function maybeOnboard() {
+    if (!obSignedIn() || !sync.ready) return;
+    if (profileComplete()) { if (ob.el && !ob.saving) { closeOnboarding(); toast('Your profile was completed on another device.'); } return; }
+    if (!ob.el) openOnboarding();
+  }
+  function obPrefill() {
+    var b = app.build || {}, lw = latestWeight(), draft = readJson(OB_DRAFT);
+    var d = {
+      name: app.name && app.name !== 'Athlete' ? app.name : '', age: b.age || '', sex: b.sex || '',
+      height: b.height || '', weight: b.weight || (lw ? num(lw.kg) : ''), targetWeight: b.targetWeight || '',
+      goal: b.goal || '', pace: b.pace || 'balanced', experience: b.experience || '',
+      days: b.days || '', sessionLength: b.sessionLength || 60, equipment: b.equipment || '',
+      hUnit: 'cm', wUnit: 'kg', rebuild: false
+    };
+    if (draft && typeof draft === 'object' && draft.data) { Object.keys(d).forEach(function (k) { if (draft.data[k] != null && draft.data[k] !== '') d[k] = draft.data[k]; }); return { data: d, step: Math.max(0, Math.min(OB_STEPS.length - 1, Number(draft.step) || 0)) }; }
+    return { data: d, step: 0 };
+  }
+  function obSaveDraft() { try { localStorage.setItem(OB_DRAFT, JSON.stringify({ step: ob.step, data: ob.data })); } catch (_) {} }
+  function hasOwnSplit() { return logger.workouts.length > 0; }
+  function openOnboarding() {
+    var pre = obPrefill();
+    ob.data = pre.data; ob.step = pre.step; ob.errors = {}; ob.saving = false;
+    var el = document.createElement('div');
+    el.className = 'ob-backdrop';
+    el.innerHTML = '<div class="ob-dialog" role="dialog" aria-modal="true" aria-labelledby="ob-title" aria-describedby="ob-lead"></div>';
+    document.body.appendChild(el);
+    document.documentElement.classList.add('ob-locked');
+    ob.el = el; ob.prevFocus = document.activeElement;
+    el.addEventListener('submit', obSubmit);
+    el.addEventListener('click', obClick);
+    el.addEventListener('keydown', obKey);
+    el.addEventListener('input', obInput);
+    el.addEventListener('change', obInput);
+    obRender(true);
+  }
+  function closeOnboarding() {
+    if (!ob.el) return;
+    ob.el.remove(); ob.el = null; ob.saving = false;
+    document.documentElement.classList.remove('ob-locked');
+  }
+  function obReq(on) { return on ? '<span class="ob-tag req">Required</span>' : '<span class="ob-tag">Optional</span>'; }
+  function obErr(k) { return ob.errors[k] ? '<span class="ob-error" id="ob-err-' + k + '">' + esc(ob.errors[k]) + '</span>' : ''; }
+  function obAria(k) { return ob.errors[k] ? ' aria-invalid="true" aria-describedby="ob-err-' + k + '"' : ''; }
+  function obInputField(k, label, required, attrs, hint, value) {
+    return '<div class="ob-field' + (ob.errors[k] ? ' has-error' : '') + '"><label for="ob-' + k + '"><span>' + label + '</span>' + obReq(required) + '</label>' + (hint ? '<small class="ob-hint" id="ob-hint-' + k + '">' + hint + '</small>' : '') +
+      '<input id="ob-' + k + '" name="' + k + '" ' + attrs + ' value="' + esc(value != null ? value : ob.data[k]) + '"' + (required ? ' aria-required="true"' : '') + obAria(k) + '>' + obErr(k) + '</div>';
+  }
+  function obChoices(k, label, required, list, cls) {
+    return '<fieldset class="ob-field ob-choices ' + (cls || '') + (ob.errors[k] ? ' has-error' : '') + '"' + (ob.errors[k] ? ' aria-describedby="ob-err-' + k + '"' : '') + '><legend><span>' + label + '</span>' + obReq(required) + '</legend><div class="ob-options">' +
+      list.map(function (o, i) { var on = String(ob.data[k]) === String(o[0]); return '<label class="ob-option' + (on ? ' selected' : '') + '"><input type="radio" name="' + k + '" value="' + esc(o[0]) + '"' + (on ? ' checked' : '') + (required && i === 0 ? ' required' : '') + '><b>' + esc(o[1]) + '</b>' + (o[2] ? '<small>' + esc(o[2]) + '</small>' : '') + '</label>'; }).join('') +
+      '</div>' + obErr(k) + '</fieldset>';
+  }
+  function obUnitToggle(k, opts) {
+    return '<div class="ob-units" role="group" aria-label="Units">' + opts.map(function (u) { return '<button type="button" data-ob-unit="' + k + '" data-unit="' + u[0] + '" aria-pressed="' + (ob.data[k] === u[0]) + '">' + u[1] + '</button>'; }).join('') + '</div>';
+  }
+  function ftIn(cm) { var t = num(cm) / 2.54; if (!(t > 0)) return { ft: '', inch: '' }; var ft = Math.floor(t / 12), inch = Math.round(t - ft * 12); if (inch === 12) { ft++; inch = 0; } return { ft: ft, inch: inch }; }
+  function obStepHtml() {
+    var d = ob.data, s = OB_STEPS[ob.step].id;
+    if (s === 'about') return obInputField('name', 'Your name', true, 'type="text" maxlength="40" autocomplete="given-name" spellcheck="false"', '', d.name) +
+      obInputField('age', 'Age', true, 'type="number" inputmode="numeric" min="18" max="80" step="1"', 'Years. Liftly’s calorie formulas are for adults 18–80.', d.age) +
+      obChoices('sex', 'Sex', true, [['female', 'Female'], ['male', 'Male']], 'two') + '<p class="ob-note">Only used by the resting-energy formula (Mifflin–St Jeor).</p>';
+    if (s === 'body') {
+      var fi = ftIn(d.height), lb = d.weight ? Math.round(num(d.weight) * 2.20462 * 10) / 10 : '', tlb = d.targetWeight ? Math.round(num(d.targetWeight) * 2.20462 * 10) / 10 : '';
+      var height = d.hUnit === 'ft'
+        ? '<div class="ob-field' + (ob.errors.height ? ' has-error' : '') + '"><div class="ob-label-row"><span class="ob-label" id="ob-h-label">Height</span>' + obReq(true) + obUnitToggle('hUnit', [['cm', 'cm'], ['ft', 'ft / in']]) + '</div><div class="ob-pair" role="group" aria-labelledby="ob-h-label"><label><input id="ob-height" name="heightFt" type="number" inputmode="numeric" min="4" max="7" step="1" value="' + esc(fi.ft) + '" aria-label="Height, feet"' + obAria('height') + '><span>ft</span></label><label><input name="heightIn" type="number" inputmode="numeric" min="0" max="11" step="1" value="' + esc(fi.inch) + '" aria-label="Height, inches"' + obAria('height') + '><span>in</span></label></div>' + obErr('height') + '</div>'
+        : '<div class="ob-field' + (ob.errors.height ? ' has-error' : '') + '"><div class="ob-label-row"><label class="ob-label" for="ob-height">Height</label>' + obReq(true) + obUnitToggle('hUnit', [['cm', 'cm'], ['ft', 'ft / in']]) + '</div><div class="ob-pair one"><label><input id="ob-height" name="height" type="number" inputmode="decimal" min="130" max="220" step="0.5" value="' + esc(d.height) + '" aria-required="true"' + obAria('height') + '><span>cm</span></label></div>' + obErr('height') + '</div>';
+      var wIsLb = d.wUnit === 'lb';
+      var weight = '<div class="ob-field' + (ob.errors.weight ? ' has-error' : '') + '"><div class="ob-label-row"><label class="ob-label" for="ob-weight">Current weight</label>' + obReq(true) + obUnitToggle('wUnit', [['kg', 'kg'], ['lb', 'lb']]) + '</div><div class="ob-pair one"><label><input id="ob-weight" name="weight" type="number" inputmode="decimal" step="0.1" min="' + (wIsLb ? 77 : 35) + '" max="' + (wIsLb ? 551 : 250) + '" value="' + esc(wIsLb ? lb : d.weight) + '" aria-required="true"' + obAria('weight') + '><span>' + (wIsLb ? 'lb' : 'kg') + '</span></label></div>' + obErr('weight') + '</div>';
+      var target = '<div class="ob-field' + (ob.errors.targetWeight ? ' has-error' : '') + '"><div class="ob-label-row"><label class="ob-label" for="ob-targetWeight">Target weight</label>' + obReq(false) + '</div><small class="ob-hint">Leave blank if you don’t have one. Draws your goal curve in Progress.</small><div class="ob-pair one"><label><input id="ob-targetWeight" name="targetWeight" type="number" inputmode="decimal" step="0.1" value="' + esc(wIsLb ? tlb : d.targetWeight) + '"' + obAria('targetWeight') + '><span>' + (wIsLb ? 'lb' : 'kg') + '</span></label></div>' + obErr('targetWeight') + '</div>';
+      return height + weight + target;
+    }
+    if (s === 'goal') return obChoices('goal', 'Main goal', true, OB_GOALS, 'cards') +
+      '<div class="ob-field"><label for="ob-pace"><span>Pace</span>' + obReq(false) + '</label><small class="ob-hint">How hard to push the calorie change. Balanced suits most people.</small><select id="ob-pace" name="pace">' + [['steady', 'Steady'], ['balanced', 'Balanced'], ['aggressive', 'Faster']].map(function (o) { return '<option value="' + o[0] + '"' + (d.pace === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
+    if (s === 'training') return obChoices('experience', 'Training experience', true, OB_EXP, 'cards two') +
+      obChoices('days', 'Training days per week', true, [3, 4, 5, 6].map(function (n) { return [n, n + ' days']; }), 'four') +
+      obChoices('equipment', 'Where you train', true, OB_EQUIP, 'cards three') +
+      '<div class="ob-field"><label for="ob-sessionLength"><span>Session length</span>' + obReq(false) + '</label><select id="ob-sessionLength" name="sessionLength">' + [45, 60, 75, 90].map(function (n) { return '<option value="' + n + '"' + (num(d.sessionLength) === n ? ' selected' : '') + '>' + n + ' minutes</option>'; }).join('') + '</select></div>';
+    var lbl = function (list, v) { var f = list.find(function (o) { return String(o[0]) === String(v); }); return f ? f[1] : '—'; };
+    var row = function (k, v) { return '<div><dt>' + k + '</dt><dd>' + esc(v) + '</dd></div>'; };
+    var sec = function (i, rows) { return '<section class="ob-review-sec"><div class="ob-review-head"><h3>' + OB_STEPS[i].title + '</h3><button type="button" class="ob-link" data-ob-go="' + i + '">Edit<span class="ob-sr"> ' + OB_STEPS[i].title.toLowerCase() + '</span></button></div><dl>' + rows + '</dl></section>'; };
+    var ht = num(d.height), fi2 = ftIn(ht);
+    return '<div class="ob-review">' +
+      sec(0, row('Name', d.name) + row('Age', d.age + ' years') + row('Sex', d.sex === 'male' ? 'Male' : 'Female')) +
+      sec(1, row('Height', ht + ' cm (' + fi2.ft + '′' + fi2.inch + '″)') + row('Current weight', num(d.weight).toFixed(1) + ' kg') + row('Target weight', d.targetWeight ? num(d.targetWeight).toFixed(1) + ' kg' : 'Not set')) +
+      sec(2, row('Main goal', lbl(OB_GOALS, d.goal)) + row('Pace', { steady: 'Steady', balanced: 'Balanced', aggressive: 'Faster' }[d.pace] || 'Balanced')) +
+      sec(3, row('Experience', lbl(OB_EXP, d.experience)) + row('Days per week', d.days + ' days') + row('Where you train', lbl(OB_EQUIP, d.equipment)) + row('Session length', d.sessionLength + ' minutes')) + '</div>' +
+      (hasOwnSplit() ? '<label class="ob-check"><input type="checkbox" name="rebuild"' + (d.rebuild ? ' checked' : '') + '><span><b>Rebuild my weekly split from these answers</b><small>Off: your current workouts stay exactly as they are. On: Build’s workouts are replaced and their unfinished sets cleared; your own workouts and finished history are kept.</small></span></label>' : '<p class="ob-note">Saving builds a ' + d.days + '-day split in Training and sets your calorie and protein targets. You can change everything later in Build.</p>');
+  }
+  function obRender(focusHeading) {
+    if (!ob.el) return;
+    var n = OB_STEPS.length, st = OB_STEPS[ob.step], last = ob.step === n - 1, errs = Object.keys(ob.errors);
+    var dlg = ob.el.querySelector('.ob-dialog');
+    dlg.innerHTML = '<header class="ob-head"><div class="ob-brand"><span class="ob-mark" aria-hidden="true">L</span><span>LIFTLY · PROFILE SETUP</span></div>' +
+      '<button type="button" class="ob-link ob-signout" data-ob-signout>Sign out</button></header>' +
+      '<div class="ob-progress"><div class="ob-steps" aria-hidden="true">' + OB_STEPS.map(function (s, i) { return '<span class="' + (i < ob.step ? 'done' : i === ob.step ? 'now' : '') + '"><i></i><em>' + s.title + '</em></span>'; }).join('') + '</div>' +
+      '<div class="ob-bar" role="progressbar" aria-label="Profile setup progress" aria-valuemin="1" aria-valuemax="' + n + '" aria-valuenow="' + (ob.step + 1) + '" aria-valuetext="Step ' + (ob.step + 1) + ' of ' + n + ': ' + st.title + '"><i style="width:' + Math.round((ob.step + 1) / n * 100) + '%"></i></div></div>' +
+      '<form class="ob-form" novalidate><div class="ob-body ob-anim"><p class="ob-count">STEP ' + (ob.step + 1) + ' OF ' + n + '</p><h2 id="ob-title" tabindex="-1">' + st.title + '</h2><p class="ob-lead" id="ob-lead">' + st.lead + (ob.step < n - 1 ? ' Fields marked <span class="ob-tag req">Required</span> are needed to continue.' : '') + '</p>' +
+      '<div class="ob-summary" role="alert" aria-live="assertive">' + (errs.length ? '<b>Please fix ' + (errs.length === 1 ? 'this' : 'these ' + errs.length) + ' before continuing:</b><ul>' + errs.map(function (k) { return '<li><a href="#ob-' + (k === 'height' ? 'height' : k) + '" data-ob-focus="' + k + '">' + esc(ob.errors[k]) + '</a></li>'; }).join('') + '</ul>' : '') + '</div>' +
+      obStepHtml() + '</div>' +
+      '<footer class="ob-foot"><p class="ob-status" role="status" aria-live="polite"></p><div class="ob-actions">' + (ob.step > 0 ? '<button type="button" class="button ghost" data-ob-back>← Back</button>' : '<span></span>') +
+      '<button type="submit" class="button lime ob-next">' + (last ? 'Save my profile' : 'Continue →') + '</button></div></footer></form>';
+    if (focusHeading) { var h = dlg.querySelector('#ob-title'); if (h) h.focus({ preventScroll: true }); dlg.scrollTop = 0; var b = dlg.querySelector('.ob-body'); if (b) b.scrollTop = 0; }
+  }
+  // Read the visible step's inputs into ob.data (converting units to cm / kg).
+  function obCollect() {
+    var f = ob.el && ob.el.querySelector('.ob-form'); if (!f) return;
+    var d = ob.data, E = f.elements, s = OB_STEPS[ob.step].id;
+    var val = function (n) { return E[n] ? String(E[n].value).trim() : null; };
+    var radio = function (n) { var r = f.querySelector('input[name="' + n + '"]:checked'); return r ? r.value : ''; };
+    if (s === 'about') { d.name = val('name').replace(/\s+/g, ' '); d.age = val('age'); d.sex = radio('sex'); }
+    if (s === 'body') {
+      if (d.hUnit === 'ft') { var ft = val('heightFt'), inch = val('heightIn'); d.height = ft === '' && inch === '' ? '' : (ft === '' || isNaN(ft) || isNaN(inch || 0)) ? 'x' : String(Math.round((num(ft) * 12 + num(inch || 0)) * 2.54 * 2) / 2); }
+      else d.height = val('height');
+      var toKg = function (v) { if (v === '') return ''; if (isNaN(v)) return 'x'; return d.wUnit === 'lb' ? String(Math.round(num(v) / 2.20462 * 100) / 100) : v; };
+      d.weight = toKg(val('weight')); d.targetWeight = toKg(val('targetWeight'));
+    }
+    if (s === 'goal') { d.goal = radio('goal'); d.pace = val('pace') || 'balanced'; }
+    if (s === 'training') { d.experience = radio('experience'); d.days = radio('days'); d.equipment = radio('equipment'); d.sessionLength = val('sessionLength') || 60; }
+    if (s === 'review') d.rebuild = !!(E.rebuild && E.rebuild.checked);
+  }
+  function obValidate(stepIndex) {
+    var d = ob.data, e = {}, s = OB_STEPS[stepIndex].id, isNum = function (v) { return v !== '' && v != null && isFinite(Number(v)); };
+    var lb = d.wUnit === 'lb';
+    if (s === 'about') {
+      if (!d.name) e.name = 'Enter your name.'; else if (d.name.length > 40) e.name = 'Keep your name under 40 characters.'; else if (!/[\p{L}\p{N}]/u.test(d.name)) e.name = 'Your name needs at least one letter or number.';
+      if (!isNum(d.age)) e.age = 'Enter your age in years.'; else if (Number(d.age) % 1) e.age = 'Enter your age as a whole number.'; else if (Number(d.age) < 18 || Number(d.age) > 80) e.age = 'Age must be between 18 and 80.';
+      if (d.sex !== 'male' && d.sex !== 'female') e.sex = 'Choose the sex used for the calorie formula.';
+    }
+    if (s === 'body') {
+      if (d.height === '') e.height = 'Enter your height.'; else if (!isNum(d.height)) e.height = 'Height must be a number.'; else if (Number(d.height) < 130 || Number(d.height) > 220) e.height = d.hUnit === 'ft' ? 'Height must be between 4 ft 3 in and 7 ft 2 in.' : 'Height must be between 130 and 220 cm.';
+      if (d.weight === '') e.weight = 'Enter your current weight.'; else if (!isNum(d.weight)) e.weight = 'Weight must be a number.'; else if (Number(d.weight) < 35 || Number(d.weight) > 250) e.weight = lb ? 'Weight must be between 77 and 551 lb.' : 'Weight must be between 35 and 250 kg.';
+      if (d.targetWeight !== '' && d.targetWeight != null) { if (!isNum(d.targetWeight)) e.targetWeight = 'Target weight must be a number, or leave it blank.'; else if (Number(d.targetWeight) < 35 || Number(d.targetWeight) > 250) e.targetWeight = lb ? 'Target weight must be between 77 and 551 lb, or blank.' : 'Target weight must be between 35 and 250 kg, or blank.'; }
+    }
+    if (s === 'goal' && !OB_GOALS.some(function (g) { return g[0] === d.goal; })) e.goal = 'Choose your main goal.';
+    if (s === 'training') {
+      if (!OB_EXP.some(function (g) { return g[0] === d.experience; })) e.experience = 'Choose your training experience.';
+      if ([3, 4, 5, 6].indexOf(Number(d.days)) < 0) e.days = 'Choose how many days a week you can train.';
+      if (!OB_EQUIP.some(function (g) { return g[0] === d.equipment; })) e.equipment = 'Choose where you train.';
+    }
+    return e;
+  }
+  function obSubmit(ev) {
+    ev.preventDefault();
+    if (ob.saving) return;
+    obCollect();
+    ob.errors = obValidate(ob.step);
+    if (Object.keys(ob.errors).length) { obRender(false); var first = ob.el.querySelector('[aria-invalid="true"], .has-error input'); if (first) first.focus(); return; }
+    if (ob.step < OB_STEPS.length - 1) { ob.step++; obSaveDraft(); obRender(true); return; }
+    // Final save: re-check every step (a draft from an older visit could be stale).
+    for (var i = 0; i < OB_STEPS.length - 1; i++) { var e = obValidate(i); if (Object.keys(e).length) { ob.step = i; ob.errors = e; obRender(true); return; } }
+    obFinish();
+  }
+  function obFinish() {
+    var d = ob.data, prev = app.build || {};
+    if (!obSignedIn()) { obStatus('You were signed out. Sign in again to save your profile.'); return; }
+    var b = Object.assign({ steps: 6000, protein: 'moderate', stepGoal: 8000, flexMeals: 0, bodyFat: '', eventEnabled: false, eventDate: '' }, prev, {
+      sex: d.sex, age: Number(d.age), height: Number(d.height), weight: Math.round(Number(d.weight) * 10) / 10,
+      targetWeight: d.targetWeight === '' || d.targetWeight == null ? '' : Math.round(Number(d.targetWeight) * 10) / 10,
+      goal: d.goal, pace: d.pace || 'balanced', experience: d.experience, days: Number(d.days), sessionLength: Number(d.sessionLength) || 60, equipment: d.equipment
+    });
+    delete b.savedAt; delete b.targets;
+    var t = R.buildTargets(b);
+    if (!t.valid) { obStatus('Some answers are outside the supported range. Check your age, height and weight.'); return; }
+    ob.saving = true;
+    var btn = ob.el.querySelector('.ob-next'); if (btn) { btn.disabled = true; btn.textContent = 'Saving…'; }
+    var keepSplit = hasOwnSplit() && !d.rebuild;
+    commitBuild(Object.assign({ name: d.name }, b), { keepSplit: keepSplit });
+    app.profileCompletedAt = new Date().toISOString();
+    save();
+    obStatus('Saving to your account…');
+    var done = function (synced) {
+      try { localStorage.removeItem(OB_DRAFT); } catch (_) {}
+      closeOnboarding(); setView('today');
+      toast(synced ? 'Profile saved to your account. Welcome, ' + app.name + '.' : 'Profile saved on this device. It will sync to your account when the connection is back.');
+    };
+    pushNow().then(function () { done(sync.status === 'synced'); }, function () { done(false); });
+  }
+  function obStatus(msg) { var s = ob.el && ob.el.querySelector('.ob-status'); if (s) s.textContent = msg; }
+  function obClick(ev) {
+    var t = ev.target.closest('button, a'); if (!t || !ob.el.contains(t)) return;
+    if (t.hasAttribute('data-ob-back')) { obCollect(); ob.errors = {}; ob.step = Math.max(0, ob.step - 1); obSaveDraft(); obRender(true); }
+    else if (t.hasAttribute('data-ob-go')) { obCollect(); ob.errors = {}; ob.step = Number(t.getAttribute('data-ob-go')); obSaveDraft(); obRender(true); }
+    else if (t.hasAttribute('data-ob-unit')) { obCollect(); var k = t.getAttribute('data-ob-unit'), keepErr = {}; ob.data[k] = t.getAttribute('data-unit'); ob.errors = keepErr; obSaveDraft(); obRender(false); var nb = ob.el.querySelector('[data-ob-unit="' + k + '"][data-unit="' + ob.data[k] + '"]'); if (nb) nb.focus(); }
+    else if (t.hasAttribute('data-ob-focus')) { ev.preventDefault(); var f = ob.el.querySelector('#ob-' + t.getAttribute('data-ob-focus')) || ob.el.querySelector('input[name="' + t.getAttribute('data-ob-focus') + '"]'); if (f) f.focus(); }
+    else if (t.hasAttribute('data-ob-signout')) { obCollect(); obSaveDraft(); askConfirm('Sign out? Setup isn’t saved yet. You can finish it the next time you sign in.', 'Sign out').then(function (ok) { if (ok && window.LiftlyCloud) window.LiftlyCloud.signOut(); }); }
+  }
+  function obInput(ev) {
+    var t = ev.target;
+    if (t.type === 'radio') { $$('input[name="' + t.name + '"]', ob.el).forEach(function (r) { r.closest('.ob-option').classList.toggle('selected', r.checked); }); }
+    if (ev.type === 'change') { obCollect(); obSaveDraft(); }
+  }
+  function obKey(ev) {
+    if (ev.key === 'Escape') { ev.stopPropagation(); ev.preventDefault(); return; } // setup must be finished or signed out of
+    if (ev.key !== 'Tab') return;
+    var f = $$('button:not([disabled]), input:not([disabled]):not([type="hidden"]), select, a[href], [tabindex="0"]', ob.el).filter(function (x) { return x.offsetParent !== null && !(x.type === 'radio' && !x.checked && $('input[name="' + x.name + '"]:checked', ob.el)); });
+    if (!f.length) return;
+    var first = f[0], last = f[f.length - 1];
+    if (ev.shiftKey && (document.activeElement === first || document.activeElement === $('#ob-title', ob.el))) { ev.preventDefault(); last.focus(); }
+    else if (!ev.shiftKey && document.activeElement === last) { ev.preventDefault(); first.focus(); }
   }
 
   /* ================= In-page confirm dialog (browser confirm() is blocked on the hosted page) ================= */
@@ -1183,6 +1632,18 @@
     });
     return JSON.stringify(out);
   }
+  function mergeObject(L, Rm, B) {
+    var l, r, b; try { l = JSON.parse(L); r = JSON.parse(Rm); b = JSON.parse(B); } catch (_) { return L; }
+    if (!l || !r || typeof l !== 'object' || typeof r !== 'object' || Array.isArray(l)) return L;
+    b = b && typeof b === 'object' ? b : {};
+    var out = {};
+    Object.keys(Object.assign({}, l, r, b)).forEach(function (k) {
+      var lj = JSON.stringify(l[k]), rj = JSON.stringify(r[k]), bj = JSON.stringify(b[k]);
+      var pick = lj === bj ? r : l; // this device didn't touch the field: take the account's value
+      if (Object.prototype.hasOwnProperty.call(pick, k) && pick[k] !== undefined) out[k] = pick[k];
+    });
+    return JSON.stringify(out);
+  }
   function mergeDocs(local, remote, base) {
     var out = {};
     Object.keys(Object.assign({}, local, remote, base)).forEach(function (k) {
@@ -1191,6 +1652,7 @@
       else if (base && L === B) v = Rm;            // only the account changed
       else if (base && Rm === B) v = L;            // only this device changed
       else if (isList(k)) v = mergeList(L, Rm, B); // both changed: combine entries
+      else if (base && L != null && Rm != null && B != null) v = mergeObject(L, Rm, B); // both changed: field by field
       else v = base ? (L != null ? L : Rm) : (Rm != null ? Rm : L);
       if (v != null && !(isList(k) && v === '[]')) out[k] = v;
     });
@@ -1228,6 +1690,7 @@
           }
           if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
           else setSyncStatus('synced');
+          maybeOnboard();
         }, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); setSyncStatus('error'); });
       });
     }).catch(function (err) { console.warn('Liftly sync unavailable', err); settled = true; clearTimeout(fallback); setSyncStatus('unavailable'); });
@@ -1325,6 +1788,7 @@
       'Top-set trends 12 weeks: ' + (topSetTrends().map(function (x) { return x.name + ' ' + x.first + '→' + x.last + ' kg (' + x.count + ' sessions)'; }).join('; ') || 'none'),
       'Recent sessions (weight x reps @RPE): ' + (sessions.join(' || ') || 'none'),
       'Steps/cardio last 7 days: ' + (app.activities.filter(function (a) { return a.date >= daysAgoKey(6); }).map(function (a) { return a.date + ' ' + a.kind + ' ' + a.value; }).join(', ') || 'none'),
+      'Sodium/potassium today (estimates, mg): ' + (function () { var m = microTotals(todayMeals()); return Math.round(m.na) + ' / ' + Math.round(m.k); })() + '. Vacation mode: ' + (vacationState().active ? 'ON until ' + (vacationState().until || 'further notice') : 'off') + '.',
       'App checks: ' + insights().map(function (i) { return i.text; }).join(' ')
     ];
     return lines.join('\n');
@@ -1518,6 +1982,11 @@
       case 'confirm-food': { var tm = todayMeals(); research.confirmedFood[today()] = { kcal: mealTotals(tm).kcal, count: tm.length, confirmedAt: new Date().toISOString() }; save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
       case 'remove-weight': { var wi = Number(el.dataset.index), wt = app.weights[wi]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = app.weights.indexOf(wt); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
       case 'coach-ask': askCoach(el.dataset.q); break;
+      case 'vac-end': askConfirm('End vacation mode now? Training and your calorie target return to normal.', 'End vacation').then(function (ok) { if (ok) { endVacation(today()); save(); render(); toast('Welcome back. Vacation mode ended.'); } }); break;
+      case 'brief-dismiss': app.briefDismissed = today(); save(); render(); break;
+      case 'brief-coach': setView('coach'); askCoach('Brief me on today'); break;
+      case 'history-all': ui.historyAll = !ui.historyAll; renderFuel(); break;
+      case 'copy-day': { var cd = el.dataset.day, src = app.meals.filter(function (m) { return m.date === cd; }); if (!src.length) break; src.forEach(function (m) { var c = Object.assign({}, m, { date: today() }); app.meals.push(c); }); save(); renderFuel(); toast('Copied ' + src.length + ' entr' + (src.length === 1 ? 'y' : 'ies') + ' from ' + fmtDate(cd) + ' to today.'); break; }
       case 'coach-clear': askConfirm('Clear the coach conversation?', 'Clear').then(function (ok) { if (ok) { app.coachChat = []; save(); renderCoach(); } }); break;
       case 'claude-food': { var cf = foodForm(); if (cf) claudeFoodEstimate(cf); break; }
       case 'export-data': exportBackup(); break;
@@ -1591,6 +2060,11 @@
     if (!kind) return;
     e.preventDefault();
     var fd = new FormData(form);
+    if (kind === 'vacation') {
+      var until = String(fd.get('until') || '');
+      if (until && until < today()) { toast('Pick a return date from today onward.'); return; }
+      app.vacation = { from: today(), until: until }; save(); render(); toast('Vacation mode on' + (until ? ' until ' + fmtDate(until) : '') + '.'); return;
+    }
     if (kind === 'weight') {
       var kg = num(fd.get('weight')), date = String(fd.get('date') || today());
       if (!(kg >= 30 && kg <= 300)) { toast('Enter a weight between 30 and 300 kg.'); return; }
@@ -1667,7 +2141,7 @@
   var startView = 'today';
   try { var qv = new URLSearchParams(location.search).get('view'); if (['today', 'build', 'training', 'fuel', 'progress', 'coach'].indexOf(qv) >= 0) startView = qv; } catch (_) {}
   setView(startView);
-  window.LiftlyApp = { version: 4, setView: setView, hosted: HOSTED, cloud: CLOUD };
+  window.LiftlyApp = { version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
   if (HOSTED && !location.hash && hasMeaningfulData()) { var tr = $('#trainer'); if (tr) tr.scrollIntoView({ block: 'start' }); }
   startSync();
 

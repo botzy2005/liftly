@@ -13,7 +13,7 @@
 
   window.LIFTLY_CLOUD = true;
   var CONFIG_CACHE = 'liftly-cloud-config', OWNER = 'liftly-owner', SKIP = 'liftly-cloud-skip';
-  var LIFTLY_KEYS = ['liftly-functional-v1', 'liftly-preview-v1', 'liftly-hevy-v1', 'liftly-research-v1'];
+  var LIFTLY_KEYS = ['liftly-functional-v1', 'liftly-preview-v1', 'liftly-hevy-v1', 'liftly-research-v1', 'liftly-onboarding-draft'];
   function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
   function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
   function lsDel(k) { try { localStorage.removeItem(k); } catch (_) {} }
@@ -206,13 +206,17 @@
   function gateOpen() { return !!(gate && gate.isConnected); }
   function whenReady(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true }); else fn(); }
   function closeGate() { if (gate) { gate.remove(); gate = null; document.documentElement.classList.remove('lg-locked'); } }
+  var pendingEmail = '';
+  // A confirmation or reset link that failed (expired, already used) comes back with the error in the URL.
+  var linkError = (function () { try { var h = new URLSearchParams(String(location.hash || '').replace(/^#/, '') + '&' + String(location.search || '').replace(/^\?/, '')); return h.get('error_description') || ''; } catch (_) { return ''; } })();
+  if (linkError) { try { history.replaceState(null, '', location.pathname); } catch (_) {} }
   function showGate(mode) {
     whenReady(function () {
       if (!gate) { gate = document.createElement('div'); gate.id = 'liftly-gate'; gate.className = 'lg-backdrop'; document.body.appendChild(gate); }
       document.documentElement.classList.add('lg-locked');
       var titles = { signin: 'Sign in', signup: 'Create your account', forgot: 'Reset your password', reset: 'Choose a new password', check: 'Check your email' };
       var body = '';
-      if (mode === 'check') body = '<p class="lg-lead">We sent a link to confirm your email. Open it on this device, then come back and sign in.</p><button type="button" class="button lime" data-lg="to-signin">Back to sign in</button>';
+      if (mode === 'check') body = '<p class="lg-lead">We sent a confirmation link to <b>' + esc(pendingEmail || 'your email') + '</b>. Your account is not active until you open it. After that you are signed in and Liftly asks a few questions to set up your profile.</p><button type="button" class="button lime" data-lg="to-signin">I’ve confirmed · sign in</button><button type="button" class="lg-link" data-lg="resend">Resend the email</button>';
       else if (mode === 'forgot') body = '<p class="lg-lead">Enter your email and we’ll send a link to set a new password.</p><form data-lg-form="forgot"><label class="lg-field">Email<input name="email" type="email" autocomplete="email" required></label><button class="button lime" type="submit">Send reset link</button></form><button type="button" class="lg-link" data-lg="to-signin">Back to sign in</button>';
       else if (mode === 'reset') body = '<form data-lg-form="reset"><label class="lg-field">New password <small>8+ characters</small><input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="button lime" type="submit">Save password</button></form>';
       else body = '<form data-lg-form="' + mode + '"><label class="lg-field">Email<input name="email" type="email" autocomplete="email" required></label><label class="lg-field">Password' + (mode === 'signup' ? ' <small>8+ characters</small>' : '') + '<input name="password" type="password" autocomplete="' + (mode === 'signup' ? 'new-password' : 'current-password') + '" minlength="' + (mode === 'signup' ? 8 : 1) + '" required></label><button class="button lime" type="submit">' + (mode === 'signup' ? 'Create account' : 'Sign in') + '</button></form>' +
@@ -220,6 +224,7 @@
         '<button type="button" class="lg-skip" data-lg="skip">Use without an account (this device only)</button>';
       gate.innerHTML = '<div class="lg-card" role="dialog" aria-modal="true" aria-labelledby="lg-title"><div class="lg-brand"><span class="brand-mark">L</span><span>LIFTLY</span></div><span class="dash-kicker">' + (mode === 'signup' ? 'NEW ACCOUNT' : mode === 'reset' || mode === 'forgot' ? 'PASSWORD' : 'WELCOME BACK') + '</span><h2 id="lg-title">' + titles[mode] + '</h2>' + body + '<p class="lg-msg" role="alert"></p><p class="lg-fine">Your training, food and weight logs sync privately to your account. Only you can read them.</p></div>';
       var first = gate.querySelector('input,button'); if (first) first.focus();
+      if (linkError && mode === 'signin') { notice('That link didn’t work (' + linkError.replace(/\+/g, ' ') + '). Sign in, or create the account again to get a new link.'); linkError = ''; }
     });
   }
   function appUrl() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
@@ -240,6 +245,7 @@
     var a = b.dataset.lg;
     if (a === 'to-signin') showGate('signin'); else if (a === 'to-signup') showGate('signup'); else if (a === 'to-forgot') showGate('forgot');
     else if (a === 'skip') { lsSet(SKIP, '1'); closeGate(); resolveAuth(null); }
+    else if (a === 'resend' && client && pendingEmail) { b.disabled = true; client.auth.resend({ type: 'signup', email: pendingEmail, options: { emailRedirectTo: appUrl() } }).then(function (r) { if (r && r.error) throw r.error; notice('Sent again. Check your inbox and spam folder.'); }).catch(function (err) { notice(friendly(err)); }).then(function () { b.disabled = false; }); }
   });
   document.addEventListener('submit', function (e) {
     var form = e.target; if (!form.dataset || !form.dataset.lgForm) return;
@@ -251,7 +257,8 @@
     if (kind === 'signin') p = client.auth.signInWithPassword({ email: email, password: pw }).then(function (r) { if (r.error) throw r.error; if (r.data && r.data.session) onSignedIn(r.data.session); });
     else if (kind === 'signup') p = client.auth.signUp({ email: email, password: pw, options: { emailRedirectTo: appUrl() } }).then(function (r) {
       if (r.error) throw r.error;
-      if (r.data && r.data.session) onSignedIn(r.data.session); else showGate('check');
+      // With "Confirm email" on, Supabase returns no session yet: nothing is saved until the user confirms and signs in.
+      if (r.data && r.data.session) onSignedIn(r.data.session); else { pendingEmail = email; showGate('check'); }
     });
     else if (kind === 'forgot') p = client.auth.resetPasswordForEmail(email, { redirectTo: appUrl() }).then(function (r) { if (r.error) throw r.error; notice('If that email has an account, a reset link is on its way.'); });
     else if (kind === 'reset') p = client.auth.updateUser({ password: pw }).then(function (r) { if (r.error) throw r.error; closeGate(); if (session) onSignedIn(session); if (window.LiftlyToast) window.LiftlyToast('Password updated.'); });

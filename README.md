@@ -26,7 +26,7 @@ The Anthropic API key lives only in Supabase's secret store. Nothing secret is i
 ### 1. Supabase
 1. On **supabase.com**, create a **New project**: name `liftly`, region **Mumbai**, and keep the generated database password in your password manager.
 2. Open **SQL Editor**, select **New query**, paste all of `supabase-setup.sql`, and select **Run**.
-3. Open **Authentication**, then **Sign In / Providers**, then **Email**, and turn **Confirm email** off. The built-in sender only sends a few emails an hour.
+3. Choose how sign-up works under **Authentication**, then **Sign In / Providers**, then **Email**: leave **Confirm email** on and new people must click a link before they can sign in (Liftly shows a "check your email" screen with a resend button, and asks for their profile after they confirm); turn it off for instant sign-up. The built-in sender only sends a few emails an hour, so for more than a handful of friends either turn it off or add your own SMTP under **Authentication → Emails**.
 4. Open **Authentication**, then **URL Configuration**:
    - Site URL: `https://botzy2005.github.io/liftly/`
    - Redirect URLs: add the same address.
@@ -72,3 +72,7 @@ Double-click `start-liftly.bat` (needs Node.js) and open http://127.0.0.1:4173. 
 - **Free-plan pause:** a free Supabase project pauses after a week with no use. If sign-in stops working, select **Restore project** in the Supabase dashboard.
 - **Other files:** `netlify/`, `netlify.toml` and `deploy-liftly.bat` are an alternative way to host on Netlify. They aren't needed for GitHub Pages.
 - **License notice:** `vendor/supabase.js` is supabase-js (MIT license, see `vendor/supabase-LICENSE`).
+
+## First-run profile setup
+
+After someone signs up (or signs in without a finished profile), Liftly asks five short questions: name, age, sex, height, weight, goal, experience, training days and where they train. It waits until their saved data has loaded, so returning users are never asked twice. The answers fill the same fields as **Build**, sync to their account and can be edited later in Build. People who already filled in Build with their name skip it.
