@@ -342,7 +342,7 @@
   window.LIFTLY_FOOD_LOOKUP = function (name) { var f = matchFood(name); return f ? { name: f.name } : null; };
 
   function todayMeals() { var t = today(); return app.meals.filter(function (m) { return m.date === t; }); }
-  function mealTotals(list) { return list.reduce(function (a, m) { a.kcal += num(m.kcal); a.p += num(m.p); a.c += num(m.c); a.f += num(m.f); return a; }, { kcal: 0, p: 0, c: 0, f: 0 }); }
+  function mealTotals(list) { return list.reduce(function (a, m) { a.kcal += num(m.kcal); a.p += num(m.p); a.c += num(m.c); a.f += num(m.f); a.fib += num(m.fib); return a; }, { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }); }
 
   /* ================= Targets ================= */
   function learning() {
@@ -929,16 +929,18 @@
     var editing = ui.food.editIndex != null;
     host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Log a food and portion, check the macros, then save.</p></div><span class="date-switch">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
       '<div class="two-col"><div>' +
-      '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + Math.round(tt.kcal).toLocaleString() + ' eaten · ' + (remaining < 0 ? 'over target' : 'on track') + '</span></div><div class="liftly-food-remaining">' + Math.abs(Math.round(remaining)).toLocaleString() + '<small> kcal ' + (remaining < 0 ? 'over' : 'left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + '<p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
-      '<div class="panel"><div class="panel-head"><h4>Today’s log</h4><span class="panel-meta">' + meals.length + ' entries</span></div>' + (entries || '<div class="empty">Nothing logged yet. Add your first food.</div>') + '</div>' +
-      '<form id="fix-custom-food" class="panel liftly-portion-form' + (editing ? ' is-editing' : '') + '" novalidate><div class="panel-head"><h4>' + (editing ? 'Edit entry' : 'Log a meal') + '</h4><span class="liftly-food-tag">' + (editing ? 'EDITING' : 'PORTION ESTIMATE') + '</span></div>' +
+      '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + Math.round(tt.kcal).toLocaleString() + ' eaten · ' + (remaining < 0 ? 'over target' : 'on track') + '</span></div><div class="liftly-food-remaining">' + Math.abs(Math.round(remaining)).toLocaleString() + '<small> kcal ' + (remaining < 0 ? 'over' : 'left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + bar('Fibre', tt.fib, Math.round(t.calories / 1000 * 14), 'fibre') + '<p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
+      smartLogPanel() +
+      '<div class="panel todays-log"><div class="panel-head"><h4>Today’s log</h4><span class="panel-meta">' + meals.length + ' entr' + (meals.length === 1 ? 'y' : 'ies') + '</span></div>' + todayLogHtml() + '</div>' +
+      '<details class="panel manual-food" data-manual-food' + (editing || ui.manualOpen ? ' open' : '') + '><summary>' + (editing ? 'Editing an entry' : 'Add one food manually') + '<span>catalog · label values · photo</span></summary>' +
+      '<form id="fix-custom-food" class="liftly-portion-form' + (editing ? ' is-editing' : '') + '" novalidate><div class="panel-head"><h4>' + (editing ? 'Edit entry' : 'Log a meal') + '</h4><span class="liftly-food-tag">' + (editing ? 'EDITING' : 'PORTION ESTIMATE') + '</span></div>' +
       '<label class="liftly-food-label">Food name<input name="name" list="liftly-food-name-options" placeholder="e.g. paneer, 150 g rice, 2 eggs" autocomplete="off" required></label><datalist id="liftly-food-name-options">' + foods.map(function (f) { return '<option value="' + esc(f.name) + '">'; }).join('') + '</datalist>' +
-      '<div class="liftly-portion-row"><label class="liftly-food-label">Amount<input name="amount" type="number" min="0.1" step="any" value="100" required></label><label class="liftly-food-label">Unit<select name="unit"><option value="g">grams (g)</option><option value="ml">milliliters (ml)</option><option value="piece">piece</option><option value="cup">cup</option><option value="tbsp">tablespoon</option><option value="tsp">teaspoon</option><option value="serving">serving</option></select></label></div>' +
+      '<div class="liftly-portion-row"><label class="liftly-food-label">Amount<input name="amount" type="number" min="0.1" step="any" value="100" required></label><label class="liftly-food-label">Unit<select name="unit"><option value="g">grams (g)</option><option value="ml">milliliters (ml)</option><option value="piece">piece</option><option value="cup">cup</option><option value="tbsp">tablespoon</option><option value="tsp">teaspoon</option><option value="serving">serving</option></select></label><label class="liftly-food-label">Meal<select name="slot">' + SLOTS.map(function (x) { return '<option value="' + x[0] + '"' + (x[0] === currentSlot() ? ' selected' : '') + '>' + x[1] + '</option>'; }).join('') + '</select></label></div>' +
       '<div class="liftly-food-estimate" id="fix-food-estimate"><strong>0 kcal</strong><span>0P · 0C · 0F</span></div><div class="liftly-food-match" id="fix-food-match" aria-live="polite">Type a food name and portion to estimate macros.</div>' +
-      '<details class="liftly-manual-macros" open><summary>Macros for this portion <span class="macro-hint">editable</span></summary><p id="fix-macro-source" class="liftly-food-match"></p><div class="liftly-manual-grid"><label>Calories<input name="kcal" type="number" min="0" step="any" placeholder="kcal"></label><label>Protein (g)<input name="p" type="number" min="0" step="any" placeholder="g"></label><label>Carbs (g)<input name="c" type="number" min="0" step="any" placeholder="g"></label><label>Fat (g)<input name="f" type="number" min="0" step="any" placeholder="g"></label></div><button type="button" class="hl-link" data-action="food-reset" hidden>Reset to catalog values</button></details>' +
+      '<details class="liftly-manual-macros" open><summary>Macros for this portion <span class="macro-hint">editable</span></summary><p id="fix-macro-source" class="liftly-food-match"></p><div class="liftly-manual-grid"><label>Calories<input name="kcal" type="number" min="0" step="any" placeholder="kcal"></label><label>Protein (g)<input name="p" type="number" min="0" step="any" placeholder="g"></label><label>Carbs (g)<input name="c" type="number" min="0" step="any" placeholder="g"></label><label>Fat (g)<input name="f" type="number" min="0" step="any" placeholder="g"></label><label>Fibre (g)<input name="fib" type="number" min="0" step="any" placeholder="g"></label></div><button type="button" class="hl-link" data-action="food-reset" hidden>Reset to catalog values</button></details>' +
       (HOSTED ? '<section class="liftly-ai-box claude-food" aria-label="Estimate with Claude"><div class="liftly-ai-head"><b>Not in the catalog?</b><span>Estimate with Claude</span></div><div class="claude-food-actions"><button class="button small ghost" type="button" data-action="claude-food">Estimate this food</button><label class="button small ghost photo-label">From a photo<input type="file" accept="image/*" data-food-photo hidden></label></div><p id="claude-food-status" aria-live="polite">' + (CLOUD ? 'Uses Claude AI.' : 'Uses Claude through your claude.ai account.') + ' Always check the values before adding.</p></section>'
         : '<section class="liftly-ai-box" aria-label="Optional on-device AI"><div class="liftly-ai-head"><b>On-device AI estimate</b><span>Free · private · no API</span></div><button class="button small ghost" id="liftly-ai-estimate" type="button">Estimate an unlisted food with AI</button><p id="liftly-ai-status" aria-live="polite">Needs HTTPS + WebGPU. The first use downloads several hundred MB, and later use can work offline. The catalog works without it.</p></section>') +
-      '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form>' +
+      '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form></details>' +
       '</div><div>' +
       microPanel() + foodHistoryPanel() + '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets that learn from your log</h4><p>Confirmed food days and dated weigh-ins recalibrate maintenance. One day never rewrites it.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
       '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>confirmed food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
@@ -951,13 +953,14 @@
     else updateFoodEstimate();
   }
   function foodForm() { return $('#fix-custom-food'); }
-  function setMacroFields(form, m) { form.elements.kcal.value = m ? m.kcal : ''; form.elements.p.value = m ? m.p : ''; form.elements.c.value = m ? m.c : ''; form.elements.f.value = m ? m.f : ''; }
-  function readMacroFields(form) { var p = num(form.elements.p.value), c = num(form.elements.c.value), f = num(form.elements.f.value), k = form.elements.kcal.value === '' ? Math.round(p * 4 + c * 4 + f * 9) : num(form.elements.kcal.value); return { kcal: Math.round(k), p: round1(p), c: round1(c), f: round1(f) }; }
+  function setMacroFields(form, m) { form.elements.kcal.value = m ? m.kcal : ''; form.elements.p.value = m ? m.p : ''; form.elements.c.value = m ? m.c : ''; form.elements.f.value = m ? m.f : ''; if (form.elements.fib) form.elements.fib.value = m && m.fib != null ? m.fib : ''; }
+  function readMacroFields(form) { var p = num(form.elements.p.value), c = num(form.elements.c.value), f = num(form.elements.f.value), k = form.elements.kcal.value === '' ? Math.round(p * 4 + c * 4 + f * 9) : num(form.elements.kcal.value); var fibV = form.elements.fib ? form.elements.fib.value : ''; return { kcal: Math.round(k), p: round1(p), c: round1(c), f: round1(f), fib: fibV === '' ? null : round1(num(fibV)) }; }
   function fillFoodForm(m) {
     var form = foodForm(); if (!form || !m) return;
     form.elements.name.value = m.name; form.elements.amount.value = m.amount || 1; form.elements.unit.value = m.unit || 'serving';
-    setMacroFields(form, { kcal: Math.round(num(m.kcal)), p: round1(num(m.p)), c: round1(num(m.c)), f: round1(num(m.f)) });
-    ui.food.base = { amount: num(m.amount) || 1, unit: m.unit || 'serving', macros: { kcal: num(m.kcal), p: num(m.p), c: num(m.c), f: num(m.f) } };
+    setMacroFields(form, { kcal: Math.round(num(m.kcal)), p: round1(num(m.p)), c: round1(num(m.c)), f: round1(num(m.f)), fib: m.fib == null ? null : round1(num(m.fib)) });
+    if (form.elements.slot) form.elements.slot.value = SLOTS.some(function (x) { return x[0] === m.slot; }) ? m.slot : currentSlot();
+    ui.food.base = { amount: num(m.amount) || 1, unit: m.unit || 'serving', label: m.source === 'ai' ? 'ai' : '', macros: { kcal: num(m.kcal), p: num(m.p), c: num(m.c), f: num(m.f), fib: m.fib == null ? null : num(m.fib) } };
     ui.food.originalName = m.name; ui.food.override = false;
     updateFoodEstimate(true);
   }
@@ -974,7 +977,7 @@
     if (!skipRecalc && !ui.food.override && !ai) {
       if (editingSameFood && unit === ui.food.base.unit && ui.food.base.amount > 0) {
         var k = amount / ui.food.base.amount, bm = ui.food.base.macros;
-        setMacroFields(form, { kcal: Math.round(bm.kcal * k), p: round1(bm.p * k), c: round1(bm.c * k), f: round1(bm.f * k) });
+        setMacroFields(form, { kcal: Math.round(bm.kcal * k), p: round1(bm.p * k), c: round1(bm.c * k), f: round1(bm.f * k), fib: bm.fib == null ? null : round1(bm.fib * k) });
       } else if (food) setMacroFields(form, scaledFood(food, amount, unit));
       else if (form.dataset.autofilled === 'true') setMacroFields(form, null);
       form.dataset.autofilled = food || editingSameFood ? 'true' : 'false';
@@ -1007,9 +1010,15 @@
     if (m.kcal > 10000 || m.p > 1000 || m.c > 1500 || m.f > 1000) { if (hint) hint.textContent = 'Those values look too large for one entry. Check the amount and unit.'; return; }
     var prevSource = ui.food.editIndex != null && app.meals[ui.food.editIndex] ? app.meals[ui.food.editIndex].source : '';
     var source = form.dataset.aiEstimate === 'true' || (ui.food.base && ui.food.base.label === 'ai' && name === ui.food.originalName && !ui.food.override) ? 'ai' : food && (ui.food.override || prevSource === 'edited') ? 'edited' : food ? 'catalog' : (prevSource === 'ai' && !ui.food.override ? 'ai' : 'manual');
-    var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, date: today(), source: source, food: food ? food.name : undefined };
+    var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib == null ? undefined : m.fib, date: today(), slot: form.elements.slot ? form.elements.slot.value : currentSlot(), source: source, food: food ? food.name : undefined };
     var wasEdit = ui.food.editIndex != null;
-    if (wasEdit && app.meals[ui.food.editIndex]) { entry.date = app.meals[ui.food.editIndex].date || today(); app.meals[ui.food.editIndex] = entry; }
+    if (wasEdit && app.meals[ui.food.editIndex]) {
+      var old = app.meals[ui.food.editIndex];
+      entry.date = old.date || today(); if (old.at) entry.at = old.at;
+      if (old.est && name === old.name) entry.est = old.est; // keep the AI breakdown when only the amount changed
+      if (old.source === 'ai' && name === old.name && !ui.food.override) entry.source = 'ai';
+      app.meals[ui.food.editIndex] = entry;
+    }
     else app.meals.push(entry);
     resetFoodForm(); save(); renderFuel();
     var t = targets(), left = t.calories - mealTotals(todayMeals()).kcal;
@@ -1660,6 +1669,167 @@
     return num(a.value) + ' min ' + (a.note ? esc(a.note) : 'cardio') + (a.kcal ? ' · ' + num(a.kcal) + ' kcal' : '');
   }
 
+  /* ================= Smart food logging (natural language → AI → review → save) =================
+     The AI breaks each dish into ingredients and grams; LiftlyResearch recomputes macros from its ingredient
+     table where it can. Without AI (offline, not switched on, or over the daily limit) the offline catalog
+     is used and clearly labelled. Saved entries go into app.meals and sync like every other log. */
+  var SLOTS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['snacks', 'Snacks'], ['dinner', 'Dinner']];
+  function slotLabel(s) { var f = SLOTS.find(function (x) { return x[0] === s; }); return f ? f[1] : 'Earlier entries'; }
+  function currentSlot() { return R.mealSlotFor(new Date().getHours()); }
+  function blankParse() { return { text: '', slot: currentSlot(), busy: false, status: '', items: [], questions: [], answers: {}, source: '', note: '' }; }
+  ui.parse = ui.parse || blankParse();
+  function mealPrompt(text, answers) {
+    var qa = Object.keys(answers || {}).filter(function (k) { return String(answers[k]).trim(); }).map(function (k) { return '- ' + k + ' → ' + String(answers[k]).trim().slice(0, 200); }).join('\n');
+    return 'You estimate nutrition for an Indian fitness app. Parse the food log below into separate food items.\n' +
+      'Return ONLY JSON, no prose:\n' +
+      '{"items":[{"input":"text it came from","name":"clear dish name","portion":"portion as understood, e.g. 1 bowl (~200 g)","grams":200,' +
+      '"ingredients":[{"name":"toor dal, cooked","grams":170},{"name":"ghee","grams":5}],"kcal":0,"protein":0,"carbs":0,"fat":0,"fibre":0,' +
+      '"confidence":"high|medium|low","assumptions":["short notes, e.g. 1 tsp ghee tempering"],"unknown":false}],' +
+      '"questions":[{"item":"dish name","question":"what you need to know","options":["choice 1","choice 2"]}]}\n' +
+      'Rules:\n' +
+      '- Understand Indian dishes and regional names, spellings and transliterations (Telugu, Tamil, Kannada, Malayalam, Hindi, etc.): e.g. pappu = dal, kura/koora = curry, perugu/thayir = curd, annam/sadam = rice, pulusu, rasam, sambar, poriyal, kootu, pachadi, chapati/roti/phulka, dosa, idli, upma, pesarattu. Homemade food is the default.\n' +
+      '- grams = total edible weight as eaten. Typical home measures: 1 bowl/katori dal or curry ≈ 150–200 g; 1 cup cooked rice ≈ 150–180 g; 1 chapati ≈ 35–40 g; 1 dosa ≈ 80–100 g; 1 idli ≈ 40 g; 1 serving curry ≈ 150 g; 1 egg ≈ 50 g. Use stated grams exactly.\n' +
+      '- Break each dish into ingredients with grams in the state they are eaten (cooked dal, cooked rice, raw vegetables in the curry, flour for breads). Always list cooking fat (oil/ghee) separately in grams for a typical home recipe of that region, and say so in assumptions.\n' +
+      '- Ingredient names: use these exact names when one fits: ' + R.ingredientNames().join('; ') + '. Otherwise use a plain name AND add its own "kcal","protein","carbs","fat" for that weight.\n' +
+      '- kcal/protein/carbs/fat/fibre are totals for the whole item. fibre may be null if unknown.\n' +
+      '- If a dish could vary a lot (more than about 30% in calories) by recipe or portion, still estimate with your stated assumption, set confidence "low", and add a question that would settle it.\n' +
+      '- If you do not recognise a dish, do NOT guess: set "unknown":true, kcal/protein/carbs/fat 0, no ingredients, and ask what it is made of and how much.\n' +
+      '- Ignore anything that is not food or drink.\n' +
+      (qa ? 'The user already answered:\n' + qa + '\n' : '') +
+      'Food log: """' + String(text).replace(/"""/g, '"') + '"""';
+  }
+  function offlineParse(text, reason) {
+    var parts = String(text).split(/,|;|\n|\+|\band\b|\bwith\b|&/i).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 12);
+    var items = parts.map(function (seg) {
+      var food = matchFood(seg);
+      if (!food) return { name: seg.slice(0, 80), input: seg, portion: '', grams: 0, kcal: 0, p: 0, c: 0, f: 0, fib: null, basis: 'unknown', unknown: true, confidence: 'low', assumptions: ['Not in the offline food list. Enter values, or estimate again when AI is available.'], ingredients: [], base: null };
+      var por = portionFromName(seg, food), amount = por && por.explicit ? por.amount : 1, unit = por && por.explicit ? por.unit : 'serving';
+      var m = scaledFood(food, amount, unit), grams = Math.round(entryGrams({ amount: amount, unit: unit, kcal: m.kcal }, food));
+      var it = { name: food.name, input: seg, portion: amount + ' ' + unit, grams: grams, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: null, basis: 'catalog', confidence: por && por.explicit ? 'medium' : 'low', assumptions: ['Matched “' + food.name + '” in the offline list' + (por && por.explicit ? '' : ' · assumed 1 serving') + '.'], ingredients: [], unknown: false };
+      it.base = { grams: it.grams, kcal: it.kcal, p: it.p, c: it.c, f: it.f, fib: null };
+      return it;
+    });
+    return { items: items, questions: [], source: 'offline', note: reason };
+  }
+  function runMealParse() {
+    var P = ui.parse, text = P.text.trim();
+    if (!text) { P.status = 'Type what you ate, e.g. “2 chapatis with paneer curry”.'; renderFuel(); return; }
+    if (text.length > 600) { P.status = 'That is a lot at once. Split it into a few shorter entries (600 characters max).'; renderFuel(); return; }
+    P.busy = true; P.status = 'Understanding your meal…'; renderFuel();
+    var done = function (r) { P.busy = false; P.items = r.items; P.questions = r.questions || []; P.source = r.source; P.note = r.note || ''; P.status = ''; renderFuel(); var f = $('.sl-review'); if (f) f.scrollIntoView({ block: 'nearest' }); };
+    coachAvailable().then(function (s) {
+      if (!s) return done(offlineParse(text, CLOUD ? 'AI food recognition isn’t switched on for this site yet, so these are offline list matches.' : 'AI isn’t available here, so these are offline list matches.'));
+      if (navigator.onLine === false) return done(offlineParse(text, 'You’re offline, so these are offline list matches. Your log saves on this device and syncs when you’re back online.'));
+      var call = typeof s.json === 'function' ? s.json(mealPrompt(text, P.answers), { kind: 'meal', modelTier: 'default' })
+        : s(mealPrompt(text, P.answers), { kind: 'meal' }).then(function (r) { var m = String(r.text || '').match(/\{[\s\S]*\}/); if (!m) throw new Error('The AI did not return an estimate.'); return JSON.parse(m[0]); });
+      return call.then(function (raw) {
+        var r = R.normalizeMealParse(raw); r.source = 'ai';
+        if (!r.items.length && !r.questions.length) return done(offlineParse(text, 'The AI couldn’t find food in that. Showing offline list matches.'));
+        done(r);
+      }, function (err) {
+        var why = err && err.code === 'rate_limited' ? 'The AI is busy or today’s AI limit is used up' : err && err.code === 'not_granted' ? 'The AI isn’t available for your account right now' : 'The AI request failed';
+        done(offlineParse(text, why + ', so these are offline list matches. Check the values.'));
+      });
+    });
+  }
+  function basisLabel(it) {
+    return it.basis === 'ingredients' ? 'AI · from ingredients' + (it.coverage < 100 ? ' (' + it.coverage + '% matched)' : '')
+      : it.basis === 'ai' ? 'AI estimate' : it.basis === 'catalog' ? 'Offline list' : it.basis === 'edited' ? 'Edited by you' : 'Needs details';
+  }
+  function parseTotals(items) { return items.reduce(function (a, it) { a.kcal += num(it.kcal); a.p += num(it.p); a.c += num(it.c); a.f += num(it.f); a.fib += num(it.fib); return a; }, { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }); }
+  function totalsHtml(t) { return '<b>' + Math.round(t.kcal).toLocaleString() + ' kcal</b><span>' + round1(t.p) + ' g protein · ' + round1(t.c) + ' g carbs · ' + round1(t.f) + ' g fat · ' + round1(t.fib) + ' g fibre</span>'; }
+  function smartLogPanel() {
+    var P = ui.parse, has = P.items.length || P.questions.length;
+    var field = function (i, k, label, val, step) { return '<label><span>' + label + '</span><input type="number" inputmode="decimal" min="0" step="' + (step || 'any') + '" data-sl="' + k + '" data-i="' + i + '" value="' + (val == null || val === '' ? '' : esc(val)) + '"></label>'; };
+    var items = P.items.map(function (it, i) {
+      return '<div class="sl-item' + (it.unknown ? ' unknown' : it.confidence === 'low' ? ' low' : '') + '" data-sl-item="' + i + '">' +
+        '<div class="sl-item-top"><input class="sl-name" data-sl="name" data-i="' + i + '" value="' + esc(it.name) + '" aria-label="Food name" maxlength="80"><button type="button" class="meal-remove" data-action="sl-remove" data-i="' + i + '" aria-label="Remove ' + esc(it.name) + ' from this meal">×</button></div>' +
+        '<div class="sl-meta"><span class="sl-badge ' + esc(it.basis) + '">' + esc(basisLabel(it)) + '</span>' + (it.portion ? '<span>' + esc(it.portion) + '</span>' : '') + (it.confidence && !it.unknown ? '<span>' + esc(it.confidence) + ' confidence</span>' : '') + '</div>' +
+        '<div class="sl-grid">' + field(i, 'grams', 'Grams', it.grams || '', 1) + field(i, 'kcal', 'kcal', it.kcal, 1) + field(i, 'p', 'Protein', it.p) + field(i, 'c', 'Carbs', it.c) + field(i, 'f', 'Fat', it.f) + field(i, 'fib', 'Fibre', it.fib) + '</div>' +
+        (it.mismatch ? '<p class="sl-warn">Calories and macros don’t quite add up. Check them.</p>' : '') +
+        (it.assumptions.length ? '<ul class="sl-notes">' + it.assumptions.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>' : '') +
+        (it.ingredients.length ? '<details class="sl-ings"><summary>Ingredients used (' + it.ingredients.length + ')</summary><ul>' + it.ingredients.map(function (g) { return '<li><span>' + esc(g.name) + (g.ref ? ' <i title="Matched Liftly’s ingredient table">✓</i>' : '') + '</span><b>' + Math.round(g.grams) + ' g</b></li>'; }).join('') + '</ul></details>' : '') +
+        '</div>';
+    }).join('');
+    var qs = P.questions.map(function (q, qi) {
+      var key = (q.item ? q.item + ': ' : '') + q.question, val = P.answers[key] || '';
+      return '<div class="sl-q"><p><b>' + esc(q.item || 'Question') + '</b> ' + esc(q.question) + '</p>' + (q.options.length ? '<div class="sl-opts">' + q.options.map(function (o) { return '<button type="button" class="chip' + (val === o ? ' on' : '') + '" data-action="sl-option" data-q="' + qi + '" data-v="' + esc(o) + '" aria-pressed="' + (val === o) + '">' + esc(o) + '</button>'; }).join('') + '</div>' : '') +
+        '<input type="text" class="sl-answer" data-sl-answer="' + qi + '" maxlength="200" placeholder="Or type your answer" value="' + esc(val) + '" aria-label="Answer: ' + esc(q.question) + '"></div>';
+    }).join('');
+    var t = parseTotals(P.items), unknown = P.items.filter(function (it) { return it.unknown && !(num(it.kcal) > 0); }).length;
+    return '<section class="panel smart-log" aria-labelledby="sl-title"><div class="panel-head"><h4 id="sl-title">Log food</h4><span class="panel-meta">Type it the way you’d say it</span></div>' +
+      '<form data-form="smart-food" novalidate><label class="sr-only" for="sl-text">What did you eat?</label>' +
+      '<textarea id="sl-text" name="text" rows="2" maxlength="600" placeholder="e.g. 2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"' + (P.busy ? ' disabled' : '') + '>' + esc(P.text) + '</textarea>' +
+      '<div class="sl-row"><label class="sl-slot"><span>Meal</span><select name="slot" aria-label="Meal">' + SLOTS.map(function (s) { return '<option value="' + s[0] + '"' + (P.slot === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
+      '<button class="button lime" type="submit"' + (P.busy ? ' disabled' : '') + '>' + (P.busy ? 'Estimating…' : has ? 'Estimate again' : 'Estimate') + '</button></div>' +
+      '<p class="sl-status" role="status">' + esc(P.status) + '</p></form>' +
+      (has ? '<div class="sl-review" aria-label="Check before saving">' +
+        (P.note ? '<p class="sl-note ' + (P.source === 'offline' ? 'off' : '') + '">' + esc(P.note) + '</p>' : '') +
+        (qs ? '<div class="sl-qs"><h5>A few details would make this more accurate</h5>' + qs + '<button type="button" class="button small ghost" data-action="sl-reestimate">Update estimate with my answers</button></div>' : '') +
+        items +
+        (P.items.length ? '<div class="sl-total" data-sl-total>' + totalsHtml(t) + '</div>' +
+          '<div class="sl-actions"><button type="button" class="button lime" data-action="sl-save"' + (unknown ? ' aria-describedby="sl-block"' : '') + '>Save ' + P.items.length + ' item' + (P.items.length === 1 ? '' : 's') + ' to ' + esc(slotLabel(P.slot)) + '</button><button type="button" class="button ghost small" data-action="sl-clear">Clear</button></div>' +
+          (unknown ? '<p class="sl-warn" id="sl-block">' + unknown + ' item' + (unknown === 1 ? ' needs' : 's need') + ' details: answer the question, enter calories, or remove it.</p>' : '') : '') +
+        '<p class="sl-fine">Estimates. Home recipes, oil and portions vary, so correct anything that looks off. Values are saved as shown.</p></div>' : '') +
+      '</section>';
+  }
+  function updateSlItemDom(i) {
+    var it = ui.parse.items[i], box = $('[data-sl-item="' + i + '"]'); if (!it || !box) return;
+    ['grams', 'kcal', 'p', 'c', 'f', 'fib'].forEach(function (k) { var inp = $('[data-sl="' + k + '"]', box); if (inp && document.activeElement !== inp) inp.value = it[k] == null ? '' : (k === 'grams' && !it[k] ? '' : it[k]); });
+    var b = $('.sl-badge', box); if (b) { b.textContent = basisLabel(it); b.className = 'sl-badge ' + it.basis; }
+    var tot = $('[data-sl-total]'); if (tot) tot.innerHTML = totalsHtml(parseTotals(ui.parse.items));
+  }
+  function onSlInput(t) {
+    var i = Number(t.dataset.i), it = ui.parse.items[i], k = t.dataset.sl; if (!it) return;
+    if (k === 'name') { it.name = t.value; return; }
+    var v = t.value === '' ? null : num(t.value);
+    if (k === 'grams') {
+      if (v > 0 && it.base && it.base.grams > 0) R.scaleMealItem(it, v); else it.grams = v || 0;
+    } else {
+      it[k] = v; it.basis = 'edited'; if (k === 'kcal' && v > 0) it.unknown = false;
+      it.base = { grams: it.grams, kcal: num(it.kcal), p: num(it.p), c: num(it.c), f: num(it.f), fib: it.fib == null ? null : num(it.fib) };
+    }
+    updateSlItemDom(i);
+  }
+  function saveParsed() {
+    var P = ui.parse;
+    var bad = P.items.find(function (it) { return it.unknown && !(num(it.kcal) > 0); });
+    if (bad) { toast('“' + bad.name + '” needs details first: answer the question, enter calories, or remove it.'); return; }
+    var nameless = P.items.find(function (it) { return !String(it.name).trim(); });
+    if (nameless) { toast('Give every item a name.'); return; }
+    var big = P.items.find(function (it) { return num(it.kcal) > 6000 || num(it.p) > 400 || num(it.c) > 800 || num(it.f) > 400; });
+    if (big) { toast('“' + big.name + '” looks too large for one item. Check the values.'); return; }
+    var stamp = new Date().toISOString();
+    P.items.forEach(function (it) {
+      app.meals.push({
+        name: String(it.name).trim(), amount: it.grams > 0 ? Math.round(it.grams) : 1, unit: it.grams > 0 ? 'g' : 'serving',
+        kcal: Math.round(num(it.kcal)), p: round1(num(it.p)), c: round1(num(it.c)), f: round1(num(it.f)), fib: it.fib == null ? undefined : round1(num(it.fib)),
+        date: today(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : it.basis === 'edited' ? 'edited' : 'ai', at: stamp,
+        est: { basis: it.basis, confidence: it.confidence, portion: it.portion, input: it.input, assumptions: it.assumptions, ingredients: it.ingredients.map(function (g) { return { name: g.name, grams: Math.round(g.grams) }; }) }
+      });
+    });
+    var n = P.items.length, kc = Math.round(parseTotals(P.items).kcal), slot = slotLabel(P.slot);
+    ui.parse = blankParse(); ui.parse.slot = P.slot;
+    save(); renderFuel();
+    var left = targets().calories - mealTotals(todayMeals()).kcal;
+    toast('Saved ' + n + ' item' + (n === 1 ? '' : 's') + ' to ' + slot + ' · ' + kc.toLocaleString() + ' kcal · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' left' : Math.round(-left).toLocaleString() + ' over'));
+  }
+  function todayLogHtml() {
+    var rows = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); });
+    if (!rows.length) return '<div class="empty">Nothing logged yet today. Type your first meal above.</div>';
+    var groups = SLOTS.map(function (s) { return [s[0], s[1]]; }).concat([['', 'Earlier entries']]);
+    return groups.map(function (g) {
+      var list = rows.filter(function (x) { return (x.m.slot || '') === g[0] || (!g[0] && SLOTS.every(function (s) { return s[0] !== x.m.slot; })); });
+      if (!list.length) return '';
+      var t = mealTotals(list.map(function (x) { return x.m; }));
+      return '<div class="slot-group"><div class="slot-head"><h5>' + g[1] + '</h5><span>' + Math.round(t.kcal).toLocaleString() + ' kcal · ' + round1(t.p) + ' g protein</span></div>' +
+        list.map(function (x) {
+          var m = x.m, src = m.est && m.est.basis ? basisLabel(m.est) : m.source === 'ai' ? 'AI estimate' : m.source === 'edited' ? 'edited' : m.source === 'quick' ? 'quick total' : '';
+          return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.fib != null ? ' · ' + round1(num(m.fib)) + ' fibre' : '') + (src ? ' · ' + esc(src) : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
+        }).join('') + '</div>';
+    }).join('');
+  }
+
   /* ================= In-page confirm dialog (browser confirm() is blocked on the hosted page) ================= */
   function askConfirm(message, okLabel) {
     return new Promise(function (resolve) {
@@ -2143,6 +2313,11 @@
       case 'confirm-food': { var tm = todayMeals(); research.confirmedFood[today()] = { kcal: mealTotals(tm).kcal, count: tm.length, confirmedAt: new Date().toISOString() }; save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
       case 'remove-weight': { var wi = Number(el.dataset.index), wt = app.weights[wi]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = app.weights.indexOf(wt); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
       case 'coach-ask': askCoach(el.dataset.q); break;
+      case 'sl-remove': ui.parse.items.splice(Number(el.dataset.i), 1); if (!ui.parse.items.length && !ui.parse.questions.length) ui.parse = Object.assign(blankParse(), { text: ui.parse.text, slot: ui.parse.slot }); renderFuel(); break;
+      case 'sl-option': { var q = ui.parse.questions[Number(el.dataset.q)]; if (q) { ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = el.dataset.v; renderFuel(); } break; }
+      case 'sl-reestimate': runMealParse(); break;
+      case 'sl-save': saveParsed(); break;
+      case 'sl-clear': ui.parse = Object.assign(blankParse(), { slot: ui.parse.slot }); renderFuel(); var ta = $('#sl-text'); if (ta) ta.focus(); break;
       case 'vac-end': askConfirm('End vacation mode now? Training and your calorie target return to normal.', 'End vacation').then(function (ok) { if (ok) { endVacation(today()); save(); render(); toast('Welcome back. Vacation mode ended.'); } }); break;
       case 'brief-dismiss': app.briefDismissed = today(); save(); render(); break;
       case 'brief-coach': setView('coach'); askCoach('Brief me on today'); break;
@@ -2167,6 +2342,9 @@
     var t = e.target;
     if (t.matches('[data-picker-search]')) { pickerSearch(t.value); return; }
     if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
+    if (t.matches('[data-sl]')) { onSlInput(t); return; }
+    if (t.id === 'sl-text') { ui.parse.text = t.value; return; }
+    if (t.matches('[data-sl-answer]')) { var q = ui.parse.questions[Number(t.dataset.slAnswer)]; if (q) ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = t.value; return; }
     if (t.matches('[data-set-field]')) {
       var w = activeWorkout(), s = session(w), x = s && s.sets[t.dataset.eid] && s.sets[t.dataset.eid][Number(t.dataset.si)];
       if (!x) return;
@@ -2198,10 +2376,11 @@
   });
   var foodSearch = debounce(function () { var list = $('#fix-food-options'); if (list) list.innerHTML = foodChoices(ui.foodQuery); }, 80);
 
-  document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-tm-details]')) ui.treadOpen = e.target.open; }, true);
+  document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-tm-details]')) ui.treadOpen = e.target.open; if (e.target.matches && e.target.matches('[data-manual-food]')) ui.manualOpen = e.target.open; }, true);
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
+    if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
     if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
     if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
@@ -2231,6 +2410,13 @@
     if (form.id === 'build-form') { e.preventDefault(); saveBuild(form); return; }
     if (form.id === 'fix-custom-food') { e.preventDefault(); saveFood(form); return; }
     if (form.id === 'workout-form') { e.preventDefault(); createWorkout(form); return; }
+    if (form.dataset.form === 'smart-food') {
+      e.preventDefault();
+      var txt = String(form.elements.text.value || '');
+      if (txt.trim() !== ui.parse.text.trim()) ui.parse.answers = {};
+      ui.parse.text = txt; ui.parse.slot = form.elements.slot.value;
+      runMealParse(); return;
+    }
     var kind = form.dataset.form;
     if (!kind) return;
     e.preventDefault();

@@ -87,3 +87,14 @@ Open **Sync problem** (or Progress → Your data) to see the reason. "Permission
 - **Supabase:** any change under `supabase/` (or **Actions → Set up Supabase → Run workflow**) applies the database setup in `supabase/migrations/` and deploys the `liftly-ai` function with its settings. One-time: create a token at supabase.com/dashboard/account/tokens and add it as the repository **secret** `SUPABASE_ACCESS_TOKEN`. To switch on the AI coach, also add the secret `ANTHROPIC_API_KEY` (it only ever goes to Supabase, never into the website). Optional variables: `AI_DAILY_LIMIT`, `CLAUDE_MODEL`, `ALLOWED_ORIGIN`.
 - **Database changes:** add a new file to `supabase/migrations/` (named `YYYYMMDDHHMMSS_what.sql`); never edit one that has already run. `supabase-setup.sql` stays as the copy-paste version of the same setup.
 - **Your PC:** run `link-to-github.bat` once (needs Git for Windows). After that, `push-to-github.bat` sends your edits and `get-from-github.bat` brings in new ones.
+
+## AI food recognition (Food & fuel)
+
+Type a meal the way you'd say it ("2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"). The AI splits it into items, estimates grams and ingredients (including oil and ghee), and Liftly recalculates each dish from its ingredient table. You review and correct everything before it's saved under Breakfast, Lunch, Snacks or Dinner. Entries sync through Supabase like the rest of your log. Offline, or with AI switched off, you get matches from the offline list, clearly labelled.
+
+To switch AI on, add **one** of these repository **secrets** (Settings → Secrets and variables → Actions), then run **Actions → Set up Supabase → Run workflow**:
+
+- `ANTHROPIC_API_KEY`: Claude (pay as you go, from console.anthropic.com).
+- `GEMINI_API_KEY`: Google Gemini, which has a free tier with daily limits (from aistudio.google.com). Check Google's terms for how free-tier requests may be used.
+
+If you add both, set the repository **variable** `AI_PROVIDER` to `anthropic` or `gemini`. Optional variables: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `CLAUDE_MODEL`, `AI_DAILY_LIMIT` (default 40 requests per person per day). Keys only ever go to Supabase, never into the website, the repository or the browser.

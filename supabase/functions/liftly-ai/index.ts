@@ -4,6 +4,7 @@
 // SUPABASE_URL and SUPABASE_ANON_KEY are provided by Supabase automatically. LIFTLY_PUBLIC_KEY (the site's publishable key,
 // set by the GitHub workflow) is preferred, for projects where the legacy anon key is turned off.
 const MODEL_DEFAULT = 'claude-haiku-5-5';
+const GEMINI_DEFAULT = 'gemini-3.5-flash-lite';
 const MAX_PROMPT = 60000;
 const MAX_IMAGE_B64 = 2_800_000;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -30,8 +31,12 @@ Deno.serve(async (req) => {
 
   const SUPA = (Deno.env.get('SUPABASE_URL') || '').replace(/\/$/, '');
   const ANON = Deno.env.get('LIFTLY_PUBLIC_KEY') || Deno.env.get('SUPABASE_ANON_KEY') || '';
-  const KEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
-  if (!SUPA || !ANON || !KEY) return reply(503, { code: 'not_granted', message: 'The AI coach is not switched on for this site yet.' });
+  // Provider: Anthropic (ANTHROPIC_API_KEY) or Google Gemini (GEMINI_API_KEY). AI_PROVIDER picks one when both are set.
+  const AKEY = Deno.env.get('ANTHROPIC_API_KEY') || '';
+  const GKEY = Deno.env.get('GEMINI_API_KEY') || '';
+  const pick = (Deno.env.get('AI_PROVIDER') || '').toLowerCase();
+  const provider = pick === 'gemini' && GKEY ? 'gemini' : pick === 'anthropic' && AKEY ? 'anthropic' : AKEY ? 'anthropic' : GKEY ? 'gemini' : '';
+  if (!SUPA || !ANON || !provider) return reply(503, { code: 'not_granted', message: 'AI is not switched on for this site yet.' });
 
   // 1) Who is asking?
   const token = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
@@ -58,7 +63,8 @@ Deno.serve(async (req) => {
       return reply(400, { code: 'bad_request', message: 'That photo could not be used. Try a JPEG or PNG under 2 MB.' });
     }
   }
-  const kind = ['coach', 'food', 'photo'].includes(body.kind) ? body.kind : 'coach';
+  const kind = ['coach', 'food', 'photo', 'meal'].includes(body.kind) ? body.kind : 'coach';
+  const maxTokens = kind === 'meal' ? 2000 : body.json ? 600 : 900;
 
   // 3) Daily cap per person (row-level security limits rows to their owner).
   const limit = Math.max(1, Number(Deno.env.get('AI_DAILY_LIMIT')) || 40);
@@ -80,26 +86,47 @@ Deno.serve(async (req) => {
   }
 
   // 4) Ask Claude.
+  try {
+    const out = provider === 'gemini' ? await askGemini(GKEY, prompt, images, maxTokens, !!body.json) : await askAnthropic(AKEY, prompt, images, maxTokens);
+    if (out.status === 429) return reply(429, { code: 'rate_limited', message: 'The AI is busy. Try again in a minute.' });
+    if (out.status !== 200) return reply(502, { code: 'error', message: 'The AI request failed. Try again.' });
+    return reply(200, { text: out.text, truncated: out.truncated });
+  } catch (e) {
+    console.error(provider + ' fetch failed', e);
+    return reply(502, { code: 'error', message: 'Could not reach the AI. Try again.' });
+  }
+});
+
+async function askAnthropic(key: string, prompt: string, images: any[], maxTokens: number) {
   const content = [
     ...images.map((im: any) => ({ type: 'image', source: { type: 'base64', media_type: im.type, data: im.data } })),
     { type: 'text', text: prompt },
   ];
-  try {
-    const r = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: { 'x-api-key': KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: Deno.env.get('CLAUDE_MODEL') || MODEL_DEFAULT, max_tokens: body.json ? 600 : 900, messages: [{ role: 'user', content }] }),
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) {
-      console.error('anthropic error', r.status, data?.error?.type);
-      if (r.status === 429 || r.status === 529) return reply(429, { code: 'rate_limited', message: 'The AI is busy. Try again in a minute.' });
-      return reply(502, { code: 'error', message: 'The AI request failed. Try again.' });
-    }
-    const text = (data.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('').trim();
-    return reply(200, { text, truncated: data.stop_reason === 'max_tokens' });
-  } catch (e) {
-    console.error('anthropic fetch failed', e);
-    return reply(502, { code: 'error', message: 'Could not reach the AI. Try again.' });
-  }
-});
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: Deno.env.get('CLAUDE_MODEL') || MODEL_DEFAULT, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { console.error('anthropic error', r.status, data?.error?.type); return { status: r.status === 429 || r.status === 529 ? 429 : 502, text: '', truncated: false }; }
+  const text = (data.content || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('').trim();
+  return { status: 200, text, truncated: data.stop_reason === 'max_tokens' };
+}
+
+async function askGemini(key: string, prompt: string, images: any[], maxTokens: number, json: boolean) {
+  const model = Deno.env.get('GEMINI_MODEL') || GEMINI_DEFAULT;
+  const parts = [
+    ...images.map((im: any) => ({ inline_data: { mime_type: im.type, data: im.data } })),
+    { text: prompt },
+  ];
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST',
+    headers: { 'x-goog-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { maxOutputTokens: maxTokens, ...(json ? { responseMimeType: 'application/json' } : {}) } }),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) { console.error('gemini error', r.status, data?.error?.status); return { status: r.status === 429 ? 429 : 502, text: '', truncated: false }; }
+  const cand = (data.candidates || [])[0] || {};
+  const text = ((cand.content || {}).parts || []).map((p: any) => p.text || '').join('').trim();
+  return { status: text ? 200 : 502, text, truncated: cand.finishReason === 'MAX_TOKENS' };
+}

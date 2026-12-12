@@ -177,7 +177,7 @@
         var token = r && r.data && r.data.session && r.data.session.access_token;
         if (!token) { var e = new Error('Please sign in again.'); e.code = 'not_granted'; throw e; }
         var cc = window.LIFTLY_CLOUD_CONFIG || {};
-        return fetch(cc.aiEndpoint || 'api/claude', { method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: cc.anonKey || '' }, body: JSON.stringify({ prompt: text, images: images, json: !!wantJson, kind: images.length ? 'photo' : wantJson ? 'food' : 'coach' }) });
+        return fetch(cc.aiEndpoint || 'api/claude', { method: 'POST', signal: opts.signal, headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: cc.anonKey || '' }, body: JSON.stringify({ prompt: text, images: images, json: !!wantJson, kind: ['coach', 'food', 'photo', 'meal'].indexOf(opts.kind) >= 0 ? opts.kind : images.length ? 'photo' : wantJson ? 'food' : 'coach' }) });
       });
     }).then(function (res) {
       return res.json().catch(function () { return {}; }).then(function (body) {

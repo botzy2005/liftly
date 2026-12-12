@@ -4,9 +4,11 @@
 #
 # Needs, under Settings -> Secrets and variables -> Actions:
 #   Secret   SUPABASE_ACCESS_TOKEN  a personal access token from supabase.com/dashboard/account/tokens (required)
-#   Secret   ANTHROPIC_API_KEY      turns on the AI coach and food estimates (optional)
+#   Secret   ANTHROPIC_API_KEY      AI with Claude: coach, food recognition, photo estimates (optional)
+#   Secret   GEMINI_API_KEY         or AI with Google Gemini, which has a free tier (optional)
 #   Variable SUPABASE_URL, SUPABASE_ANON_KEY  already used by "Publish Liftly"
-#   Variable AI_DAILY_LIMIT, CLAUDE_MODEL, ALLOWED_ORIGIN  (optional)
+#   Variable AI_PROVIDER (anthropic|gemini, only needed if both keys are set), AI_DAILY_LIMIT,
+#            CLAUDE_MODEL, GEMINI_MODEL, ALLOWED_ORIGIN  (optional)
 name: Set up Supabase
 
 on:
@@ -57,6 +59,9 @@ jobs:
         if: steps.cfg.outputs.skip != '1'
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           PUBLIC_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           AI_DAILY_LIMIT: ${{ vars.AI_DAILY_LIMIT }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
@@ -68,11 +73,14 @@ jobs:
           echo "ALLOWED_ORIGIN=$origin" >> "$f"
           [ -n "$PUBLIC_KEY" ] && echo "LIFTLY_PUBLIC_KEY=$PUBLIC_KEY" >> "$f"
           [ -n "$ANTHROPIC_API_KEY" ] && echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" >> "$f"
+          [ -n "$GEMINI_API_KEY" ] && echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> "$f"
+          [ -n "$AI_PROVIDER" ] && echo "AI_PROVIDER=$AI_PROVIDER" >> "$f"
+          [ -n "$GEMINI_MODEL" ] && echo "GEMINI_MODEL=$GEMINI_MODEL" >> "$f"
           [ -n "$AI_DAILY_LIMIT" ] && echo "AI_DAILY_LIMIT=$AI_DAILY_LIMIT" >> "$f"
           [ -n "$CLAUDE_MODEL" ] && echo "CLAUDE_MODEL=$CLAUDE_MODEL" >> "$f"
           supabase secrets set --remote="${{ steps.cfg.outputs.ref }}" --env-file "$f" --yes
           rm -f "$f"
-          if [ -z "$ANTHROPIC_API_KEY" ]; then echo "::notice::No ANTHROPIC_API_KEY secret: the AI coach stays off (the rest of Liftly works)."; fi
+          if [ -z "$ANTHROPIC_API_KEY" ] && [ -z "$GEMINI_API_KEY" ]; then echo "::notice::No ANTHROPIC_API_KEY or GEMINI_API_KEY secret: AI stays off. Food logging uses the offline list; everything else works."; fi
 
       - name: AI coach function
         if: steps.cfg.outputs.skip != '1'

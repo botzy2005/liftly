@@ -14,7 +14,7 @@ create table if not exists public.liftly_docs (
 create table if not exists public.liftly_ai_usage (
   id         bigint generated always as identity primary key,
   user_id    uuid        not null references auth.users (id) on delete cascade,
-  kind       text        not null default 'coach' check (kind in ('coach', 'food', 'photo')),
+  kind       text        not null default 'coach' check (kind in ('coach', 'food', 'photo', 'meal')),
   created_at timestamptz not null default now()
 );
 create index if not exists liftly_ai_usage_user_day on public.liftly_ai_usage (user_id, created_at);
@@ -51,3 +51,7 @@ grant usage, select on all sequences in schema public to authenticated;
 do $$ begin
   alter publication supabase_realtime add table public.liftly_docs;
 exception when duplicate_object then null; end $$;
+
+-- 5) Keep older projects up to date: allow the "meal" AI request type (natural-language food logging).
+alter table public.liftly_ai_usage drop constraint if exists liftly_ai_usage_kind_check;
+alter table public.liftly_ai_usage add constraint liftly_ai_usage_kind_check check (kind in ('coach', 'food', 'photo', 'meal'));

@@ -339,12 +339,143 @@
     };
   }
 
+  /* ---------- Food: ingredient reference + AI meal parsing helpers ----------
+     Typical composition per 100 g as eaten in that state (raw or cooked), rounded, in the style of USDA
+     FoodData Central and India's IFCT tables. Used to recompute AI estimates from their ingredient breakdown,
+     so homemade dishes are estimated from what is in them instead of one fixed value per dish name. */
+  var INGREDIENTS = [
+    // [name, kcal, protein, carbs, fat, fibre, aliases...]
+    ['rice, cooked', 130, 2.7, 28.2, 0.3, 0.4, 'cooked rice', 'white rice', 'annam', 'sadam', 'chawal', 'steamed rice'],
+    ['brown rice, cooked', 123, 2.7, 25.6, 1.0, 1.6],
+    ['rice, raw', 360, 6.6, 79, 0.6, 1.0, 'raw rice', 'uncooked rice'],
+    ['whole wheat flour (atta)', 340, 13.2, 72, 2.5, 10.7, 'atta', 'wheat flour', 'chapati flour'],
+    ['refined flour (maida)', 364, 10.3, 76.3, 1.0, 2.7, 'maida', 'all purpose flour'],
+    ['semolina (rava)', 360, 12.7, 72.8, 1.1, 3.9, 'rava', 'sooji', 'suji'],
+    ['flattened rice (poha), dry', 350, 6.6, 77, 1.2, 2.0, 'poha', 'atukulu', 'aval'],
+    ['oats, dry', 389, 16.9, 66.3, 6.9, 10.6, 'oats'],
+    ['gram flour (besan)', 387, 22.4, 57.8, 6.7, 10.8, 'besan', 'senaga pindi'],
+    ['ragi flour', 328, 7.3, 72, 1.3, 11.5, 'finger millet', 'ragi'],
+    ['toor dal, cooked', 121, 6.8, 23.3, 0.4, 6.7, 'toor dal', 'arhar dal', 'kandi pappu', 'pigeon peas cooked', 'tuvar dal'],
+    ['moong dal, cooked', 105, 7.0, 19.2, 0.4, 7.6, 'moong dal', 'pesara pappu', 'green gram cooked', 'mung dal'],
+    ['masoor dal, cooked', 116, 9.0, 20.1, 0.4, 7.9, 'masoor dal', 'red lentils cooked', 'lentils, cooked'],
+    ['chana dal, cooked', 135, 7.9, 22.5, 1.5, 7.0, 'chana dal', 'senaga pappu', 'bengal gram dal cooked'],
+    ['urad dal, cooked', 105, 7.6, 18.3, 0.6, 6.4, 'urad dal', 'minapa pappu', 'black gram cooked'],
+    ['toor dal, raw', 343, 22.3, 62.8, 1.5, 15.0, 'kandi pappu raw'],
+    ['chickpeas, cooked', 164, 8.9, 27.4, 2.6, 7.6, 'chole', 'kabuli chana cooked', 'chickpeas'],
+    ['kidney beans, cooked', 127, 8.7, 22.8, 0.5, 6.4, 'rajma', 'rajma cooked'],
+    ['ghee', 900, 0, 0, 100, 0, 'neyyi', 'clarified butter'],
+    ['vegetable oil', 884, 0, 0, 100, 0, 'oil', 'sunflower oil', 'groundnut oil', 'peanut oil', 'coconut oil', 'mustard oil', 'sesame oil', 'gingelly oil', 'nune'],
+    ['butter', 717, 0.9, 0.1, 81, 0],
+    ['paneer', 265, 18.3, 1.2, 20.8, 0, 'cottage cheese (paneer)'],
+    ['milk, whole', 61, 3.2, 4.8, 3.3, 0, 'milk', 'paalu'],
+    ['milk, toned', 50, 3.3, 4.8, 1.8, 0, 'toned milk'],
+    ['curd (yogurt), whole milk', 61, 3.5, 4.7, 3.3, 0, 'curd', 'dahi', 'perugu', 'thayir', 'yogurt'],
+    ['egg, whole', 143, 12.6, 0.7, 9.5, 0, 'egg', 'eggs', 'whole egg', 'guddu', 'muttai'],
+    ['egg white', 52, 10.9, 0.7, 0.2, 0, 'egg whites'],
+    ['chicken breast, raw', 120, 22.5, 0, 2.6, 0, 'chicken breast'],
+    ['chicken, cooked (skinless)', 165, 31, 0, 3.6, 0, 'cooked chicken', 'chicken'],
+    ['mutton (goat), raw', 109, 20.6, 0, 2.3, 0, 'mutton', 'goat meat'],
+    ['fish, raw', 97, 17, 0, 3.0, 0, 'fish', 'chepa', 'meen'],
+    ['prawns, raw', 85, 20, 0.2, 0.5, 0, 'prawns', 'shrimp', 'royyalu'],
+    ['brinjal', 25, 1.0, 5.9, 0.2, 3.0, 'eggplant', 'vankaya', 'kathirikai', 'badanekai', 'baingan', 'aubergine'],
+    ['onion', 40, 1.1, 9.3, 0.1, 1.7, 'ullipaya', 'vengayam', 'pyaz'],
+    ['tomato', 18, 0.9, 3.9, 0.2, 1.2, 'tamata', 'thakkali'],
+    ['potato', 77, 2.0, 17.5, 0.1, 2.2, 'aloo', 'bangaladumpa', 'urulai'],
+    ['spinach', 23, 2.9, 3.6, 0.4, 2.2, 'palak', 'palakura', 'keerai'],
+    ['okra', 33, 1.9, 7.5, 0.2, 3.2, 'bhindi', 'bendakaya', 'vendakkai', 'ladies finger'],
+    ['cabbage', 25, 1.3, 5.8, 0.1, 2.5, 'kosu', 'muttaikose'],
+    ['cauliflower', 25, 1.9, 5.0, 0.3, 2.0, 'gobi'],
+    ['carrot', 41, 0.9, 9.6, 0.2, 2.8],
+    ['green beans', 31, 1.8, 7.0, 0.2, 2.7, 'beans', 'french beans'],
+    ['bottle gourd', 14, 0.6, 3.4, 0, 0.5, 'sorakaya', 'lauki', 'suraikai'],
+    ['ridge gourd', 20, 1.2, 4.4, 0.2, 1.1, 'beerakaya', 'peerkangai'],
+    ['drumstick', 37, 2.1, 8.5, 0.2, 3.2, 'mulakkada', 'murungakkai'],
+    ['peas, green', 81, 5.4, 14.5, 0.4, 5.1, 'green peas', 'matar'],
+    ['coconut, fresh grated', 354, 3.3, 15.2, 33.5, 9.0, 'coconut', 'kobbari', 'thengai'],
+    ['peanuts', 567, 25.8, 16.1, 49.2, 8.5, 'groundnuts', 'palli', 'verusenaga', 'kadalai'],
+    ['sesame seeds', 573, 17.7, 23.4, 49.7, 11.8, 'til', 'nuvvulu', 'ellu'],
+    ['cashews', 553, 18.2, 30.2, 43.9, 3.3, 'kaju', 'jeedipappu'],
+    ['tamarind', 239, 2.8, 62.5, 0.6, 5.1, 'chintapandu', 'imli', 'puli'],
+    ['sugar', 387, 0, 100, 0, 0],
+    ['jaggery', 383, 0.4, 98, 0.1, 0, 'bellam', 'gur', 'vellam'],
+    ['banana', 89, 1.1, 22.8, 0.3, 2.6, 'arati pandu'],
+    ['bread, white', 265, 9.0, 49, 3.2, 2.7, 'white bread', 'bread'],
+    ['spices and salt', 0, 0, 0, 0, 0, 'salt', 'spices', 'masala', 'chilli', 'turmeric', 'mustard seeds', 'cumin', 'curry leaves', 'garlic', 'ginger', 'green chilli', 'coriander']
+  ];
+  function normFood(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim(); }
+  var ING_INDEX = (function () {
+    var m = {};
+    INGREDIENTS.forEach(function (r) { var row = { name: r[0], kcal: r[1], p: r[2], c: r[3], f: r[4], fib: r[5] }; [r[0]].concat(r.slice(6)).forEach(function (a) { m[normFood(a)] = row; }); });
+    return m;
+  })();
+  function findIngredient(name) {
+    var n = normFood(name); if (!n) return null;
+    if (ING_INDEX[n]) return ING_INDEX[n];
+    var bare = n.replace(/ (raw|cooked|boiled|fresh|chopped|grated|whole)$/, '').trim();
+    if (!ING_INDEX[bare] && /^(whole|fresh|boiled|cooked) /.test(n)) bare = n.replace(/^(whole|fresh|boiled|cooked) /, '');
+    return ING_INDEX[bare] || null;
+  }
+  function ingredientNames() { return INGREDIENTS.filter(function (r) { return r[0] !== 'spices and salt'; }).map(function (r) { return r[0]; }); }
+  function clampNum(v, lo, hi) { v = Number(v); return isFinite(v) ? Math.max(lo, Math.min(hi, v)) : null; }
+  function r1(v) { return Math.round(v * 10) / 10; }
+  // Recompute one AI item from its ingredients where the reference table covers enough of the weight.
+  function itemFromIngredients(it) {
+    var ings = Array.isArray(it.ingredients) ? it.ingredients : [], total = 0, known = 0, acc = { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }, gaps = false;
+    ings.forEach(function (g) {
+      var grams = clampNum(g.grams, 0, 5000) || 0; total += grams;
+      var ref = findIngredient(g.name);
+      if (ref) { known += grams; acc.kcal += ref.kcal * grams / 100; acc.p += ref.p * grams / 100; acc.c += ref.c * grams / 100; acc.f += ref.f * grams / 100; acc.fib += ref.fib * grams / 100; g.ref = ref.name; }
+      else if (isFinite(Number(g.kcal))) { acc.kcal += Number(g.kcal) || 0; acc.p += Number(g.protein) || 0; acc.c += Number(g.carbs) || 0; acc.f += Number(g.fat) || 0; acc.fib += Number(g.fibre) || 0; }
+      else gaps = true;
+    });
+    if (!total || gaps || known / total < 0.7) return null;
+    return { kcal: Math.round(acc.kcal), p: r1(acc.p), c: r1(acc.c), f: r1(acc.f), fib: r1(acc.fib), coverage: known / total };
+  }
+  // Validate and normalise the AI's JSON into items the app can show and save.
+  function normalizeMealParse(raw) {
+    var out = { items: [], questions: [] };
+    var items = raw && Array.isArray(raw.items) ? raw.items.slice(0, 15) : [];
+    items.forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      var name = String(it.name || it.input || '').trim().slice(0, 80); if (!name) return;
+      var unknown = it.unknown === true;
+      var item = {
+        name: name, input: String(it.input || '').slice(0, 120), portion: String(it.portion || '').slice(0, 80),
+        grams: clampNum(it.grams, 0, 5000) || 0, unknown: unknown,
+        confidence: ['high', 'medium', 'low'].indexOf(it.confidence) >= 0 ? it.confidence : 'medium',
+        assumptions: (Array.isArray(it.assumptions) ? it.assumptions : []).map(function (a) { return String(a).slice(0, 140); }).slice(0, 4),
+        ingredients: (Array.isArray(it.ingredients) ? it.ingredients : []).slice(0, 12).map(function (g) { return { name: String(g && g.name || '').slice(0, 60), grams: clampNum(g && g.grams, 0, 5000) || 0, kcal: g && g.kcal, protein: g && g.protein, carbs: g && g.carbs, fat: g && g.fat, fibre: g && g.fibre }; }).filter(function (g) { return g.name; })
+      };
+      var ai = { kcal: Math.round(clampNum(it.kcal, 0, 6000) || 0), p: r1(clampNum(it.protein, 0, 400) || 0), c: r1(clampNum(it.carbs, 0, 800) || 0), f: r1(clampNum(it.fat, 0, 400) || 0), fib: it.fibre == null ? null : r1(clampNum(it.fibre, 0, 150) || 0) };
+      var calc = unknown ? null : itemFromIngredients(item);
+      if (calc) { item.kcal = calc.kcal; item.p = calc.p; item.c = calc.c; item.f = calc.f; item.fib = calc.fib; item.basis = 'ingredients'; item.coverage = Math.round(calc.coverage * 100); item.ai = ai; }
+      else { item.kcal = ai.kcal; item.p = ai.p; item.c = ai.c; item.f = ai.f; item.fib = ai.fib; item.basis = unknown ? 'unknown' : 'ai'; }
+      // Protein/carbs/fat that disagree a lot with the calorie figure get flagged for a check.
+      var fromMacros = item.p * 4 + item.c * 4 + item.f * 9;
+      item.mismatch = item.kcal > 40 && Math.abs(fromMacros - item.kcal) / item.kcal > 0.25;
+      item.base = { grams: item.grams, kcal: item.kcal, p: item.p, c: item.c, f: item.f, fib: item.fib };
+      out.items.push(item);
+    });
+    out.questions = (raw && Array.isArray(raw.questions) ? raw.questions : []).slice(0, 4).map(function (q) {
+      return { item: String(q && q.item || '').slice(0, 80), question: String(q && q.question || '').slice(0, 200), options: (Array.isArray(q && q.options) ? q.options : []).map(function (o) { return String(o).slice(0, 60); }).slice(0, 5) };
+    }).filter(function (q) { return q.question; });
+    return out;
+  }
+  function scaleMealItem(item, grams) {
+    var b = item.base, g = clampNum(grams, 0, 5000);
+    if (!b || !(b.grams > 0) || g == null) return item;
+    var k = g / b.grams;
+    item.grams = g; item.kcal = Math.round(b.kcal * k); item.p = r1(b.p * k); item.c = r1(b.c * k); item.f = r1(b.f * k); item.fib = b.fib == null ? null : r1(b.fib * k);
+    return item;
+  }
+  function mealSlotFor(hour) { return hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snacks' : 'dinner'; }
+
   window.LiftlyResearch = {
     today: today, localDay: localDay, dateKey: dateKey, dayCount: dayCount, number: number,
     datedWeights: datedWeights, weightTrend: weightTrend, stepFactor: stepFactor,
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, findIngredient: findIngredient, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
   };
 })();
