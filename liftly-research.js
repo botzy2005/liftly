@@ -316,6 +316,89 @@
     return { reps: t, basis: basis, model: model, prev: prev, range: r };
   }
 
+  // Default weight step by equipment, from the exercise name; you can change it per exercise in Training.
+  function equipmentStep(name) {
+    var n = String(name || '').toLowerCase();
+    if (/barbell|smith|ez.?bar|trap.?bar|deadlift|back squat|front squat|bench press|overhead press|hip thrust|good morning/.test(n) && !/dumbbell|db /.test(n)) return 2.5;
+    if (/dumbbell|\bdb\b|kettlebell/.test(n)) return 2.5;
+    if (/machine|cable|pulldown|pushdown|leg press|leg extension|leg curl|pec deck|fly machine|lat pull|seated row|hack squat|chest press|face pull/.test(n)) return 5;
+    return 2.5;
+  }
+
+  /* ---------- Next-set recommendation (in-session autoregulation) ----------
+     After a working set: headroom f = (reps done + reps left) − (target reps + target reps-in-reserve).
+     The reps you could do next at the same weight while leaving the target RIR is r' = reps + RIR − targetRIR.
+     1. Bodyweight (no load, or no weight step): change reps only, by at most 2 per set.
+     2. r' inside the exercise's rep range: keep the weight, aim for r' reps (reps first).
+     3. r' above the range: the smallest weight increase (in whole equipment steps from today's weight) that brings
+        the reps back inside the range, at most +15%. Below the range: the smallest decrease, at most −15%.
+        Reps at a new weight come from Epley: capacity = 30·(e1RM / weight − 1), rounded, minus the target RIR.
+     4. If even one step is more than 15%, or the step limit is reached, the weight stays (or stops at the limit)
+        and the reps absorb the rest.
+     "5+" reps left is a lower bound: the suggestion is labelled as a minimum and you choose.
+     Nothing here applies itself; the caller shows it and you accept, edit or ignore it. */
+  function nextSetRecommendation(o) {
+    o = o || {};
+    var w = number(o.weight), reps = Math.round(number(o.reps)), step = number(o.step);
+    if (o.rir == null || o.rir === '' || !isFinite(Number(o.rir))) return null;
+    var rir = Math.max(0, Math.min(5, Number(o.rir))), plus = !!o.rirPlus || rir >= 5;
+    if (!(reps >= 1)) return null;
+    var tReps = Math.round(number(o.targetReps)) || reps;
+    var tRir = o.targetRir == null || !isFinite(Number(o.targetRir)) ? 2 : Math.max(0, Math.min(5, Number(o.targetRir)));
+    var range = Array.isArray(o.range) && o.range.length === 2 ? [Math.round(number(o.range[0])), Math.round(number(o.range[1]))] : [tReps, tReps];
+    if (!(range[0] >= 1)) range[0] = 1;
+    if (range[1] < range[0]) range[1] = range[0];
+    // a single number ("10") is treated as 8–12 so there is room to adjust reps before weight
+    var lo = range[0] === range[1] ? Math.max(1, range[0] - 2) : range[0], hi = range[0] === range[1] ? range[1] + 2 : range[1];
+    var f = reps + rir - (tReps + tRir), fr = Math.round(f);
+    var rPrime = Math.max(1, Math.round(reps + rir - tRir));
+    var out = { weight: w, reps: rPrime, change: 'none', headroom: fr, lowerBound: plus, band: [lo, hi], reason: '' };
+    var kg = function (v) { return (Math.round(v * 100) / 100) + ' kg'; };
+    var head = fr > 0 ? fr + ' rep' + (fr === 1 ? '' : 's') + ' of headroom' : fr < 0 ? 'Harder than planned by ' + (-fr) + ' rep' + (fr === -1 ? '' : 's') : 'On target';
+    // 1. Bodyweight
+    if (!(w > 0) || !(step > 0)) {
+      var d = Math.max(-2, Math.min(2, Math.round(rir - tRir)));
+      out.weight = w > 0 ? w : 0; out.reps = Math.max(1, reps + d);
+      out.change = d > 0 ? 'reps-up' : d < 0 ? 'reps-down' : 'none';
+      out.reason = d === 0 ? 'On target: repeat ' + out.reps + ' reps.' : head + ': ' + (d > 0 ? 'aim for ' : 'ease to ') + out.reps + ' reps' + (plus && d > 0 ? ' or more' : '') + '.' + (out.reps > hi ? ' You are past the top of the ' + lo + '–' + hi + ' range; add load next session if you can.' : '');
+      return out;
+    }
+    // 2. Reps inside the range at the same weight
+    if (rPrime >= lo && rPrime <= hi) {
+      out.change = rPrime > reps ? 'reps-up' : rPrime < reps ? 'reps-down' : 'none';
+      out.reason = fr === 0 ? 'On target: keep ' + kg(w) + ' × ' + rPrime + '.' : head + ': keep ' + kg(w) + ', aim for ' + rPrime + ' reps' + (plus && fr > 0 ? ' or more' : '') + '.';
+      return out;
+    }
+    // 3. Outside the range: whole steps from today's weight, within ±15%
+    var e1 = w * (1 + (reps + rir) / 30), up = rPrime > hi, dir = up ? 1 : -1;
+    var maxSteps = Math.floor(w * 0.15 / step + 1e-9);
+    var solve = function (load) { return Math.max(1, Math.round(30 * (e1 / load - 1)) - Math.round(tRir)); };
+    if (maxSteps < 1) {
+      out.reps = rPrime; out.change = up ? 'reps-up' : 'reps-down';
+      out.reason = head + ': ' + (up ? 'the next weight (' + kg(w + step) + ') is more than 15% heavier' : 'the next lighter weight (' + kg(w - step) + ') is more than 15% lighter') + ', so keep ' + kg(w) + ' and aim for ' + rPrime + ' reps.';
+      return out;
+    }
+    var pick = null, n;
+    for (n = 1; n <= maxSteps; n++) {
+      var load = w + dir * n * step; if (!(load > 0)) break;
+      var r = solve(load); pick = { load: load, reps: r, n: n };
+      if (up ? r <= hi : r >= lo) break;
+    }
+    if (!pick) { out.reps = Math.max(1, Math.min(hi, rPrime)); out.change = out.reps > reps ? 'reps-up' : out.reps < reps ? 'reps-down' : 'none'; out.reason = head + ': there is no lighter step above zero, so keep ' + kg(w) + ' and aim for ' + out.reps + ' reps.'; return out; }
+    // going up, one step can overshoot below the range: then stay and do the top of the range
+    if (up && pick.reps < lo) {
+      if (pick.n === 1) { out.reps = hi; out.change = hi > reps ? 'reps-up' : hi < reps ? 'reps-down' : 'none'; out.reason = head + ': ' + kg(w + step) + ' would drop you below ' + lo + ' reps, so keep ' + kg(w) + ' and do ' + hi + ' (the top of your range).' + (plus ? ' With 5+ reps left, try the heavier weight if it feels right.' : ''); return out; }
+      pick = { load: w + (pick.n - 1) * step, reps: hi, n: pick.n - 1 };
+    }
+    var capped = up ? pick.reps > hi : pick.reps < lo;
+    out.weight = Math.round(pick.load * 100) / 100;
+    out.reps = up ? Math.min(hi, pick.reps) : Math.max(1, Math.min(hi, pick.reps));
+    out.change = up ? 'weight-up' : 'weight-down';
+    out.steps = pick.n;
+    out.reason = (up ? head + ' and above your ' + lo + '–' + hi + ' range' : head + ' and below your ' + lo + '–' + hi + ' range') + ': ' + (up ? 'go up to ' : 'drop to ') + kg(out.weight) + ' × ' + out.reps + (capped ? ' (limited to a 15% change)' : '') + '.' + (plus && up ? ' With 5+ reps left this is a minimum; choose a weight that feels right.' : '');
+    return out;
+  }
+
   /* ---------- Treadmill energy (ACSM metabolic equations) ----------
      Walking: VO2 = 3.5 + 0.1·S + 1.8·S·G     Running: VO2 = 3.5 + 0.2·S + 0.9·S·G
      S = speed in m/min, G = incline as a fraction, VO2 in ml/kg/min. ~5 kcal per litre of O2.
@@ -545,6 +628,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep
   };
 })();

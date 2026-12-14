@@ -1278,6 +1278,19 @@
   .hl-target-line{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;margin:0 13px 6px;padding:9px 12px;background:#0d0c0f;border:1px solid var(--t-line);border-left:2px solid var(--t-red)}
   .hl-target-line b{font:600 13.5px var(--t-mono);color:var(--t-ink)}.hl-target-line small{color:var(--t-muted);font-size:12px}
   .hl-target-line .hl-tip{flex-basis:100%;color:var(--t-amber);font-size:12.5px}.hl-target-line .hl-tip b{color:var(--t-amber)}
+  #view-training .hl-target.adj{color:var(--t-ok)}
+  #view-training .hl-rir-row td,#view-training .hl-sug-row td{padding:0 0 8px!important;border-top:0!important}
+  .hl-rir{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 10px;background:#0d0c0f;border:1px solid var(--t-line);border-left:2px solid var(--t-red)}
+  .hl-rir>span{font:600 11px var(--t-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--t-ink);margin-right:4px}
+  .hl-rir-btn{min-width:40px;height:34px;border:1px solid var(--t-line);background:transparent;color:var(--t-ink);font:600 13px var(--t-mono);border-radius:2px;cursor:pointer}
+  .hl-rir-btn:hover,.hl-rir-btn:focus-visible{border-color:var(--t-red);color:#fff}
+  .hl-rir small{flex-basis:100%;color:var(--t-muted);font-size:11.5px}
+  .hl-rir .hl-rir-skip{margin-left:4px}
+  .hl-sug{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px 14px;padding:9px 12px;background:linear-gradient(135deg,rgba(232,58,92,.08),rgba(0,0,0,0) 60%);border:1px solid var(--t-line);border-left:2px solid var(--t-ok)}
+  .hl-sug>div:first-child{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1 1 260px}
+  .hl-sug b{font:600 14px var(--t-mono);color:var(--t-ink)}.hl-sug small{color:var(--t-muted);font-size:12px;line-height:1.4}
+  .hl-sug-actions{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+  .hl-sug .hl-step{display:inline-flex;align-items:center;gap:4px;color:var(--t-muted);font-size:11.5px}.hl-sug .hl-step select{width:auto;padding:3px 4px}
   @media(min-width:651px){#view-training .hl-table{min-width:720px}}
   @media(max-width:650px){
     #view-training .hl-table{table-layout:fixed}

@@ -269,6 +269,7 @@
     if (!logger.sessions || typeof logger.sessions !== 'object') logger.sessions = {};
     if (!Array.isArray(logger.customExercises)) logger.customExercises = [];
     if (!logger.restSeconds) logger.restSeconds = 90;
+    if (!logger.steps || typeof logger.steps !== 'object' || Array.isArray(logger.steps)) logger.steps = {};
     if (!logger.workouts.length) {
       var src = Array.isArray(app.plan) && app.plan.length ? app.plan : (Array.isArray(app.workouts) ? app.workouts : []);
       logger.workouts = src.map(function (w, i) { return { id: 'w-' + i + '-' + Date.now().toString(36), name: w.name || 'Workout ' + (i + 1), day: w.day || '', type: w.type || 'Strength', minutes: num(w.minutes || w.duration) || 45, exercises: w.exercises || [] }; });
@@ -584,6 +585,48 @@
   }
   function restLeft(s) { return s && s.restUntil ? Math.max(0, Math.ceil((s.restUntil - Date.now()) / 1000)) : 0; }
   function isCompound(name) { return /squat|deadlift|bench|press|row|pull.?up|chin.?up|lunge|thrust|dip|clean|snatch|jerk/i.test(name); }
+
+  /* ---------- Next-set recommendations (see LiftlyResearch.nextSetRecommendation) ----------
+     A completed working set keeps what you actually did in weight / reps / rpe. Alongside it:
+       target     what the set was meant to be when you ticked it ({reps, rir}),
+       rir        the reps you said you had left (or derived from RPE: RIR = 10 − RPE),
+       suggestion on the NEXT set: {weight, reps, reason, from, status: pending|accepted|dismissed|matched|overridden|unused}.
+     Nothing is applied until you tap “Use it”. Warm-ups and drop sets never get a question or a suggestion. */
+  function workingForNext(x) { return x && !/warm/i.test(x.type || '') && x.type !== 'Drop'; }
+  function rirOf(x) {
+    if (!x) return null;
+    if (x.rir != null && x.rir !== '' && isFinite(Number(x.rir))) return Math.max(0, Math.min(5, Number(x.rir)));
+    var p = Number(x.rpe); if (x.rpe !== '' && x.rpe != null && isFinite(p) && p >= 1 && p <= 10) return Math.max(0, Math.min(5, 10 - p));
+    if (x.type === 'Failure') return 0;
+    return null;
+  }
+  function stepFor(e) { var v = Number(logger.steps[String(e.name).toLowerCase()]); return v > 0 ? v : R.equipmentStep(e.name); }
+  function nextWorkingIndex(rows, i) { for (var k = i + 1; k < rows.length; k++) { if (!rows[k].done && workingForNext(rows[k])) return k; } return -1; }
+  function clearSuggestionFrom(rows, i) { rows.forEach(function (y) { if (y.suggestion && y.suggestion.from === i && y.suggestion.status === 'pending') delete y.suggestion; }); }
+  function suggestNext(e, rows, i) {
+    var x = rows[i]; clearSuggestionFrom(rows, i);
+    if (!x || !x.done || !workingForNext(x)) return null;
+    var rir = rirOf(x), j = nextWorkingIndex(rows, i);
+    if (rir == null || j < 0) return null;
+    var y = rows[j]; if (y.suggestion && y.suggestion.status === 'accepted') return null;
+    var plan = repPlanFor(e), t = x.target || {}, w = num(x.weight);
+    var rec = R.nextSetRecommendation({ weight: w, reps: num(x.reps), rir: rir, rirPlus: Number(x.rir) >= 5, targetReps: t.reps || num(x.reps), targetRir: t.rir != null ? t.rir : plan.rir, range: R.repRange(e.reps), step: w > 0 ? stepFor(e) : 0 });
+    if (!rec) return null;
+    y.suggestion = { weight: rec.weight, reps: rec.reps, reason: rec.reason, change: rec.change, lowerBound: !!rec.lowerBound, from: i, status: 'pending', at: new Date().toISOString(), basis: { weight: w, reps: num(x.reps), rir: rir, targetReps: t.reps || null, targetRir: t.rir != null ? t.rir : plan.rir, step: w > 0 ? stepFor(e) : 0 } };
+    return y.suggestion;
+  }
+  function fmtKg(v) { v = num(v); return v > 0 ? (Math.round(v * 100) / 100) + ' kg' : 'bodyweight'; }
+  function rirPromptRow(e, x, i) {
+    if (!x.done || !workingForNext(x) || rirOf(x) != null || x.rirSkipped) return '';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    return '<tr class="hl-rir-row"><td colspan="9"><div class="hl-rir" role="group" aria-label="Reps left after set ' + (i + 1) + ' of ' + esc(e.name) + '"><span>Reps left?</span>' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<button type="button" class="hl-rir-btn" data-action="set-rir" data-rir="' + n + '" ' + a + ' aria-label="' + (n === 5 ? '5 or more' : n) + ' reps left">' + (n === 5 ? '5+' : n) + '</button>'; }).join('') + '<button type="button" class="hl-link hl-rir-skip" data-action="skip-rir" ' + a + '>Skip</button><small>Same as RPE: 2 left = RPE 8. Fill RPE instead and this is not asked.</small></div></td></tr>';
+  }
+  function suggestionRow(e, rows, j) {
+    var y = rows[j], g = y && y.suggestion; if (!g || g.status !== 'pending' || y.done) return '';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + j + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
+    var step = g.basis && g.basis.step ? '<label class="hl-step">step <select class="hl-select" data-step-for="' + esc(e.id) + '" data-si="' + j + '" aria-label="Weight step for ' + esc(e.name) + '">' + [1, 1.25, 2, 2.5, 5, 10].map(function (v) { return '<option value="' + v + '"' + (v === g.basis.step ? ' selected' : '') + '>' + v + ' kg</option>'; }).join('') + '</select></label>' : '';
+    return '<tr class="hl-sug-row"><td colspan="9"><div class="hl-sug" data-suggestion="' + esc(e.id) + '-' + j + '"><div><span class="dash-kicker">SET ' + (j + 1) + ' · SUGGESTED</span><b>' + (num(g.weight) > 0 ? fmtKg(g.weight) + ' × ' : '') + g.reps + ' reps' + (g.lowerBound ? ' (at least)' : '') + '</b><small>' + esc(g.reason) + '</small></div><div class="hl-sug-actions">' + (same ? '<button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>OK</button>' : '<button type="button" class="hl-btn primary" data-action="sug-accept" ' + a + '>Use it</button><button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>Keep mine</button>') + step + '</div></div></td></tr>';
+  }
 
   /* ---------- Build split generator ---------- */
   var SPLITS = {
@@ -915,11 +958,13 @@
     }).join('');
     return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
+  function acceptedHere(x) { return !!(x && x.suggestion && x.suggestion.status === 'accepted' && Math.abs(num(x.weight) - num(x.suggestion.weight)) < 0.01); }
+  function targetHtml(e, x, i) { return acceptedHere(x) ? '<span class="hl-target adj" title="Adjusted from your last set: ' + esc(x.suggestion.reason) + '">' + x.suggestion.reps + '<i aria-hidden="true">↻</i><span class="sr-only"> reps target, adjusted from your last set</span></span>' : targetCell(setTarget(e, i, x.weight, x.type)); }
   function setRow(e, x, i) {
     var prev = previousSet(e.name, i);
     var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
     return '<tr class="' + (x.done ? 'hl-row-done' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
-      '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetCell(setTarget(e, i, x.weight, x.type)) + '</td>' +
+      '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetHtml(e, x, i) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
       '<td><input class="hl-input" type="number" inputmode="numeric" min="0" step="1" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' reps" data-set-field="reps" ' + a + ' value="' + esc(x.reps) + '" placeholder="reps"></td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="1" max="10" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' RPE" data-set-field="rpe" ' + a + ' value="' + esc(x.rpe) + '" placeholder="—"></td>' +
@@ -941,7 +986,7 @@
       return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
         '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
-        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return setRow(e, x, i); }).join('') + '</tbody></table></div>' +
+        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
@@ -977,7 +1022,7 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { return Object.assign({}, x); }) }; }) });
+    logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
     delete logger.sessions[w.id];
     save(); renderTraining();
     toast('Workout saved to your history.');
@@ -2704,10 +2749,39 @@
       case 'toggle-set': {
         var x = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!x) break;
         x.done = !x.done;
+        var tex = w.exercises[exIdx], si = Number(el.dataset.si), rowsT = s.sets[eid];
         if (x.done) {
           if (!s.startedAt) s.startedAt = Date.now();
-          if (x.type !== 'Warm-up') { logger.restSeconds = isCompound(w.exercises[exIdx] ? w.exercises[exIdx].name : '') ? 180 : 90; s.restUntil = Date.now() + logger.restSeconds * 1000; s.pausedRest = 0; }
-        }
+          if (x.type !== 'Warm-up') { logger.restSeconds = isCompound(tex ? tex.name : '') ? 180 : 90; s.restUntil = Date.now() + logger.restSeconds * 1000; s.pausedRest = 0; }
+          if (tex && workingForNext(x)) {
+            // what this set was meant to be, kept apart from what you did
+            var tgt = acceptedHere(x) ? x.suggestion.reps : (setTarget(tex, si, x.weight, x.type) || {}).reps;
+            x.target = { reps: tgt != null ? tgt : num(x.reps), rir: repPlanFor(tex).rir };
+            x.doneAt = new Date().toISOString();
+            if (x.suggestion && x.suggestion.status === 'pending') x.suggestion.status = Math.abs(num(x.weight) - num(x.suggestion.weight)) < 0.01 && num(x.reps) === num(x.suggestion.reps) ? 'matched' : 'overridden';
+            suggestNext(tex, rowsT, si);
+          }
+        } else if (rowsT) clearSuggestionFrom(rowsT, si);
+        save(); renderTraining(); break;
+      }
+      case 'set-rir': {
+        var xr = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!xr || exIdx < 0) break;
+        var rv = Math.max(0, Math.min(5, Number(el.dataset.rir)));
+        xr.rir = rv; delete xr.rirSkipped;
+        if (xr.rpe === '' || xr.rpe == null) { xr.rpe = String(10 - rv); xr.rpeFromRir = true; }
+        suggestNext(w.exercises[exIdx], s.sets[eid], Number(el.dataset.si));
+        save(); renderTraining(); break;
+      }
+      case 'skip-rir': { var xk = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (xk) { xk.rirSkipped = true; save(); renderTraining(); } break; }
+      case 'sug-accept': {
+        var ya = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!ya || !ya.suggestion) break;
+        if (num(ya.suggestion.weight) > 0) ya.weight = String(ya.suggestion.weight);
+        ya.reps = String(ya.suggestion.reps); ya.suggestion.status = 'accepted'; ya.suggestion.decidedAt = new Date().toISOString();
+        save(); renderTraining(); break;
+      }
+      case 'sug-dismiss': {
+        var yd = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!yd || !yd.suggestion) break;
+        yd.suggestion.status = 'dismissed'; yd.suggestion.decidedAt = new Date().toISOString();
         save(); renderTraining(); break;
       }
       case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
@@ -2788,7 +2862,7 @@
       if (t.dataset.setField === 'weight') {
         var we = w.exercises.find(function (q) { return q.id === t.dataset.eid; });
         if (we) {
-          var cell = $('[data-target="' + t.dataset.eid + '-' + t.dataset.si + '"]'); if (cell) cell.innerHTML = targetCell(setTarget(we, Number(t.dataset.si), x.weight, x.type));
+          var cell = $('[data-target="' + t.dataset.eid + '-' + t.dataset.si + '"]'); if (cell) cell.innerHTML = targetHtml(we, x, Number(t.dataset.si));
           var line = $('[data-target-line="' + t.dataset.eid + '"]'); if (line) line.innerHTML = exerciseTargetLine(we, s.sets[t.dataset.eid]);
         }
       }
@@ -2820,6 +2894,24 @@
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
     if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
     if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-step-for]')) {
+      var wsx = activeWorkout(), ssx = wsx && session(wsx), exs = wsx && wsx.exercises.find(function (q) { return q.id === t.dataset.stepFor; });
+      if (!exs) return;
+      logger.steps[String(exs.name).toLowerCase()] = Number(t.value);
+      var rowsS = ssx.sets[exs.id], ys = rowsS[Number(t.dataset.si)];
+      if (ys && ys.suggestion) { var from = ys.suggestion.from; delete ys.suggestion; suggestNext(exs, rowsS, from); }
+      save(); renderTraining(); return;
+    }
+    if (t.matches('[data-set-field="rpe"], [data-set-field="weight"], [data-set-field="reps"]')) {
+      var wr = activeWorkout(), sr = wr && session(wr), rowsR = sr && sr.sets[t.dataset.eid], xr2 = rowsR && rowsR[Number(t.dataset.si)];
+      var exr = wr && wr.exercises.find(function (q) { return q.id === t.dataset.eid; });
+      if (!xr2 || !exr || !xr2.done || !workingForNext(xr2)) return;
+      if (t.dataset.setField === 'rpe') { delete xr2.rpeFromRir; delete xr2.rir; }
+      var hadPending = rowsR.some(function (y) { return y.suggestion && y.suggestion.from === Number(t.dataset.si) && y.suggestion.status === 'pending'; });
+      // render after this event: a change event can fire while the table is being replaced (focused input removed)
+      if (hadPending || t.dataset.setField === 'rpe') { suggestNext(exr, rowsR, Number(t.dataset.si)); save(); setTimeout(renderTraining, 0); }
+      return;
+    }
     if (t.matches('[data-ex-field]')) { var wa = activeWorkout(), ex = wa && wa.exercises.find(function (x) { return x.id === t.dataset.eid; }); if (ex) { ex.reps = String(t.value).trim().replace('–', '-') || ex.reps; save(); } return; }
     if (t.matches('[data-w-field]')) {
       var ww = activeWorkout(); if (!ww) return;

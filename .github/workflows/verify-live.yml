@@ -19,6 +19,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
+      - name: Unit tests (next-set recommendation maths)
+        run: node verify/nextset_unit_test.js
       - name: Live files match this commit
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}
