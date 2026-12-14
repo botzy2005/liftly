@@ -1,0 +1,91 @@
+# Checks the live site against the commit, and runs an end-to-end test against the real Supabase project.
+# Manual only (or a pushed tag named verify-*). The end-to-end job creates two throwaway accounts named
+# liftly-verify-<run>-a/b@example.com, tests with them, and deletes them (and their rows) at the end, even on failure.
+# Your own account and data are never read or touched. Logs show PASS/FAIL only.
+name: Verify live site
+on:
+  workflow_dispatch:
+  push:
+    tags: ['verify-*']
+permissions:
+  contents: read
+concurrency:
+  group: verify-live
+  cancel-in-progress: false
+jobs:
+  deployment:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - name: Live files match this commit
+        env:
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+          AI_DAILY_LIMIT: ${{ vars.AI_DAILY_LIMIT }}
+          LIFTLY_AI: ${{ vars.LIFTLY_AI }}
+        run: |
+          node build.js
+          site="https://${GITHUB_REPOSITORY_OWNER,,}.github.io/${GITHUB_REPOSITORY#*/}"
+          for i in $(seq 1 30); do
+            live=$(curl -fsS "$site/version.json?t=$RANDOM" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{console.log(JSON.parse(s).commit)}catch(e){console.log("none")}})') || live=none
+            [ "$live" = "$GITHUB_SHA" ] && break; echo "live is $live, waiting for $GITHUB_SHA"; sleep 20
+          done
+          [ "$live" = "$GITHUB_SHA" ] || { echo "FAIL live version.json is not this commit"; exit 1; }
+          echo "PASS live version.json names commit $GITHUB_SHA"
+          fail=0
+          for f in $(node -e 'console.log(Object.keys(require("./dist/version.json").files).join(" "))'); do
+            want=$(node -e "console.log(require('./dist/version.json').files['$f'])")
+            got=$(curl -fsS "$site/$f?t=$RANDOM" | sha256sum | cut -d' ' -f1)
+            if [ "$want" = "$got" ]; then echo "PASS $f"; else echo "FAIL $f"; fail=1; fi
+          done
+          exit $fail
+  live-e2e:
+    needs: deployment
+    runs-on: ubuntu-latest
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with: { version: 3.6.0 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Install browser
+        run: pip install playwright==1.* && python -m playwright install --with-deps chromium
+      - name: Create two throwaway test accounts
+        id: users
+        run: |
+          ref=$(printf '%s' "$SUPABASE_URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
+          key=$(supabase projects api-keys --project-ref "$ref" -o json | python -c 'import json,sys;k=json.load(sys.stdin);print(next(x["api_key"] for x in k if x.get("name")=="service_role" or x.get("type")=="secret"))')
+          echo "::add-mask::$key"; echo "SR=$key" >> "$GITHUB_ENV"
+          for w in a b; do
+            pw=$(openssl rand -hex 24); echo "::add-mask::$pw"
+            em="liftly-verify-${GITHUB_RUN_ID}-$w@example.com"
+            id=$(curl -fsS -X POST "$SUPABASE_URL/auth/v1/admin/users" -H "apikey: $key" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
+              -d "{\"email\":\"$em\",\"password\":\"$pw\",\"email_confirm\":true}" | python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
+            W=$(echo $w | tr a-z A-Z); echo "${W}_EMAIL=$em" >> "$GITHUB_ENV"; echo "${W}_PASS=$pw" >> "$GITHUB_ENV"; echo "${W}_ID=$id" >> "$GITHUB_ENV"
+          done
+          echo "PASS two test accounts created"
+      - name: End-to-end test on the live site
+        env:
+          LIVE_URL: https://${{ github.repository_owner }}.github.io/liftly/
+        run: python verify/live_e2e.py
+      - name: Rows exist in Supabase for the test account (counts only)
+        if: always()
+        run: |
+          n=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$A_ID" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;d=json.load(sys.stdin);print(len(d), " ".join(sorted(set(k["key"].split("-")[0] for k in d))))')
+          echo "account A docs: $n"
+          m=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$B_ID" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;print(len(json.load(sys.stdin)))')
+          echo "account B docs: $m"
+      - name: Delete the test accounts and their rows
+        if: always()
+        run: |
+          for id in "$A_ID" "$B_ID"; do
+            [ -n "$id" ] || continue
+            curl -fsS -X DELETE "$SUPABASE_URL/auth/v1/admin/users/$id" -H "apikey: $SR" -H "Authorization: Bearer $SR" >/dev/null && echo "deleted a test account"
+            left=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$id" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;print(len(json.load(sys.stdin)))')
+            echo "rows left for deleted account: $left"
+          done

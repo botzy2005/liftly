@@ -410,11 +410,8 @@
       var a = approvedTargets(), raw = R.buildTargets(b, a.learned ? a.maintenance : null);
       var t = Object.assign({}, raw, { calories: a.calories, protein: a.protein, carbs: a.carbs, fat: a.fat, maintenance: a.maintenance, weeklyKg: a.weeklyKg != null ? a.weeklyKg : raw.weeklyKg });
       t.source = a.learned ? 'learned' : 'build'; t.approved = true;
-      if (vacationState().active) {
-        t.calories = Math.max(b.sex === 'female' ? 1200 : 1500, Math.round(t.maintenance / 25) * 25);
-        t.carbs = Math.max(0, Math.round((t.calories - t.protein * 4 - t.fat * 9) / 4));
-        t.weeklyKg = 0; t.vacation = true;
-      }
+      // Vacation never changes the numbers by itself: it raises a proposal (see vacationProposals) that you approve or decline.
+      if (vacationState().active) t.vacation = true;
       return t;
     }
     return { valid: false, calories: 2100, protein: 145, carbs: 220, fat: 70, source: 'default' };
@@ -451,9 +448,42 @@
     }
     return out;
   }
+  // Vacation: going away proposes holding at maintenance; coming back proposes returning to what you had. Neither applies itself.
+  function vacationProposals(a, now) {
+    var changed = false, v = vacationState(), b = app.build, floor = b.sex === 'female' ? 1200 : 1500;
+    Object.keys(research.proposals).forEach(function (id) {
+      var p = research.proposals[id];
+      if (p.kind === 'vacation' && p.status === 'pending' && !(v.active && p.vacId === v.id)) {
+        p.status = 'expired'; p.decidedAt = now; changed = true;
+        targetLogAdd('vacation', 'expired', a, a, 'Vacation ended before you decided on the maintenance proposal, so nothing changed.');
+      }
+    });
+    if (v.active) {
+      var id = 'vac-' + v.id;
+      if (!research.proposals[id]) {
+        var kcal = Math.max(floor, Math.round(a.maintenance / 25) * 25);
+        if (Math.abs(kcal - a.calories) >= 25) {
+          var mac = macrosForCalories(b, kcal, a);
+          research.proposals[id] = { id: id, kind: 'vacation', status: 'pending', createdAt: now, vacId: v.id, vacFrom: v.from, from: targetSummary(a), preVacation: targetSummary(a),
+            to: Object.assign(mac, { maintenance: a.maintenance, weeklyKg: a.weeklyKg, learned: a.learned }),
+            why: 'You switched on vacation mode' + (v.until ? ' until ' + fmtDate(v.until) : '') + '. Eating at your estimated maintenance (' + kcal.toLocaleString() + ' kcal) instead of your current ' + a.calories.toLocaleString() + ' kcal target would aim to hold your weight while training is paused. Protein stays at ' + a.protein + ' g. Your targets stay as they are unless you accept.' };
+          changed = true;
+        }
+      }
+    } else if (a.vacationOf && research.proposals[a.vacationOf] && !research.proposals['ret-' + a.vacationOf]) {
+      var vp = research.proposals[a.vacationOf], back = vp.preVacation;
+      if (back && back.calories !== a.calories) {
+        research.proposals['ret-' + a.vacationOf] = { id: 'ret-' + a.vacationOf, kind: 'vacation-end', status: 'pending', createdAt: now, from: targetSummary(a),
+          to: { calories: back.calories, protein: back.protein, carbs: back.carbs, fat: back.fat, maintenance: back.maintenance != null ? back.maintenance : a.maintenance },
+          why: 'Vacation mode has ended. Before it you had approved ' + back.calories.toLocaleString() + ' kcal; you are on ' + a.calories.toLocaleString() + ' kcal now. Accept to go back, edit to choose different numbers, or decline to stay where you are.' };
+        changed = true;
+      }
+    }
+    return changed;
+  }
   function refreshProposals() {
-    var a = approvedTargets(); if (!a) return false; var changed = false, now = new Date().toISOString();
-    Object.keys(research.proposals).forEach(function (id) { var p = research.proposals[id]; if (p.status === 'pending' && p.from && p.from.calories !== a.calories) { p.status = 'stale'; changed = true; } });
+    var a = approvedTargets(); if (!a) return false; var now = new Date().toISOString(), changed = vacationProposals(a, now);
+    Object.keys(research.proposals).forEach(function (id) { var p = research.proposals[id]; if (p.status === 'pending' && p.from && p.from.calories !== a.calories) { p.status = 'stale'; p.decidedAt = now; changed = true; } });
     proposalCandidates().forEach(function (c) {
       var id = c.kind + '-' + c.to.calories;
       if (research.proposals[id]) return;
@@ -464,6 +494,7 @@
   function applyTargets(id, to, action) {
     var a = approvedTargets(), p = research.proposals[id], b = app.build, now = new Date().toISOString();
     var next = Object.assign({}, a, { calories: to.calories, protein: to.protein, carbs: to.carbs, fat: to.fat, maintenance: to.maintenance != null ? to.maintenance : a.maintenance, weeklyKg: to.weeklyKg != null ? to.weeklyKg : a.weeklyKg, learned: to.learned != null ? to.learned : a.learned, source: 'proposal', at: now });
+    if (p && p.kind === 'vacation') next.vacationOf = p.id; else if (p && p.kind === 'vacation-end') delete next.vacationOf;
     targetLogAdd(p ? p.kind : 'manual', action, a, next, p ? p.why : '');
     app.approvedTargets = next; if (p) { p.status = action === 'accepted' ? 'accepted' : 'edited'; p.decidedAt = now; if (action === 'edited') p.final = targetSummary(next); }
   }
@@ -623,6 +654,7 @@
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
     settleVacation();
+    if (refreshProposals()) save();
     if (ui.view === 'today') renderToday();
     else if (ui.view === 'build') renderBuild();
     else if (ui.view === 'training') renderTraining();
@@ -1076,16 +1108,19 @@
     var f = function (k, u) { return k + ' ' + (from[k] === to[k] ? '<b>' + to[k] + u + '</b>' : from[k] + u + ' → <b>' + to[k] + u + '</b>'); };
     return '<span>' + f('calories', ' kcal') + '</span><span>' + f('protein', ' g') + '</span><span>' + f('carbs', ' g') + '</span><span>' + f('fat', ' g') + '</span>';
   }
+  var PROP_LABEL = { maintenance: 'maintenance', rate: 'rate of change', vacation: 'vacation', 'vacation-end': 'back from vacation' };
+  function pendingProposals(kinds) { return Object.keys(research.proposals).map(function (k) { return research.proposals[k]; }).filter(function (p) { return p.status === 'pending' && (!kinds || kinds.indexOf(p.kind) >= 0); }); }
+  function propCardHtml(p, a) {
+    var editing = ui.propEdit === p.id, to = p.to;
+    return '<div class="prop-card" data-proposal="' + esc(p.id) + '"><div class="prop-head"><b>Proposed change · ' + (PROP_LABEL[p.kind] || p.kind) + '</b><span>not applied yet</span></div><div class="prop-delta">' + targetDeltaHtml(targetSummary(a), to) + '</div><p class="prop-why">' + esc(p.why) + '</p>' +
+      (editing ? '<form class="prop-edit" data-form="prop-edit" data-id="' + esc(p.id) + '"><label>Calories<input name="calories" type="number" min="800" max="6000" step="25" value="' + to.calories + '" required></label><label>Protein g<input name="protein" type="number" min="20" max="400" value="' + to.protein + '" required></label><button class="button small lime" type="submit">Use my numbers</button><button type="button" class="button small ghost" data-action="prop-edit-cancel">Cancel</button></form>'
+        : '<div class="prop-actions"><button type="button" class="button small lime" data-action="prop-accept" data-id="' + esc(p.id) + '">Accept</button><button type="button" class="button small ghost" data-action="prop-edit" data-id="' + esc(p.id) + '">Edit</button><button type="button" class="button small ghost" data-action="prop-decline" data-id="' + esc(p.id) + '">Decline</button></div>') + '</div>';
+  }
   function proposalsHtml() {
     var a = approvedTargets(); if (!a) return '<p class="prop-none">Save a Build setup to get personal targets. Until then these are placeholders.</p>';
-    var pend = Object.keys(research.proposals).map(function (k) { return research.proposals[k]; }).filter(function (p) { return p.status === 'pending'; });
+    var pend = pendingProposals();
     var log = (app.targetLog || []).slice(-4).reverse();
-    var cards = pend.map(function (p) {
-      var editing = ui.propEdit === p.id, to = p.to;
-      return '<div class="prop-card" data-proposal="' + esc(p.id) + '"><div class="prop-head"><b>Proposed change · ' + (p.kind === 'maintenance' ? 'maintenance' : 'rate of change') + '</b><span>not applied yet</span></div><div class="prop-delta">' + targetDeltaHtml(targetSummary(a), to) + '</div><p class="prop-why">' + esc(p.why) + '</p>' +
-        (editing ? '<form class="prop-edit" data-form="prop-edit" data-id="' + esc(p.id) + '"><label>Calories<input name="calories" type="number" min="800" max="6000" step="25" value="' + to.calories + '" required></label><label>Protein g<input name="protein" type="number" min="20" max="400" value="' + to.protein + '" required></label><button class="button small lime" type="submit">Use my numbers</button><button type="button" class="button small ghost" data-action="prop-edit-cancel">Cancel</button></form>'
-          : '<div class="prop-actions"><button type="button" class="button small lime" data-action="prop-accept" data-id="' + esc(p.id) + '">Accept</button><button type="button" class="button small ghost" data-action="prop-edit" data-id="' + esc(p.id) + '">Edit</button><button type="button" class="button small ghost" data-action="prop-decline" data-id="' + esc(p.id) + '">Decline</button></div>') + '</div>';
-    }).join('');
+    var cards = pend.map(function (p) { return propCardHtml(p, a); }).join('');
     return '<div class="prop-current"><small>Your approved targets</small><div class="prop-delta">' + targetDeltaHtml(targetSummary(a), targetSummary(a)) + '</div></div>' +
       (cards || '<p class="prop-none">No changes proposed. Your targets stay as you approved them.</p>') +
       (log.length ? '<details class="prop-log"><summary>Target history (' + app.targetLog.length + ')</summary>' + log.map(function (e) { return '<div><b>' + esc(fmtDate(R.dateKey(e.at) || '')) + '</b> · ' + esc(e.action) + ' · ' + (e.to ? e.to.calories + ' kcal' : '') + (e.from && e.from.calories !== (e.to && e.to.calories) ? ' (was ' + e.from.calories + ')' : '') + '<small>' + esc(e.why || '') + '</small></div>'; }).join('') + '</details>' : '');
@@ -1316,9 +1351,14 @@
       '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
       '<section class="panel">' + historyHtml().replace('<section class="hl-history">', '<section class="hl-history progress-history">') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="make-safety">Save safety copy</button><button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div><div class="safety-list" data-safety-list></div></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="make-safety">Save safety copy</button><button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div><p class="progress-note small" data-version></p><div class="safety-list" data-safety-list></div></section>' +
       '</div></div>';
-    fillSafetyList();
+    fillSafetyList(); showVersion();
+  }
+  // Which deployed commit this page is (from version.json, written at build time). Shown in Progress → Your data.
+  function showVersion() {
+    var el = $('[data-version]'); if (!el || !/^https?:$/.test(location.protocol) || !window.LIFTLY_CONFIG) return; // version.json exists only in a built site
+    fetch('version.json', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).then(function (v) { if (v && v.commit) el.textContent = 'Version ' + String(v.commit).slice(0, 7); }, function () {});
   }
 
   /* ================= Sodium & potassium (typical values, estimates) ================= */
@@ -1471,7 +1511,7 @@
   /* ================= Vacation mode ================= */
   function vacationState() {
     var v = app.vacation, t = today();
-    if (v && v.from && v.from <= t && (!v.until || t <= v.until)) return { active: true, from: v.from, until: v.until || '', days: R.dayCount(t, v.from) + 1 };
+    if (v && v.from && v.from <= t && (!v.until || t <= v.until)) return { active: true, from: v.from, id: v.id || v.from, until: v.until || '', days: R.dayCount(t, v.from) + 1 };
     return { active: false };
   }
   function inVacation(k) {
@@ -1492,8 +1532,10 @@
   function welcomeBack() { var w = app.welcomeBack; return w && today() >= w && today() <= R.localDay(new Date(new Date(w + 'T12:00:00').getTime() + 7 * 86400000)) ? w : ''; }
   function vacationCard() {
     var v = vacationState(), wb = welcomeBack();
-    if (v.active) return '<section class="panel vac-card active"><div class="dash-card-top"><span class="dash-kicker">VACATION MODE · DAY ' + v.days + '</span><button class="text-link" type="button" data-action="vac-end">End now ↗</button></div><p>Training is paused' + (v.until ? ' until <b>' + esc(fmtDate(v.until)) + '</b>' : '') + ', missed sessions are not counted, and calories are set to maintenance so you hold weight. Log food and weight if you like; nothing is required.</p></section>';
-    return (wb ? '<section class="panel vac-card back"><div class="dash-card-top"><span class="dash-kicker">WELCOME BACK</span></div><p>Your training block was shifted by the days you were away. For the first week back, start with loads about 10% lighter than last time and keep 2–3 reps in reserve.</p></section>' : '');
+    var a = approvedTargets(), cards = a ? pendingProposals(['vacation', 'vacation-end']).map(function (p) { return propCardHtml(p, a); }).join('') : '';
+    if (v.active) return '<section class="panel vac-card active"><div class="dash-card-top"><span class="dash-kicker">VACATION MODE · DAY ' + v.days + '</span><button class="text-link" type="button" data-action="vac-end">End now ↗</button></div><p>Training is paused' + (v.until ? ' until <b>' + esc(fmtDate(v.until)) + '</b>' : '') + ' and missed sessions are not counted. Your calorie target is ' + (a ? '<b>' + a.calories.toLocaleString() + ' kcal</b>, as you approved' : 'unchanged') + (cards ? '. Liftly suggests a change below; nothing moves unless you accept it.' : '.') + ' Log food and weight if you like; nothing is required.</p>' + cards + '</section>';
+    if (cards) wb = wb || today();
+    return (wb ? '<section class="panel vac-card back"><div class="dash-card-top"><span class="dash-kicker">WELCOME BACK</span></div><p>Your training block was shifted by the days you were away. For the first week back, start with loads about 10% lighter than last time and keep 2–3 reps in reserve.' + (cards ? ' Your calorie target was not changed back automatically; decide below.' : '') + '</p>' + cards + '</section>' : '');
   }
   function vacationControl() {
     if (vacationState().active) return '';
@@ -1512,7 +1554,7 @@
       var yt = mealTotals(yl), ym = microTotals(yl), diff = Math.round(yt.kcal - t.calories);
       lines.push({ k: 'YESTERDAY', text: Math.round(yt.kcal).toLocaleString() + ' kcal (' + (diff >= 0 ? '+' : '−') + Math.abs(diff).toLocaleString() + ' vs target) · protein ' + Math.round(yt.p) + ' g of ' + t.protein + ' g.' + (dayState(y).state === 'complete' ? '' : dayState(y).state === 'incomplete' ? ' You marked this day incomplete, so it is not counted for calibration.' : ' Not marked complete, so treat this as what was logged, not what you ate.') + (ym.na > 2300 ? ' Sodium was about ' + Math.round(ym.na).toLocaleString() + ' mg, over the 2,300 mg limit.' : '') });
     } else lines.push({ k: 'YESTERDAY', text: 'No food was logged yesterday. Logging full days sharpens your targets.' });
-    lines.push({ k: 'TODAY', text: t.calories.toLocaleString() + ' kcal · ' + t.protein + ' g protein' + (vac.active ? ' (maintenance while on vacation)' : '') + '.' });
+    lines.push({ k: 'TODAY', text: t.calories.toLocaleString() + ' kcal · ' + t.protein + ' g protein (your approved target)' + (pendingProposals().length ? '. A proposed change is waiting for your decision.' : '') + '.' });
     var lw = latestWeight(), trend = R.weightTrend(R.datedWeights(app.weights).filter(function (x) { return x.date >= daysAgoKey(28); }));
     if (lw) lines.push({ k: 'WEIGHT', text: num(lw.kg).toFixed(1) + ' kg' + (trend != null ? ' · 4-week trend ' + signed(trend * 7, 2) + ' kg/week' : '') + (lw.date && lw.date < daysAgoKey(6) ? ' · last weigh-in ' + fmtDate(lw.date) + ', weigh in today for a fresher trend' : '') + '.' });
     var watch = vac.active ? null : insights().find(function (i) { return i.level === 'warn'; });
@@ -2389,10 +2431,29 @@
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(json).then(function () { toast('Backup copied. Paste it into a text file to keep it.'); }, function () { toast('Could not copy the backup here.'); });
     else toast('Could not export here.');
   }
+  // VXS history: adds to what is here, never replaces. Takes a safety copy first; importing twice adds nothing new.
+  function importVxs(data) {
+    var v = R.validateVxsImport(data); if (!v.ok) { toast(v.error); return; }
+    var n = v.counts;
+    askConfirm('Add your VXS history to Liftly? ' + n.meals + ' food items, ' + n.steps + ' step days and ' + n.sessions + ' workouts (top set per exercise only, as VXS showed them). Nothing already here is changed or removed, and a safety copy is saved first. Imported food days stay Unknown until you mark them.', 'Add VXS history').then(function (ok) {
+      if (!ok) return;
+      var go = function () {
+        var r = R.mergeVxsImport({ meals: app.meals, activities: app.activities, history: logger.history }, data);
+        app.meals = r.meals; app.activities = r.activities; logger.history = r.history;
+        app.vxsImports = (app.vxsImports || []).concat([{ at: new Date().toISOString(), capturedAt: data.capturedAt, added: r.added, skipped: r.skipped }]).slice(-10);
+        save(); render(); if (typeof schedulePush === 'function') schedulePush();
+        toast('Added ' + r.added.meals + ' food items, ' + r.added.steps + ' step days and ' + r.added.sessions + ' workouts from VXS' + (r.skipped.meals + r.skipped.steps + r.skipped.sessions ? ' (' + (r.skipped.meals + r.skipped.steps + r.skipped.sessions) + ' already here, skipped)' : '') + '.');
+      };
+      makeSafetyCopy('before adding VXS history').then(go, function () {
+        askConfirm('Liftly could not save a safety copy here, so this could not be undone from a safety copy. Export a backup first, then try again. Add anyway?', 'Add anyway').then(function (y) { if (y) go(); });
+      });
+    });
+  }
   function importBackup(file) {
     var reader = new FileReader();
     reader.onload = function () {
       var data; try { data = JSON.parse(String(reader.result)); } catch (_) { toast('That file is not a Liftly backup.'); return; }
+      if (data && data.liftlyVxsImport != null) { importVxs(data); return; }
       var v = validateBackup(data);
       if (!v.ok) { toast(v.error); return; }
       var n = v.counts;
@@ -2675,9 +2736,9 @@
       case 'confirm-food': { var tm = todayMeals(); if (!tm.length) break; setDayState(today(), 'complete'); save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
       case 'day-state': { var dk = el.dataset.day, ds = el.dataset.state; if (ds === 'complete' && !dayActual(dk).count) break; setDayState(dk, ds); save(); render(); toast(fmtDate(dk) + ': ' + (ds === 'complete' ? 'Complete' : ds === 'incomplete' ? 'Incomplete (kept out of calibration)' : 'Unknown') + '.'); break; }
       case 'prop-accept': { var pa = research.proposals[el.dataset.id]; if (pa && pa.status === 'pending') { applyTargets(pa.id, pa.to, 'accepted'); save(); render(); toast('Targets updated to ' + pa.to.calories.toLocaleString() + ' kcal. You can see the change in Target history.'); } break; }
-      case 'prop-edit': ui.propEdit = el.dataset.id; renderFuel(); break;
-      case 'prop-edit-cancel': ui.propEdit = null; renderFuel(); break;
-      case 'prop-decline': { var pd = research.proposals[el.dataset.id]; if (pd && pd.status === 'pending') { pd.status = 'declined'; pd.decidedAt = new Date().toISOString(); targetLogAdd(pd.kind, 'declined', approvedTargets(), approvedTargets(), 'You declined a proposed change to ' + pd.to.calories + ' kcal.'); save(); renderFuel(); toast('Declined. Your targets stay as they are.'); } break; }
+      case 'prop-edit': ui.propEdit = el.dataset.id; render(); break;
+      case 'prop-edit-cancel': ui.propEdit = null; render(); break;
+      case 'prop-decline': { var pd = research.proposals[el.dataset.id]; if (pd && pd.status === 'pending') { pd.status = 'declined'; pd.decidedAt = new Date().toISOString(); targetLogAdd(pd.kind, 'declined', approvedTargets(), approvedTargets(), 'You declined a proposed change to ' + pd.to.calories + ' kcal.'); save(); render(); toast('Declined. Your targets stay as they are.'); } break; }
       case 'recipe-archive': { var ra = research.recipes[el.dataset.id]; if (ra) { ra.archived = !ra.archived; ra.updatedAt = new Date().toISOString(); ui.recipesOpen = true; save(); renderFuel(); } break; }
       case 'recipe-restore': { var rr = F.restoreVersion(research.recipes, el.dataset.id, Number(el.dataset.v), new Date().toISOString()); if (rr.ok) { research.recipes = rr.recipes; ui.recipesOpen = true; save(); renderFuel(); toast('Restored as version ' + rr.version + '. Nothing was deleted.'); } break; }
       case 'sl-accept': { var ai0 = ui.parse.items[Number(el.dataset.i)]; if (ai0) { ai0.needsCheck = false; ai0.accepted = true; renderFuel(); } break; }
@@ -2690,7 +2751,7 @@
       case 'sl-reestimate': runMealParse(); break;
       case 'sl-save': saveParsed(); break;
       case 'sl-clear': ui.parse = Object.assign(blankParse(), { slot: ui.parse.slot }); renderFuel(); var ta = $('#sl-text'); if (ta) ta.focus(); break;
-      case 'vac-end': askConfirm('End vacation mode now? Training and your calorie target return to normal.', 'End vacation').then(function (ok) { if (ok) { endVacation(today()); save(); render(); toast('Welcome back. Vacation mode ended.'); } }); break;
+      case 'vac-end': askConfirm('End vacation mode now? Training returns to normal. Your calorie target does not change by itself: if you accepted a vacation target, Liftly will propose going back for you to decide.', 'End vacation').then(function (ok) { if (ok) { endVacation(today()); save(); render(); toast('Welcome back. Vacation mode ended.'); } }); break;
       case 'brief-dismiss': app.briefDismissed = today(); save(); render(); break;
       case 'brief-coach': setView('coach'); askCoach('Brief me on today'); break;
       case 'history-all': ui.historyAll = !ui.historyAll; renderFuel(); break;
@@ -2806,7 +2867,7 @@
     if (kind === 'vacation') {
       var until = String(fd.get('until') || '');
       if (until && until < today()) { toast('Pick a return date from today onward.'); return; }
-      app.vacation = { from: today(), until: until }; save(); render(); toast('Vacation mode on' + (until ? ' until ' + fmtDate(until) : '') + '.'); return;
+      app.vacation = { from: today(), until: until, id: uid('v') }; refreshProposals(); save(); render(); toast('Vacation mode on' + (until ? ' until ' + fmtDate(until) : '') + '.' + (pendingProposals(['vacation']).length ? ' A calorie change is proposed on Today for your approval.' : '')); return;
     }
     if (kind === 'weight') {
       var kg = num(fd.get('weight')), date = String(fd.get('date') || today());

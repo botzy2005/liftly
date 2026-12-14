@@ -496,6 +496,47 @@
       (qa ? 'The user already answered:\n' + qa + '\n' : '') +
       'Food log: """' + String(text).replace(/"""/g, '"') + '"""';
   }
+
+  /* ---------- Importing history captured from VXS (adds records, never replaces) ----------
+     The file holds food items, step days and workout top sets read from the VXS app's own screens. Every record carries a
+     stable `vxs` key, so importing the same file twice adds nothing the second time. */
+  function vxsChecksum(payload) { var str = JSON.stringify(payload), h = 0x811c9dc5; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return ('00000000' + h.toString(16)).slice(-8); }
+  function validateVxsImport(data) {
+    if (!data || data.liftlyVxsImport !== 1 || !data.payload || typeof data.payload !== 'object') return { ok: false, error: 'That is not a VXS history file.' };
+    var p = data.payload;
+    if (!Array.isArray(p.meals) || !Array.isArray(p.steps) || !Array.isArray(p.sessions)) return { ok: false, error: 'The VXS history file is incomplete.' };
+    if (data.checksum !== vxsChecksum(p)) return { ok: false, error: 'The VXS history file is damaged (its checksum does not match), so nothing was imported.' };
+    var c = data.counts || {};
+    if (c.meals !== p.meals.length || c.steps !== p.steps.length || c.sessions !== p.sessions.length) return { ok: false, error: 'The VXS history file is incomplete (its counts do not match), so nothing was imported.' };
+    var bad = p.meals.concat(p.steps, p.sessions).find(function (r) { return !r || !r.vxs || !dateKey(r.date); });
+    if (bad) return { ok: false, error: 'The VXS history file has a record without a date, so nothing was imported.' };
+    return { ok: true, counts: c };
+  }
+  function mergeVxsImport(state, data) {
+    var p = data.payload, out = { meals: (state.meals || []).slice(), activities: (state.activities || []).slice(), history: (state.history || []).slice() }, added = { meals: 0, steps: 0, sessions: 0 }, skipped = { meals: 0, steps: 0, sessions: 0 };
+    var have = {}; out.meals.concat(out.activities, out.history).forEach(function (r) { if (r && r.vxs) have[r.vxs] = true; });
+    // A day that already has steps in Liftly keeps Liftly's number.
+    var stepDays = {}; out.activities.forEach(function (a) { if (a && a.kind === 'steps' && !a.vxs) stepDays[dateKey(a.date)] = true; });
+    p.meals.forEach(function (m) {
+      if (have[m.vxs]) { skipped.meals++; return; }
+      out.meals.push({ name: String(m.name).slice(0, 80), amount: 1, unit: 'serving', kcal: Math.round(number(m.kcal)), p: r1(number(m.p)), c: r1(number(m.c)), f: r1(number(m.f)), date: dateKey(m.date), slot: mealSlotFor(Number(String(m.time || '12').slice(0, 2))), source: 'vxs', vxs: m.vxs, at: data.capturedAt,
+        est: { basis: 'vxs', portion: m.portion || '', input: 'Imported from VXS (' + (m.time || '') + ')', assumptions: ['Values as VXS showed them; VXS did not show its ingredient breakdown.'] } });
+      have[m.vxs] = true; added.meals++;
+    });
+    p.steps.forEach(function (st) {
+      if (have[st.vxs] || stepDays[dateKey(st.date)]) { skipped.steps++; return; }
+      out.activities.push({ kind: 'steps', value: Math.round(number(st.value)), date: dateKey(st.date), vxs: st.vxs, note: 'from VXS' }); have[st.vxs] = true; added.steps++;
+    });
+    p.sessions.forEach(function (ss) {
+      if (have[ss.vxs]) { skipped.sessions++; return; }
+      var sets = 0, volume = 0;
+      var ex = ss.exercises.map(function (e) { sets++; volume += number(e.kg) * number(e.reps); return { name: e.name, sets: [{ weight: String(e.kg), reps: String(e.reps), rpe: e.rpe != null ? String(e.rpe) : '', type: 'Normal', done: true }], topSetOnly: true }; });
+      out.history.push({ name: ss.name || 'Workout (from VXS)', workoutId: 'vxs', date: dateKey(ss.date) + 'T12:00:00.000Z', duration: 0, sets: sets, volume: Math.round(volume), exercises: ex, source: 'vxs', topSetOnly: true, vxs: ss.vxs });
+      have[ss.vxs] = true; added.sessions++;
+    });
+    out.history.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    return { meals: out.meals, activities: out.activities, history: out.history, added: added, skipped: skipped };
+  }
   function mealSlotFor(hour) { return hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snacks' : 'dinner'; }
 
   window.LiftlyResearch = {
@@ -504,6 +545,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
   };
 })();
