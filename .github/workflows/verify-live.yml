@@ -49,43 +49,22 @@ jobs:
       SUPABASE_URL: ${{ vars.SUPABASE_URL }}
     steps:
       - uses: actions/checkout@v4
-      - uses: supabase/setup-cli@v1
-        with: { version: 3.6.0 }
       - uses: actions/setup-python@v5
         with: { python-version: '3.12' }
       - name: Install browser
         run: pip install playwright==1.* && python -m playwright install --with-deps chromium
       - name: Create two throwaway test accounts
-        id: users
-        run: |
-          ref=$(printf '%s' "$SUPABASE_URL" | sed -E 's#^https://([a-z0-9]{20})\.supabase\.co/?$#\1#')
-          key=$(supabase projects api-keys --project-ref "$ref" -o json | python -c 'import json,sys;k=json.load(sys.stdin);print(next(x["api_key"] for x in k if x.get("name")=="service_role" or x.get("type")=="secret"))')
-          echo "::add-mask::$key"; echo "SR=$key" >> "$GITHUB_ENV"
-          for w in a b; do
-            pw=$(openssl rand -hex 24); echo "::add-mask::$pw"
-            em="liftly-verify-${GITHUB_RUN_ID}-$w@example.com"
-            id=$(curl -fsS -X POST "$SUPABASE_URL/auth/v1/admin/users" -H "apikey: $key" -H "Authorization: Bearer $key" -H 'Content-Type: application/json' \
-              -d "{\"email\":\"$em\",\"password\":\"$pw\",\"email_confirm\":true}" | python -c 'import json,sys;print(json.load(sys.stdin)["id"])')
-            W=$(echo $w | tr a-z A-Z); echo "${W}_EMAIL=$em" >> "$GITHUB_ENV"; echo "${W}_PASS=$pw" >> "$GITHUB_ENV"; echo "${W}_ID=$id" >> "$GITHUB_ENV"
-          done
-          echo "PASS two test accounts created"
+        env: { SUPABASE_ANON_KEY: '${{ vars.SUPABASE_ANON_KEY }}' }
+        run: python verify/accounts.py create
       - name: End-to-end test on the live site
         env:
           LIVE_URL: https://${{ github.repository_owner }}.github.io/liftly/
         run: python verify/live_e2e.py
-      - name: Rows exist in Supabase for the test account (counts only)
+      - name: Cloud records for the test accounts (counts only)
         if: always()
-        run: |
-          n=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$A_ID" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;d=json.load(sys.stdin);print(len(d), " ".join(sorted(set(k["key"].split("-")[0] for k in d))))')
-          echo "account A docs: $n"
-          m=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$B_ID" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;print(len(json.load(sys.stdin)))')
-          echo "account B docs: $m"
+        env: { SUPABASE_ANON_KEY: '${{ vars.SUPABASE_ANON_KEY }}' }
+        run: python verify/accounts.py counts
       - name: Delete the test accounts and their rows
         if: always()
-        run: |
-          for id in "$A_ID" "$B_ID"; do
-            [ -n "$id" ] || continue
-            curl -fsS -X DELETE "$SUPABASE_URL/auth/v1/admin/users/$id" -H "apikey: $SR" -H "Authorization: Bearer $SR" >/dev/null && echo "deleted a test account"
-            left=$(curl -fsS "$SUPABASE_URL/rest/v1/liftly_docs?select=key&user_id=eq.$id" -H "apikey: $SR" -H "Authorization: Bearer $SR" | python -c 'import json,sys;print(len(json.load(sys.stdin)))')
-            echo "rows left for deleted account: $left"
-          done
+        env: { SUPABASE_ANON_KEY: '${{ vars.SUPABASE_ANON_KEY }}' }
+        run: python verify/accounts.py delete
