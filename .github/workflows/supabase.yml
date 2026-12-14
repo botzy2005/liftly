@@ -61,6 +61,10 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           AI_PROVIDER: ${{ vars.AI_PROVIDER }}
+          AI_PROVIDER_MEAL: ${{ vars.AI_PROVIDER_MEAL }}
+          AI_PROVIDER_COACH: ${{ vars.AI_PROVIDER_COACH }}
+          AI_ALLOW_OVERRIDE: ${{ vars.AI_ALLOW_OVERRIDE }}
+          AI_MODEL_ALLOWLIST: ${{ vars.AI_MODEL_ALLOWLIST }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           PUBLIC_KEY: ${{ vars.SUPABASE_ANON_KEY }}
           AI_DAILY_LIMIT: ${{ vars.AI_DAILY_LIMIT }}
@@ -75,6 +79,10 @@ jobs:
           [ -n "$ANTHROPIC_API_KEY" ] && echo "ANTHROPIC_API_KEY=$ANTHROPIC_API_KEY" >> "$f"
           [ -n "$GEMINI_API_KEY" ] && echo "GEMINI_API_KEY=$GEMINI_API_KEY" >> "$f"
           [ -n "$AI_PROVIDER" ] && echo "AI_PROVIDER=$AI_PROVIDER" >> "$f"
+          [ -n "$AI_PROVIDER_MEAL" ] && echo "AI_PROVIDER_MEAL=$AI_PROVIDER_MEAL" >> "$f"
+          [ -n "$AI_PROVIDER_COACH" ] && echo "AI_PROVIDER_COACH=$AI_PROVIDER_COACH" >> "$f"
+          [ -n "$AI_ALLOW_OVERRIDE" ] && echo "AI_ALLOW_OVERRIDE=$AI_ALLOW_OVERRIDE" >> "$f"
+          [ -n "$AI_MODEL_ALLOWLIST" ] && echo "AI_MODEL_ALLOWLIST=$AI_MODEL_ALLOWLIST" >> "$f"
           [ -n "$GEMINI_MODEL" ] && echo "GEMINI_MODEL=$GEMINI_MODEL" >> "$f"
           [ -n "$AI_DAILY_LIMIT" ] && echo "AI_DAILY_LIMIT=$AI_DAILY_LIMIT" >> "$f"
           [ -n "$CLAUDE_MODEL" ] && echo "CLAUDE_MODEL=$CLAUDE_MODEL" >> "$f"

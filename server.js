@@ -21,7 +21,7 @@ function sendJson(response, status, value) {
 
 const contentTypes = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const securityHeaders = { 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer' };
-const allowedFiles = new Set(['index.html', 'science.html', 'liftly-app.js', 'liftly-research.js', 'liftly-config.js', 'liftly-cloud.js', 'liftly-ai-worker.js', 'service-worker.js',
+const allowedFiles = new Set(['index.html', 'science.html', 'liftly-app.js', 'liftly-research.js', 'liftly-food.js', 'liftly-config.js', 'liftly-cloud.js', 'liftly-ai-worker.js', 'service-worker.js',
   'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png']);
 
 const server = http.createServer(async (request, response) => {

@@ -88,13 +88,26 @@ Open **Sync problem** (or Progress → Your data) to see the reason. "Permission
 - **Database changes:** add a new file to `supabase/migrations/` (named `YYYYMMDDHHMMSS_what.sql`); never edit one that has already run. `supabase-setup.sql` stays as the copy-paste version of the same setup.
 - **Your PC:** run `link-to-github.bat` once (needs Git for Windows). After that, `push-to-github.bat` sends your edits and `get-from-github.bat` brings in new ones.
 
-## AI food recognition (Food & fuel)
+## Food & Fuel: how food is worked out
 
-Type a meal the way you'd say it ("2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"). The AI splits it into items, estimates grams and ingredients (including oil and ghee), and Liftly recalculates each dish from its ingredient table. You review and correct everything before it's saved under Breakfast, Lunch, Snacks or Dinner. Entries sync through Supabase like the rest of your log. Offline, or with AI switched off, you get matches from the offline list, clearly labelled.
+Type a meal the way you'd say it ("2 chapati, 1 bowl pappu, 1 tsp ghee" or "yennekatrikai with less oil").
 
-To switch AI on, add **one** of these repository **secrets** (Settings → Secrets and variables → Actions), then run **Actions → Set up Supabase → Run workflow**:
+1. **Your own recipes first, then Liftly's starter dishes** (27 common home dishes with Telugu, Tamil, Kannada and Hindi names). Calories and macros are calculated from ingredient-level reference data (grams of dal, vegetables, oil or ghee), not from a number typed in for the whole dish. This works offline and needs no AI.
+2. **Anything Liftly does not recognise goes to the AI** (if it is switched on), which names the ingredients and grams; Liftly still recalculates from its ingredient table. If AI is off or unavailable you get the offline list, clearly labelled.
+3. **You review every item**: portion, each ingredient's grams, and the cooking oil or ghee are editable, with a likely calorie range. When oil or portion is the main unknown, Liftly asks. Rough AI estimates must be accepted or edited before they can be saved.
+4. **Save as my version** keeps your corrected recipe as a new version. Earlier versions and your food history are never overwritten (My recipes shows every version and can restore one).
+
+**Food-day states.** A day is *Complete* or *Incomplete* only when you say so; otherwise it is *Unknown*. Unknown never counts as complete. If you add or change entries after confirming a day, it goes back to Unknown. Only Complete days feed the maintenance estimate.
+
+**Targets need your approval.** Your targets stay what you approved. When your Complete days and weigh-ins suggest a change, Liftly proposes it with the reason and you can Accept, Edit or Decline. Every change is kept in the target history. Saving a new Build setup is your own action, so it recalculates targets directly.
+
+### Switching AI on, and choosing the provider
+
+Add **one or both** repository **secrets** (Settings → Secrets and variables → Actions), then run **Actions → Set up Supabase → Run workflow**:
 
 - `ANTHROPIC_API_KEY`: Claude (pay as you go, from console.anthropic.com).
-- `GEMINI_API_KEY`: Google Gemini, which has a free tier with daily limits (from aistudio.google.com). Check Google's terms for how free-tier requests may be used.
+- `GEMINI_API_KEY`: Google Gemini (from aistudio.google.com; there is a free tier with daily limits, so check Google's terms).
 
-If you add both, set the repository **variable** `AI_PROVIDER` to `anthropic` or `gemini`. Optional variables: `GEMINI_MODEL` (default `gemini-3.5-flash-lite`), `CLAUDE_MODEL`, `AI_DAILY_LIMIT` (default 40 requests per person per day). Keys only ever go to Supabase, never into the website, the repository or the browser.
+The provider is configuration, not code. Repository **variables**: `AI_PROVIDER` (`anthropic` or `gemini`, the default), `AI_PROVIDER_MEAL` / `AI_PROVIDER_COACH` (a different provider for one kind of request), `CLAUDE_MODEL`, `GEMINI_MODEL`, `AI_DAILY_LIMIT` (default 40 per person per day). Change a variable and re-run the workflow to switch; nothing in the app changes. `AI_ALLOW_OVERRIDE=1` with `AI_MODEL_ALLOWLIST` lets a signed-in request name a model, for comparison only (off by default). Keys only ever go to Supabase, never into the website, the repository or the browser.
+
+**No default has been chosen by measurement yet.** Run **Actions → Benchmark food AI** (needs the keys above; see `benchmark/README.md`) and pick from the table. Do not assume Gemini is cheaper: as of 2026-12-14 Claude Haiku 5.5 lists at $0.10 / $0.50 per million input / output tokens, Gemini 3.5 Flash-Lite at $0.30 / $2.50, Gemini 3.1 Flash-Lite at $0.25 / $1.50 and Gemini 2.5 Flash-Lite at $0.10 / $0.40 (Gemini output prices include thinking tokens). Check the providers' pricing pages before relying on these.

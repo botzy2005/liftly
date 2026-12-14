@@ -345,7 +345,7 @@
      so homemade dishes are estimated from what is in them instead of one fixed value per dish name. */
   var INGREDIENTS = [
     // [name, kcal, protein, carbs, fat, fibre, aliases...]
-    ['rice, cooked', 130, 2.7, 28.2, 0.3, 0.4, 'cooked rice', 'white rice', 'annam', 'sadam', 'chawal', 'steamed rice'],
+    ['rice, cooked', 130, 2.7, 28.2, 0.3, 0.4, 'rice', 'cooked rice', 'white rice', 'annam', 'sadam', 'chawal', 'steamed rice'],
     ['brown rice, cooked', 123, 2.7, 25.6, 1.0, 1.6],
     ['rice, raw', 360, 6.6, 79, 0.6, 1.0, 'raw rice', 'uncooked rice'],
     ['whole wheat flour (atta)', 340, 13.2, 72, 2.5, 10.7, 'atta', 'wheat flour', 'chapati flour'],
@@ -397,6 +397,13 @@
     ['cashews', 553, 18.2, 30.2, 43.9, 3.3, 'kaju', 'jeedipappu'],
     ['tamarind', 239, 2.8, 62.5, 0.6, 5.1, 'chintapandu', 'imli', 'puli'],
     ['sugar', 387, 0, 100, 0, 0],
+    ['soya chunks, dry', 345, 52, 33, 0.5, 13, 'soya chunks', 'soy chunks', 'nutrela', 'meal maker', 'soya nuggets'],
+    ['urad dal, raw', 341, 25, 59, 1.6, 18, 'black gram dal raw', 'minapappu raw'],
+    ['moong dal, raw', 347, 24, 59.7, 1.2, 16, 'green gram dal raw', 'pesara pappu raw', 'moong raw'],
+    ['mixed vegetables', 45, 2.2, 8.5, 0.3, 3, 'mixed veg', 'vegetables', 'veg', 'beans carrot peas'],
+    ['buttermilk', 40, 3.3, 4.8, 0.9, 0, 'majjiga', 'chaas', 'mor', 'chaach'],
+    ['sorrel leaves (gongura)', 56, 1.7, 10, 1.1, 3, 'gongura', 'roselle leaves', 'pulicha keerai'],
+
     ['jaggery', 383, 0.4, 98, 0.1, 0, 'bellam', 'gur', 'vellam'],
     ['banana', 89, 1.1, 22.8, 0.3, 2.6, 'arati pandu'],
     ['bread, white', 265, 9.0, 49, 3.2, 2.7, 'white bread', 'bread'],
@@ -468,6 +475,27 @@
     item.grams = g; item.kcal = Math.round(b.kcal * k); item.p = r1(b.p * k); item.c = r1(b.c * k); item.f = r1(b.f * k); item.fib = b.fib == null ? null : r1(b.fib * k);
     return item;
   }
+  function mealPrompt(text, answers) {
+    var qa = Object.keys(answers || {}).filter(function (k) { return String(answers[k]).trim(); }).map(function (k) { return '- ' + k + ' → ' + String(answers[k]).trim().slice(0, 200); }).join('\n');
+    return 'You estimate nutrition for an Indian fitness app. Parse the food log below into separate food items.\n' +
+      'Return ONLY JSON, no prose:\n' +
+      '{"items":[{"input":"text it came from","name":"clear dish name","portion":"portion as understood, e.g. 1 bowl (~200 g)","grams":200,' +
+      '"ingredients":[{"name":"toor dal, cooked","grams":170},{"name":"ghee","grams":5}],"kcal":0,"protein":0,"carbs":0,"fat":0,"fibre":0,' +
+      '"confidence":"high|medium|low","assumptions":["short notes, e.g. 1 tsp ghee tempering"],"unknown":false}],' +
+      '"questions":[{"item":"dish name","question":"what you need to know","options":["choice 1","choice 2"]}]}\n' +
+      'Rules:\n' +
+      '- Understand Indian dishes and regional names, spellings and transliterations (Telugu, Tamil, Kannada, Malayalam, Hindi, etc.): e.g. pappu = dal, kura/koora = curry, perugu/thayir = curd, annam/sadam = rice, pulusu, rasam, sambar, poriyal, kootu, pachadi, chapati/roti/phulka, dosa, idli, upma, pesarattu. Homemade food is the default.\n' +
+      '- grams = total edible weight as eaten. Typical home measures: 1 bowl/katori dal or curry ≈ 150–200 g; 1 cup cooked rice ≈ 150–180 g; 1 chapati ≈ 35–40 g; 1 dosa ≈ 80–100 g; 1 idli ≈ 40 g; 1 serving curry ≈ 150 g; 1 egg ≈ 50 g. Use stated grams exactly.\n' +
+      '- Break each dish into ingredients with grams in the state they are eaten (cooked dal, cooked rice, raw vegetables in the curry, flour for breads). Always list cooking fat (oil/ghee) separately in grams for a typical home recipe of that region, and say so in assumptions.\n' +
+      '- Ingredient names: use these exact names when one fits: ' + ingredientNames().join('; ') + '. Otherwise use a plain name AND add its own "kcal","protein","carbs","fat" for that weight.\n' +
+      '- kcal/protein/carbs/fat/fibre are totals for the whole item. fibre may be null if unknown.\n' +
+      '- Never invent an exact figure for an ambiguous dish. If the recipe, oil or portion could change calories by more than about 30%, still give a typical home-recipe estimate with your stated assumption, set confidence "low", and add a question that would settle it (oil/ghee amount, portion, main ingredient).\n' +
+      '- Prefer ingredient names and grams over your own kcal totals: the app calculates calories from its ingredient table, so a wrong total of yours is not trusted.\n' +
+      '- If you do not recognise a dish, do NOT guess: set "unknown":true, kcal/protein/carbs/fat 0, no ingredients, and ask what it is made of and how much.\n' +
+      '- Ignore anything that is not food or drink.\n' +
+      (qa ? 'The user already answered:\n' + qa + '\n' : '') +
+      'Food log: """' + String(text).replace(/"""/g, '"') + '"""';
+  }
   function mealSlotFor(hour) { return hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snacks' : 'dinner'; }
 
   window.LiftlyResearch = {
@@ -476,6 +504,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, findIngredient: findIngredient, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor
   };
 })();

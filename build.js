@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = __dirname, OUT = path.join(ROOT, 'dist');
-const FILES = ['index.html', 'science.html', 'liftly-app.js', 'liftly-research.js', 'liftly-cloud.js', 'liftly-ai-worker.js',
+const FILES = ['index.html', 'science.html', 'liftly-app.js', 'liftly-research.js', 'liftly-food.js', 'liftly-cloud.js', 'liftly-ai-worker.js',
   'service-worker.js', 'manifest.webmanifest', 'vendor/supabase.js', 'vendor/supabase-LICENSE',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/icon-maskable-512.png', 'icons/apple-touch-icon.png', 'icons/favicon-32.png'];
 

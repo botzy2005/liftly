@@ -4,7 +4,7 @@
    liftly-research-v1 (confirmed food days, training block). */
 (function () {
   'use strict';
-  var R = window.LiftlyResearch;
+  var R = window.LiftlyResearch, F = window.LiftlyFood;
   if (!R) { console.error('Liftly: liftly-research.js did not load.'); return; }
 
   var KEY = { app: 'liftly-functional-v1', old: 'liftly-preview-v1', logger: 'liftly-hevy-v1', research: 'liftly-research-v1' };
@@ -254,6 +254,15 @@
     if (research.readiness && !app.readinessMigrated) { app.readiness = research.readiness; app.readinessMigrated = true; }
     if (!research.confirmedFood || typeof research.confirmedFood !== 'object') research.confirmedFood = {};
     if (!research.blockStart) research.blockStart = today();
+    // Phase 0/1 additions. Nothing is removed; old fields stay as they were.
+    if (!Array.isArray(app.readinessLog)) app.readinessLog = [];
+    if (!Array.isArray(app.targetLog)) app.targetLog = [];
+    ['recipes', 'foodDays', 'proposals'].forEach(function (k) { if (!research[k] || typeof research[k] !== 'object' || Array.isArray(research[k])) research[k] = {}; });
+    // A day you confirmed before this version is a Complete day. Everything else is Unknown until you say otherwise.
+    Object.keys(research.confirmedFood).forEach(function (d) {
+      var c = research.confirmedFood[d];
+      if (c && !research.foodDays[d]) research.foodDays[d] = { state: 'complete', kcal: num(c.kcal), count: num(c.count), at: c.confirmedAt || '' };
+    });
 
     if (!Array.isArray(logger.workouts)) logger.workouts = [];
     if (!Array.isArray(logger.history)) logger.history = [];
@@ -345,15 +354,62 @@
   function mealTotals(list) { return list.reduce(function (a, m) { a.kcal += num(m.kcal); a.p += num(m.p); a.c += num(m.c); a.f += num(m.f); a.fib += num(m.fib); return a; }, { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }); }
 
   /* ================= Targets ================= */
+  /* ---------- Food-day states: Complete / Incomplete / Unknown ----------
+     Only a day you mark yourself is Complete or Incomplete. Anything else is Unknown, and Unknown never counts as complete.
+     A Complete day whose entries change afterwards goes back to Unknown until you confirm it again. */
+  function dayActual(k) { var list = app.meals.filter(function (m) { return m.date === k; }); return { kcal: mealTotals(list).kcal, count: list.length }; }
+  function dayState(k) {
+    var fd = research.foodDays && research.foodDays[k]; if (!fd) return { state: 'unknown' };
+    if (fd.state === 'incomplete') return { state: 'incomplete' };
+    var a = dayActual(k);
+    if (fd.state === 'complete' && Math.abs(num(fd.kcal) - a.kcal) < 2 && num(fd.count) === a.count) return { state: 'complete' };
+    return { state: 'unknown', changed: fd.state === 'complete' };
+  }
+  function setDayState(k, state) {
+    var now = new Date().toISOString(), a = dayActual(k);
+    if (state === 'unknown') { delete research.foodDays[k]; delete research.confirmedFood[k]; return; }
+    research.foodDays[k] = { state: state, kcal: a.kcal, count: a.count, at: now };
+    if (state === 'complete') research.confirmedFood[k] = { kcal: a.kcal, count: a.count, confirmedAt: now }; else delete research.confirmedFood[k];
+  }
+  function completeSnapshots() {
+    var out = {}; Object.keys(research.foodDays || {}).forEach(function (k) { var fd = research.foodDays[k]; if (fd && fd.state === 'complete') out[k] = { kcal: fd.kcal, count: fd.count }; });
+    return out;
+  }
+  function dayCounts(n) {
+    var c = { complete: 0, incomplete: 0, unknown: 0, days: n };
+    for (var i = 0; i < n; i++) { var s = dayState(daysAgoKey(i)).state; c[s]++; }
+    return c;
+  }
   function learning() {
     var b = app.build, prior = b && R.buildValid(b) ? R.buildTargets(b).prior : null;
-    return R.maintenanceLearning(R.datedWeights(app.weights), R.confirmedDays(app.meals, research.confirmedFood), prior);
+    return R.maintenanceLearning(R.datedWeights(app.weights), R.confirmedDays(app.meals, completeSnapshots()), prior);
+  }
+
+  /* ---------- Approved targets ----------
+     The numbers you see are the ones you approved. Liftly can propose a change (with the reason); nothing moves until you accept it.
+     Saving a Build setup is your own action, so that re-derives the targets from the new setup. */
+  function targetLogAdd(kind, action, from, to, why) {
+    app.targetLog.push({ at: new Date().toISOString(), kind: kind, action: action, from: from ? targetSummary(from) : null, to: targetSummary(to), why: why || '' });
+  }
+  function targetSummary(a) { return { calories: a.calories, protein: a.protein, carbs: a.carbs, fat: a.fat, maintenance: a.maintenance }; }
+  function approvedTargets() {
+    var b = app.build; if (!(b && R.buildValid(b))) return null;
+    var sig = String(b.savedAt || [b.sex, b.age, b.height, b.weight, b.steps, b.goal, b.pace, b.protein, b.bodyFat].join('|')), a = app.approvedTargets;
+    if (!a || a.sig !== sig) {
+      var first = !a, l = first ? learning() : { ready: false };
+      var t = R.buildTargets(b, l.ready ? l.value : null);
+      var rec = { sig: sig, calories: t.calories, protein: t.protein, carbs: t.carbs, fat: t.fat, maintenance: t.maintenance, weeklyKg: t.weeklyKg, prior: t.prior, learned: !!l.ready, source: first ? 'initial' : 'build-edit', at: new Date().toISOString() };
+      targetLogAdd(first ? 'initial' : 'build', first ? 'frozen' : 'build-edit', a, rec, first ? 'Your targets at the time this version started tracking approvals. Nothing changed.' : 'You saved a new Build setup, so targets were recalculated from it.');
+      app.approvedTargets = rec; a = rec; setTimeout(save, 0);
+    }
+    return a;
   }
   function targets() {
     var b = app.build;
     if (b && R.buildValid(b)) {
-      var l = learning(), t = R.buildTargets(b, l.ready ? l.value : null);
-      t.source = l.ready ? 'learned' : 'build';
+      var a = approvedTargets(), raw = R.buildTargets(b, a.learned ? a.maintenance : null);
+      var t = Object.assign({}, raw, { calories: a.calories, protein: a.protein, carbs: a.carbs, fat: a.fat, maintenance: a.maintenance, weeklyKg: a.weeklyKg != null ? a.weeklyKg : raw.weeklyKg });
+      t.source = a.learned ? 'learned' : 'build'; t.approved = true;
       if (vacationState().active) {
         t.calories = Math.max(b.sex === 'female' ? 1200 : 1500, Math.round(t.maintenance / 25) * 25);
         t.carbs = Math.max(0, Math.round((t.calories - t.protein * 4 - t.fat * 9) / 4));
@@ -363,8 +419,64 @@
     }
     return { valid: false, calories: 2100, protein: 145, carbs: 220, fat: 70, source: 'default' };
   }
+  function macrosForCalories(b, kcal, a) {
+    var weight = num(b.weight), protein = a.protein, fat = Math.round(Math.max(weight * 0.6, kcal * 0.25 / 9));
+    return { calories: kcal, protein: protein, fat: fat, carbs: Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4)) };
+  }
+  // Candidate changes, each with the reason. They become pending proposals; the person decides.
+  function proposalCandidates() {
+    var a = approvedTargets(), b = app.build, out = []; if (!a || vacationState().active) return out;
+    var floor = b.sex === 'female' ? 1200 : 1500, l = learning();
+    if (l.ready && Math.abs(l.value - a.maintenance) >= 100) {
+      var t = R.buildTargets(b, l.value);
+      if (Math.abs(t.calories - a.calories) >= 25) out.push({ kind: 'maintenance', to: { calories: t.calories, protein: t.protein, carbs: t.carbs, fat: t.fat, maintenance: t.maintenance, weeklyKg: t.weeklyKg, learned: true },
+        why: 'Measured from ' + l.confirmedCount + ' Complete food days and ' + l.weighIns + ' weigh-in days, your maintenance looks like about ' + Math.round(l.value).toLocaleString() + ' kcal, not the ' + a.maintenance.toLocaleString() + ' kcal behind your current target. Using it moves your daily target from ' + a.calories.toLocaleString() + ' to ' + t.calories.toLocaleString() + ' kcal. This is an estimate: water and measurement noise can shift it.' });
+    } else {
+      var from = daysAgoKey(21), ws = R.datedWeights(app.weights).filter(function (w) { return w.date >= from; });
+      var days = {}; ws.forEach(function (w) { days[w.date] = 1; });
+      var cdays = Object.keys(completeSnapshots()).filter(function (k) { return k >= from && dayState(k).state === 'complete'; });
+      var span = ws.length ? R.dayCount(ws[ws.length - 1].date, ws[0].date) : 0;
+      if (Object.keys(days).length >= 8 && span >= 13 && cdays.length >= 10) {
+        var observed = R.weightTrend(ws) * 7, planned = b.goal === 'lose' ? -a.weeklyKg : b.goal === 'gain' ? a.weeklyKg : 0;
+        var gap = planned - observed;
+        if (observed != null && isFinite(observed) && Math.abs(gap) > 0.25) {
+          var delta = Math.max(-250, Math.min(250, Math.round(gap * 7700 / 7 / 25) * 25)), to = Math.max(floor, a.calories + delta);
+          if (Math.abs(to - a.calories) >= 25) {
+            var mac = macrosForCalories(b, to, a), intake = cdays.reduce(function (s, k) { return s + num(research.foodDays[k].kcal); }, 0) / cdays.length;
+            out.push({ kind: 'rate', to: Object.assign(mac, { maintenance: a.maintenance, weeklyKg: a.weeklyKg, learned: a.learned }),
+              why: 'Over the last three weeks your weight trend was ' + (observed > 0 ? '+' : '') + observed.toFixed(2) + ' kg/week against a plan of ' + (planned > 0 ? '+' : '') + planned.toFixed(2) + ' kg/week, with Complete days averaging ' + Math.round(intake).toLocaleString() + ' kcal. A ' + (delta > 0 ? '+' : '−') + Math.abs(delta) + ' kcal/day change should close the gap. Weight also moves with water and sodium, so treat this as a suggestion.' });
+          }
+        }
+      }
+    }
+    return out;
+  }
+  function refreshProposals() {
+    var a = approvedTargets(); if (!a) return false; var changed = false, now = new Date().toISOString();
+    Object.keys(research.proposals).forEach(function (id) { var p = research.proposals[id]; if (p.status === 'pending' && p.from && p.from.calories !== a.calories) { p.status = 'stale'; changed = true; } });
+    proposalCandidates().forEach(function (c) {
+      var id = c.kind + '-' + c.to.calories;
+      if (research.proposals[id]) return;
+      research.proposals[id] = { id: id, kind: c.kind, status: 'pending', createdAt: now, from: targetSummary(a), to: c.to, why: c.why }; changed = true;
+    });
+    return changed;
+  }
+  function applyTargets(id, to, action) {
+    var a = approvedTargets(), p = research.proposals[id], b = app.build, now = new Date().toISOString();
+    var next = Object.assign({}, a, { calories: to.calories, protein: to.protein, carbs: to.carbs, fat: to.fat, maintenance: to.maintenance != null ? to.maintenance : a.maintenance, weeklyKg: to.weeklyKg != null ? to.weeklyKg : a.weeklyKg, learned: to.learned != null ? to.learned : a.learned, source: 'proposal', at: now });
+    targetLogAdd(p ? p.kind : 'manual', action, a, next, p ? p.why : '');
+    app.approvedTargets = next; if (p) { p.status = action === 'accepted' ? 'accepted' : 'edited'; p.decidedAt = now; if (action === 'edited') p.final = targetSummary(next); }
+  }
   function targetLabel(t) {
     return t.source === 'learned' ? 'Estimate · maintenance learned from your log' : t.source === 'build' ? 'Estimate · from your Build setup' : 'Placeholder · save a Build setup for personal targets';
+  }
+
+  // Every change to readiness is kept, so later features can compare it with training and recovery.
+  function setReadiness(v) {
+    app.readiness = v;
+    var last = app.readinessLog[app.readinessLog.length - 1];
+    if (!(last && last.date === today() && last.value === v)) app.readinessLog.push({ date: today(), value: v, at: new Date().toISOString() });
+    save(); render();
   }
 
   /* ================= Workouts ================= */
@@ -834,7 +946,6 @@
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
     logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { return Object.assign({}, x); }) }; }) });
-    logger.history = logger.history.slice(0, 300);
     delete logger.sessions[w.id];
     save(); renderTraining();
     toast('Workout saved to your history.');
@@ -919,8 +1030,8 @@
   function renderFuel() {
     var host = $('#view-fuel'); if (!host) return;
     var meals = todayMeals(), tt = mealTotals(meals), t = targets(), remaining = t.calories - tt.kcal;
-    var l = learning(), snap = research.confirmedFood[today()];
-    var confirmed = snap && Math.abs(num(snap.kcal) - tt.kcal) < 2 && num(snap.count) === meals.length;
+    if (refreshProposals()) save();
+    var l = learning(), tdState = dayState(today()), confirmed = tdState.state === 'complete';
     var trend = R.weightTrend(R.datedWeights(app.weights));
     var entries = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); }).map(function (x) {
       var m = x.m;
@@ -930,7 +1041,7 @@
     host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Log a food and portion, check the macros, then save.</p></div><span class="date-switch">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
       '<div class="two-col"><div>' +
       '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + Math.round(tt.kcal).toLocaleString() + ' eaten · ' + (remaining < 0 ? 'over target' : 'on track') + '</span></div><div class="liftly-food-remaining">' + Math.abs(Math.round(remaining)).toLocaleString() + '<small> kcal ' + (remaining < 0 ? 'over' : 'left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + bar('Fibre', tt.fib, Math.round(t.calories / 1000 * 14), 'fibre') + '<p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
-      smartLogPanel() +
+      smartLogPanel() + myRecipesPanel() +
       '<div class="panel todays-log"><div class="panel-head"><h4>Today’s log</h4><span class="panel-meta">' + meals.length + ' entr' + (meals.length === 1 ? 'y' : 'ies') + '</span></div>' + todayLogHtml() + '</div>' +
       '<details class="panel manual-food" data-manual-food' + (editing || ui.manualOpen ? ' open' : '') + '><summary>' + (editing ? 'Editing an entry' : 'Add one food manually') + '<span>catalog · label values · photo</span></summary>' +
       '<form id="fix-custom-food" class="liftly-portion-form' + (editing ? ' is-editing' : '') + '" novalidate><div class="panel-head"><h4>' + (editing ? 'Edit entry' : 'Log a meal') + '</h4><span class="liftly-food-tag">' + (editing ? 'EDITING' : 'PORTION ESTIMATE') + '</span></div>' +
@@ -942,15 +1053,56 @@
         : '<section class="liftly-ai-box" aria-label="Optional on-device AI"><div class="liftly-ai-head"><b>On-device AI estimate</b><span>Free · private · no API</span></div><button class="button small ghost" id="liftly-ai-estimate" type="button">Estimate an unlisted food with AI</button><p id="liftly-ai-status" aria-live="polite">Needs HTTPS + WebGPU. The first use downloads several hundred MB, and later use can work offline. The catalog works without it.</p></section>') +
       '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form></details>' +
       '</div><div>' +
-      microPanel() + foodHistoryPanel() + '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets that learn from your log</h4><p>Confirmed food days and dated weigh-ins recalibrate maintenance. One day never rewrites it.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
-      '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>confirmed food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
-      '<div class="liftly-research-confirm"><div><strong>' + (confirmed ? 'Today’s log is confirmed' : 'Confirm today’s food log') + '</strong><small>' + Math.round(tt.kcal).toLocaleString() + ' kcal · ' + meals.length + ' entries. Confirm only complete days. Editing an entry un-confirms the day until you confirm again.</small></div><button type="button" class="button small' + (confirmed ? ' ghost' : '') + '" data-action="confirm-food"' + (meals.length ? '' : ' disabled') + '>' + (confirmed ? 'Re-confirm' : 'Confirm today') + '</button></div></section>' +
+      microPanel() + foodHistoryPanel() + '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets you approve</h4><p>Complete food days and dated weigh-ins can suggest a change. Liftly proposes it with the reason; nothing moves until you accept. One day never changes anything.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
+      '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>Complete food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
+      proposalsHtml() + dayStatesHtml(meals, tt, tdState, confirmed) + '</section>' +
       '<div class="panel"><div class="panel-head"><h4>Find a food</h4><span class="panel-meta">' + foods.length + ' foods · offline</span></div><div class="form-row"><input id="fix-food-search" type="search" placeholder="Search foods…" aria-label="Search foods" autocomplete="off" value="' + esc(ui.foodQuery) + '"></div><div id="fix-food-options" class="food-list">' + foodChoices(ui.foodQuery) + '</div>' +
       '<div class="panel-head" style="margin:18px 0 8px"><h4>Saved meal ideas</h4></div><div class="food-list"><button type="button" class="food-choice" data-action="preset" data-preset="bowl"><span>Breakfast bowl<small>Greek yogurt · oats · banana · 355 kcal</small></span><b>＋</b></button><button type="button" class="food-choice" data-action="preset" data-preset="chicken"><span>Chicken &amp; rice<small>Chicken breast · rice · 393 kcal</small></span><b>＋</b></button></div>' +
       '<p class="food-note">Values are typical estimates. Brands, recipes, cooking methods and portion weights vary, so use the label for packaged food. <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener noreferrer">USDA FoodData Central ↗</a></p></div>' +
       '</div></div>';
     if (editing) fillFoodForm(app.meals[ui.food.editIndex]);
     else updateFoodEstimate();
+  }
+
+  function dayStatesHtml(meals, tt, tdState, confirmed) {
+    var c = dayCounts(30), label = { complete: 'Complete', incomplete: 'Incomplete', unknown: 'Unknown' };
+    var today7 = [];
+    for (var i = 0; i < 7; i++) { var k = daysAgoKey(i), st = dayState(k), a = dayActual(k); today7.push('<div class="fd-row" data-fd-day="' + k + '"><span>' + esc(fmtDate(k)) + (i === 0 ? ' · today' : '') + '<small>' + a.count + ' entr' + (a.count === 1 ? 'y' : 'ies') + ' · ' + Math.round(a.kcal).toLocaleString() + ' kcal</small></span><em class="fd-state ' + st.state + '">' + label[st.state] + (st.changed ? ' · entries changed' : '') + '</em><span class="fd-btns"><button type="button" class="button small ghost" data-action="day-state" data-day="' + k + '" data-state="complete"' + (a.count ? '' : ' disabled') + '>Complete</button><button type="button" class="button small ghost" data-action="day-state" data-day="' + k + '" data-state="incomplete">Incomplete</button><button type="button" class="button small ghost" data-action="day-state" data-day="' + k + '" data-state="unknown">Unknown</button></span></div>'); }
+    return '<div class="liftly-research-confirm"><div><strong>' + (confirmed ? 'Today’s log is confirmed' : tdState.state === 'incomplete' ? 'Today is marked incomplete' : 'Confirm today’s food log') + '</strong><small>' + Math.round(tt.kcal).toLocaleString() + ' kcal · ' + meals.length + ' entries. Mark a day Complete only if you logged everything you ate. Liftly cannot know what you did not log, so a day stays Unknown until you say otherwise' + (tdState.changed ? ' (today’s entries changed after you confirmed it, so it is Unknown again)' : '') + '.</small></div><span class="fd-actions"><button type="button" class="button small' + (confirmed ? ' ghost' : '') + '" data-action="confirm-food"' + (meals.length ? '' : ' disabled') + '>' + (confirmed ? 'Re-confirm' : 'Confirm today') + '</button><button type="button" class="button small ghost" data-action="day-state" data-day="' + today() + '" data-state="incomplete">Not everything logged</button></span></div>' +
+      '<p class="fd-indicator" data-fd-indicator>Last 30 days: <b>' + c.complete + ' Complete</b> · ' + c.incomplete + ' Incomplete · ' + c.unknown + ' Unknown. These counts come only from the days you confirmed; unmarked days are Unknown, not assumed complete.</p>' +
+      '<details class="fd-list"><summary>Review the last 7 days</summary>' + today7.join('') + '</details>';
+  }
+  function targetDeltaHtml(from, to) {
+    var f = function (k, u) { return k + ' ' + (from[k] === to[k] ? '<b>' + to[k] + u + '</b>' : from[k] + u + ' → <b>' + to[k] + u + '</b>'); };
+    return '<span>' + f('calories', ' kcal') + '</span><span>' + f('protein', ' g') + '</span><span>' + f('carbs', ' g') + '</span><span>' + f('fat', ' g') + '</span>';
+  }
+  function proposalsHtml() {
+    var a = approvedTargets(); if (!a) return '<p class="prop-none">Save a Build setup to get personal targets. Until then these are placeholders.</p>';
+    var pend = Object.keys(research.proposals).map(function (k) { return research.proposals[k]; }).filter(function (p) { return p.status === 'pending'; });
+    var log = (app.targetLog || []).slice(-4).reverse();
+    var cards = pend.map(function (p) {
+      var editing = ui.propEdit === p.id, to = p.to;
+      return '<div class="prop-card" data-proposal="' + esc(p.id) + '"><div class="prop-head"><b>Proposed change · ' + (p.kind === 'maintenance' ? 'maintenance' : 'rate of change') + '</b><span>not applied yet</span></div><div class="prop-delta">' + targetDeltaHtml(targetSummary(a), to) + '</div><p class="prop-why">' + esc(p.why) + '</p>' +
+        (editing ? '<form class="prop-edit" data-form="prop-edit" data-id="' + esc(p.id) + '"><label>Calories<input name="calories" type="number" min="800" max="6000" step="25" value="' + to.calories + '" required></label><label>Protein g<input name="protein" type="number" min="20" max="400" value="' + to.protein + '" required></label><button class="button small lime" type="submit">Use my numbers</button><button type="button" class="button small ghost" data-action="prop-edit-cancel">Cancel</button></form>'
+          : '<div class="prop-actions"><button type="button" class="button small lime" data-action="prop-accept" data-id="' + esc(p.id) + '">Accept</button><button type="button" class="button small ghost" data-action="prop-edit" data-id="' + esc(p.id) + '">Edit</button><button type="button" class="button small ghost" data-action="prop-decline" data-id="' + esc(p.id) + '">Decline</button></div>') + '</div>';
+    }).join('');
+    return '<div class="prop-current"><small>Your approved targets</small><div class="prop-delta">' + targetDeltaHtml(targetSummary(a), targetSummary(a)) + '</div></div>' +
+      (cards || '<p class="prop-none">No changes proposed. Your targets stay as you approved them.</p>') +
+      (log.length ? '<details class="prop-log"><summary>Target history (' + app.targetLog.length + ')</summary>' + log.map(function (e) { return '<div><b>' + esc(fmtDate(R.dateKey(e.at) || '')) + '</b> · ' + esc(e.action) + ' · ' + (e.to ? e.to.calories + ' kcal' : '') + (e.from && e.from.calories !== (e.to && e.to.calories) ? ' (was ' + e.from.calories + ')' : '') + '<small>' + esc(e.why || '') + '</small></div>'; }).join('') + '</details>' : '');
+  }
+  function recipeKcal(r) {
+    var list = r.ings.map(function (g) { return { name: g.name, grams: g.grams }; }); if (r.fat && r.fat.grams > 0) list.push({ name: r.fat.name, grams: r.fat.grams });
+    return F.sumIngredients(list);
+  }
+  function myRecipesPanel() {
+    var ids = Object.keys(research.recipes || {}), rows = ids.map(function (id) { return research.recipes[id]; }).sort(function (x, y) { return String(y.updatedAt).localeCompare(String(x.updatedAt)); });
+    if (!rows.length) return '<details class="panel my-recipes" data-my-recipes><summary>My recipes<span>none yet · correct a dish and choose “Save as my version”</span></summary><p class="sl-fine">When Liftly’s starter estimate is off, change the ingredients or oil and save it as your own version. Next time you log it, your version is used. Earlier versions are never overwritten.</p></details>';
+    return '<details class="panel my-recipes" data-my-recipes' + (ui.recipesOpen ? ' open' : '') + '><summary>My recipes<span>' + rows.length + ' saved</span></summary>' + rows.map(function (r) {
+      var k = recipeKcal(r), vers = (r.versions || []).slice().reverse();
+      return '<div class="mr-row' + (r.archived ? ' archived' : '') + '" data-recipe="' + esc(r.id) + '"><div class="mr-top"><span><b>' + esc(r.name) + '</b><small>v' + (r.version || 1) + ' · ' + Math.round(r.serving.grams) + ' g serving · about ' + k.kcal + ' kcal · ' + k.p + ' P · ' + k.c + ' C · ' + k.f + ' F' + (r.fat && r.fat.grams ? ' · ' + r.fat.grams + ' g ' + esc(r.fat.name) : ' · no cooking fat') + (r.archived ? ' · archived' : '') + '</small></span><button type="button" class="button small ghost" data-action="recipe-archive" data-id="' + esc(r.id) + '">' + (r.archived ? 'Use again' : 'Archive') + '</button></div>' +
+        (r.aliases && r.aliases.length ? '<small class="mr-alias">Also called: ' + esc(r.aliases.slice(0, 6).join(', ')) + '</small>' : '') +
+        (vers.length ? '<details class="mr-vers"><summary>Earlier versions (' + vers.length + ')</summary>' + vers.map(function (v) { var vk = recipeKcal({ ings: v.ings, fat: v.fat }); return '<div class="mr-ver"><span>v' + v.v + ' · about ' + vk.kcal + ' kcal' + (v.fat && v.fat.grams ? ' · ' + v.fat.grams + ' g fat' : '') + '<small>' + esc(fmtDate(R.dateKey(v.at) || '')) + '</small></span><button type="button" class="button small ghost" data-action="recipe-restore" data-id="' + esc(r.id) + '" data-v="' + v.v + '">Restore as new version</button></div>'; }).join('') + '</details>' : '') + '</div>';
+    }).join('') + '<p class="sl-fine">Your saved meals in the log keep the values they were saved with. Changing a recipe only affects what you log from now on.</p></details>';
   }
   function foodForm() { return $('#fix-custom-food'); }
   function setMacroFields(form, m) { form.elements.kcal.value = m ? m.kcal : ''; form.elements.p.value = m ? m.p : ''; form.elements.c.value = m ? m.c : ''; form.elements.f.value = m ? m.f : ''; if (form.elements.fib) form.elements.fib.value = m && m.fib != null ? m.fib : ''; }
@@ -1123,7 +1275,7 @@
   function energyBalance() {
     var t = targets(), l = learning(), b = app.build, prior = b && R.buildValid(b) ? R.buildTargets(b).prior : null;
     var maint = l.ready ? l.value : prior, intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
-    var days = Object.keys(intake).filter(function (k) { return k >= from && k <= to && intake[k] > 0; });
+    var days = Object.keys(intake).filter(function (k) { return k >= from && k <= to && intake[k] > 0 && dayState(k).state !== 'incomplete'; });
     var avg = days.length ? days.reduce(function (s, k) { return s + intake[k]; }, 0) / days.length : null;
     return { formula: prior, measured: l.ready ? l.value : null, learning: l, maint: maint, avgIntake: avg ? Math.round(avg) : null, loggedDays: days.length, kgWeek: avg && maint ? (avg - maint) * 7 / 7700 : null, target: t };
   }
@@ -1164,8 +1316,9 @@
       '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
       '<section class="panel">' + historyHtml().replace('<section class="hl-history">', '<section class="hl-history progress-history">') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="make-safety">Save safety copy</button><button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div><div class="safety-list" data-safety-list></div></section>' +
       '</div></div>';
+    fillSafetyList();
   }
 
   /* ================= Sodium & potassium (typical values, estimates) ================= */
@@ -1228,8 +1381,8 @@
     app.meals.forEach(function (m) { if (m.date) (by[m.date] = by[m.date] || []).push(m); });
     var days = [], t = today(), tg = targets();
     for (var i = n - 1; i >= 0; i--) {
-      var k = daysAgoKey(i), list = by[k] || [], tot = mealTotals(list), mic = microTotals(list), snap = research.confirmedFood[k];
-      days.push({ key: k, list: list, kcal: tot.kcal, p: tot.p, c: tot.c, f: tot.f, na: mic.na, kmg: mic.k, logged: list.length > 0, today: k === t, confirmed: !!(snap && Math.abs(num(snap.kcal) - tot.kcal) < 2) });
+      var k = daysAgoKey(i), list = by[k] || [], tot = mealTotals(list), mic = microTotals(list);
+      days.push({ key: k, list: list, kcal: tot.kcal, p: tot.p, c: tot.c, f: tot.f, na: mic.na, kmg: mic.k, logged: list.length > 0, today: k === t, state: dayState(k).state, confirmed: dayState(k).state === 'complete' });
     }
     var done = days.filter(function (d) { return d.logged && !d.today; });
     var avg = function (key) { return done.length ? done.reduce(function (s, d) { return s + d[key]; }, 0) / done.length : null; };
@@ -1248,7 +1401,7 @@
       '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(h.days[0].key)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">Today</text></svg>';
     var shown = ui.historyAll ? h.days.slice().reverse() : h.days.slice().reverse().slice(0, 14);
     var rows = shown.filter(function (d) { return d.logged && !d.today; }).map(function (d) {
-      return '<details class="fh-day"><summary><span>' + esc(fmtDate(d.key)) + (d.today ? ' · today' : '') + (d.confirmed ? ' <i class="fh-ok" title="Confirmed day">✓</i>' : '') + '</span><b>' + Math.round(d.kcal).toLocaleString() + ' kcal</b><small>' + Math.round(d.p) + 'P · ' + Math.round(d.c) + 'C · ' + Math.round(d.f) + 'F · Na ' + Math.round(d.na).toLocaleString() + ' · K ' + Math.round(d.kmg).toLocaleString() + '</small></summary>' +
+      return '<details class="fh-day"><summary><span>' + esc(fmtDate(d.key)) + (d.today ? ' · today' : '') + (d.confirmed ? ' <i class="fh-ok" title="Complete day">✓</i>' : d.state === 'incomplete' ? ' <i class="fh-inc" title="Marked incomplete">◐</i>' : '') + '</span><b>' + Math.round(d.kcal).toLocaleString() + ' kcal</b><small>' + Math.round(d.p) + 'P · ' + Math.round(d.c) + 'C · ' + Math.round(d.f) + 'F · Na ' + Math.round(d.na).toLocaleString() + ' · K ' + Math.round(d.kmg).toLocaleString() + '</small></summary>' +
         d.list.map(function (m) { return '<div class="meal-row"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F</small></span><b>' + Math.round(num(m.kcal)) + ' kcal</b></div>'; }).join('') +
         (d.today ? '' : '<button class="button small ghost" type="button" data-action="copy-day" data-day="' + d.key + '">Copy this day to today</button>') + '</details>';
     }).join('');
@@ -1357,7 +1510,7 @@
     else lines.push({ k: 'TRAINING', text: 'Rest day.' + (ws.next ? ' Next up: ' + ws.next.name + (ws.next.day ? ' on ' + ws.next.day : '') + '.' : '') + ' ' + ws.done + ' of ' + ws.planned + ' planned workouts done this week.' });
     if (yl.length) {
       var yt = mealTotals(yl), ym = microTotals(yl), diff = Math.round(yt.kcal - t.calories);
-      lines.push({ k: 'YESTERDAY', text: Math.round(yt.kcal).toLocaleString() + ' kcal (' + (diff >= 0 ? '+' : '−') + Math.abs(diff).toLocaleString() + ' vs target) · protein ' + Math.round(yt.p) + ' g of ' + t.protein + ' g.' + (ym.na > 2300 ? ' Sodium was about ' + Math.round(ym.na).toLocaleString() + ' mg, over the 2,300 mg limit.' : '') });
+      lines.push({ k: 'YESTERDAY', text: Math.round(yt.kcal).toLocaleString() + ' kcal (' + (diff >= 0 ? '+' : '−') + Math.abs(diff).toLocaleString() + ' vs target) · protein ' + Math.round(yt.p) + ' g of ' + t.protein + ' g.' + (dayState(y).state === 'complete' ? '' : dayState(y).state === 'incomplete' ? ' You marked this day incomplete, so it is not counted for calibration.' : ' Not marked complete, so treat this as what was logged, not what you ate.') + (ym.na > 2300 ? ' Sodium was about ' + Math.round(ym.na).toLocaleString() + ' mg, over the 2,300 mg limit.' : '') });
     } else lines.push({ k: 'YESTERDAY', text: 'No food was logged yesterday. Logging full days sharpens your targets.' });
     lines.push({ k: 'TODAY', text: t.calories.toLocaleString() + ' kcal · ' + t.protein + ' g protein' + (vac.active ? ' (maintenance while on vacation)' : '') + '.' });
     var lw = latestWeight(), trend = R.weightTrend(R.datedWeights(app.weights).filter(function (x) { return x.date >= daysAgoKey(28); }));
@@ -1635,7 +1788,7 @@
       if (!kcalV && !stV) { close(); return; }
       var saved = [];
       if (kcalV) { app.meals.push({ name: 'Yesterday · quick total', amount: 1, unit: 'serving', kcal: Math.round(kcal), p: pV ? Math.round(p) : 0, c: 0, f: 0, date: g.day, source: 'quick' }); saved.push(Math.round(kcal).toLocaleString() + ' kcal'); }
-      if (stV) { app.activities.push({ kind: 'steps', value: Math.round(steps), date: g.day }); app.activities = app.activities.slice(-500); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
+      if (stV) { app.activities.push({ kind: 'steps', value: Math.round(steps), date: g.day }); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
       save(); close(); render(); toast('Added to ' + fmtDate(g.day) + ': ' + saved.join(' · ') + '.');
     });
     document.addEventListener('keydown', key, true);
@@ -1678,26 +1831,7 @@
   function currentSlot() { return R.mealSlotFor(new Date().getHours()); }
   function blankParse() { return { text: '', slot: currentSlot(), busy: false, status: '', items: [], questions: [], answers: {}, source: '', note: '' }; }
   ui.parse = ui.parse || blankParse();
-  function mealPrompt(text, answers) {
-    var qa = Object.keys(answers || {}).filter(function (k) { return String(answers[k]).trim(); }).map(function (k) { return '- ' + k + ' → ' + String(answers[k]).trim().slice(0, 200); }).join('\n');
-    return 'You estimate nutrition for an Indian fitness app. Parse the food log below into separate food items.\n' +
-      'Return ONLY JSON, no prose:\n' +
-      '{"items":[{"input":"text it came from","name":"clear dish name","portion":"portion as understood, e.g. 1 bowl (~200 g)","grams":200,' +
-      '"ingredients":[{"name":"toor dal, cooked","grams":170},{"name":"ghee","grams":5}],"kcal":0,"protein":0,"carbs":0,"fat":0,"fibre":0,' +
-      '"confidence":"high|medium|low","assumptions":["short notes, e.g. 1 tsp ghee tempering"],"unknown":false}],' +
-      '"questions":[{"item":"dish name","question":"what you need to know","options":["choice 1","choice 2"]}]}\n' +
-      'Rules:\n' +
-      '- Understand Indian dishes and regional names, spellings and transliterations (Telugu, Tamil, Kannada, Malayalam, Hindi, etc.): e.g. pappu = dal, kura/koora = curry, perugu/thayir = curd, annam/sadam = rice, pulusu, rasam, sambar, poriyal, kootu, pachadi, chapati/roti/phulka, dosa, idli, upma, pesarattu. Homemade food is the default.\n' +
-      '- grams = total edible weight as eaten. Typical home measures: 1 bowl/katori dal or curry ≈ 150–200 g; 1 cup cooked rice ≈ 150–180 g; 1 chapati ≈ 35–40 g; 1 dosa ≈ 80–100 g; 1 idli ≈ 40 g; 1 serving curry ≈ 150 g; 1 egg ≈ 50 g. Use stated grams exactly.\n' +
-      '- Break each dish into ingredients with grams in the state they are eaten (cooked dal, cooked rice, raw vegetables in the curry, flour for breads). Always list cooking fat (oil/ghee) separately in grams for a typical home recipe of that region, and say so in assumptions.\n' +
-      '- Ingredient names: use these exact names when one fits: ' + R.ingredientNames().join('; ') + '. Otherwise use a plain name AND add its own "kcal","protein","carbs","fat" for that weight.\n' +
-      '- kcal/protein/carbs/fat/fibre are totals for the whole item. fibre may be null if unknown.\n' +
-      '- If a dish could vary a lot (more than about 30% in calories) by recipe or portion, still estimate with your stated assumption, set confidence "low", and add a question that would settle it.\n' +
-      '- If you do not recognise a dish, do NOT guess: set "unknown":true, kcal/protein/carbs/fat 0, no ingredients, and ask what it is made of and how much.\n' +
-      '- Ignore anything that is not food or drink.\n' +
-      (qa ? 'The user already answered:\n' + qa + '\n' : '') +
-      'Food log: """' + String(text).replace(/"""/g, '"') + '"""';
-  }
+  function mealPrompt(text, answers) { return R.mealPrompt(text, answers); }
   function offlineParse(text, reason) {
     var parts = String(text).split(/,|;|\n|\+|\band\b|\bwith\b|&/i).map(function (x) { return x.trim(); }).filter(Boolean).slice(0, 12);
     var items = parts.map(function (seg) {
@@ -1711,29 +1845,61 @@
     });
     return { items: items, questions: [], source: 'offline', note: reason };
   }
+  // Turn what the AI (or the offline list) returned into items that say how sure they are.
+  function markUncertain(items) {
+    items.forEach(function (it) {
+      if (it.unknown || it.basis === 'catalog') return;
+      var low = it.confidence === 'low' || it.basis === 'ai';
+      if (!it.range) { var k = low ? 0.35 : it.basis === 'ingredients' ? 0.2 : 0.25; it.range = { low: Math.round(it.kcal * (1 - k) / 5) * 5, high: Math.round(it.kcal * (1 + k) / 5) * 5 }; }
+      if (low && !it.accepted) it.needsCheck = true;
+    });
+    return items;
+  }
   function runMealParse() {
     var P = ui.parse, text = P.text.trim();
     if (!text) { P.status = 'Type what you ate, e.g. “2 chapatis with paneer curry”.'; renderFuel(); return; }
     if (text.length > 600) { P.status = 'That is a lot at once. Split it into a few shorter entries (600 characters max).'; renderFuel(); return; }
     P.busy = true; P.status = 'Understanding your meal…'; renderFuel();
-    var done = function (r) { P.busy = false; P.items = r.items; P.questions = r.questions || []; P.source = r.source; P.note = r.note || ''; P.status = ''; renderFuel(); var f = $('.sl-review'); if (f) f.scrollIntoView({ block: 'nearest' }); };
+    // 1) Your own recipes and Liftly's starter dishes, calculated from ingredient-level reference data. Works offline.
+    var local = F.resolveText(text, { recipes: research.recipes, usual: F.usualPortions(app.meals) });
+    var rest = local.unmatched.map(function (u) { return u.text; }).join(', ');
+    var finish = function (r) {
+      // Keep the order the person typed things in: local items sit at their position, the rest follow in order.
+      var merged = [], restItems = (r && r.items || []).slice(), li = local.items, placed = false;
+      for (var i = 0; i < local.entries.length; i++) {
+        var hit = li.find(function (x) { return x.at === i; });
+        if (hit) merged.push(hit.item); else if (!placed) { restItems.forEach(function (x) { merged.push(x); }); placed = true; }
+      }
+      if (!placed) restItems.forEach(function (x) { merged.push(x); });
+      markUncertain(merged);
+      var src = !restItems.length ? 'local' : li.length ? 'mixed' : ((r && r.source) || 'ai'), note = r && r.note || '';
+      if (src === 'local') note = 'Calculated from ingredient-level reference data using ' + (merged.some(function (x) { return x.recipe && x.recipe.source === 'yours'; }) ? 'your saved recipes and ' : '') + 'Liftly’s starter dishes. Check the oil and portion, then save.';
+      else if (src === 'mixed' && r && r.source !== 'offline') note = 'Some items came from your recipes or Liftly’s starter dishes; the rest were interpreted by AI and recomputed from ingredients where possible.';
+      P.busy = false; P.items = merged; P.questions = (r && r.questions) || []; P.source = src; P.note = note; P.status = ''; renderFuel(); var f = $('.sl-review'); if (f) f.scrollIntoView({ block: 'nearest' });
+    };
+    if (!rest) return finish({ items: [], questions: [], source: 'local' });
+    var offline = function (why) { var o = offlineParse(rest, why); finish(o); };
+    // 2) Whatever Liftly does not recognise goes to the AI (if it is on); otherwise the offline list.
     coachAvailable().then(function (s) {
-      if (!s) return done(offlineParse(text, CLOUD ? 'AI food recognition isn’t switched on for this site yet, so these are offline list matches.' : 'AI isn’t available here, so these are offline list matches.'));
-      if (navigator.onLine === false) return done(offlineParse(text, 'You’re offline, so these are offline list matches. Your log saves on this device and syncs when you’re back online.'));
-      var call = typeof s.json === 'function' ? s.json(mealPrompt(text, P.answers), { kind: 'meal', modelTier: 'default' })
-        : s(mealPrompt(text, P.answers), { kind: 'meal' }).then(function (r) { var m = String(r.text || '').match(/\{[\s\S]*\}/); if (!m) throw new Error('The AI did not return an estimate.'); return JSON.parse(m[0]); });
+      if (!s) return offline(CLOUD ? 'AI food recognition isn’t switched on for this site yet, so these are offline list matches.' : 'AI isn’t available here, so these are offline list matches.');
+      if (navigator.onLine === false) return offline('You’re offline, so these are offline list matches. Your log saves on this device and syncs when you’re back online.');
+      var call = typeof s.json === 'function' ? s.json(mealPrompt(rest, P.answers), { kind: 'meal', modelTier: 'default' })
+        : s(mealPrompt(rest, P.answers), { kind: 'meal' }).then(function (r) { var m = String(r.text || '').match(/\{[\s\S]*\}/); if (!m) throw new Error('The AI did not return an estimate.'); return JSON.parse(m[0]); });
       return call.then(function (raw) {
         var r = R.normalizeMealParse(raw); r.source = 'ai';
-        if (!r.items.length && !r.questions.length) return done(offlineParse(text, 'The AI couldn’t find food in that. Showing offline list matches.'));
-        done(r);
+        if (!r.items.length && !r.questions.length) return offline('The AI couldn’t find food in that. Showing offline list matches.');
+        finish(r);
       }, function (err) {
         var why = err && err.code === 'rate_limited' ? 'The AI is busy or today’s AI limit is used up' : err && err.code === 'not_granted' ? 'The AI isn’t available for your account right now' : 'The AI request failed';
-        done(offlineParse(text, why + ', so these are offline list matches. Check the values.'));
+        offline(why + ', so these are offline list matches. Check the values.');
       });
     });
   }
   function basisLabel(it) {
-    return it.basis === 'ingredients' ? 'AI · from ingredients' + (it.coverage < 100 ? ' (' + it.coverage + '% matched)' : '')
+    if (it.edited && (it.basis === 'my-recipe' || it.basis === 'recipe' || it.basis === 'ingredient' || it.basis === 'ingredients')) return 'Edited by you';
+    return it.basis === 'my-recipe' ? 'Your recipe' + (it.recipe && it.recipe.version ? ' v' + it.recipe.version : '')
+      : it.basis === 'recipe' ? 'Starter dish estimate' : it.basis === 'ingredient' ? 'From ingredient table'
+      : it.basis === 'ingredients' ? 'AI · from ingredients' + (it.coverage < 100 ? ' (' + it.coverage + '% matched)' : '')
       : it.basis === 'ai' ? 'AI estimate' : it.basis === 'catalog' ? 'Offline list' : it.basis === 'edited' ? 'Edited by you' : 'Needs details';
   }
   function parseTotals(items) { return items.reduce(function (a, it) { a.kcal += num(it.kcal); a.p += num(it.p); a.c += num(it.c); a.f += num(it.f); a.fib += num(it.fib); return a; }, { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }); }
@@ -1742,13 +1908,22 @@
     var P = ui.parse, has = P.items.length || P.questions.length;
     var field = function (i, k, label, val, step) { return '<label><span>' + label + '</span><input type="number" inputmode="decimal" min="0" step="' + (step || 'any') + '" data-sl="' + k + '" data-i="' + i + '" value="' + (val == null || val === '' ? '' : esc(val)) + '"></label>'; };
     var items = P.items.map(function (it, i) {
-      return '<div class="sl-item' + (it.unknown ? ' unknown' : it.confidence === 'low' ? ' low' : '') + '" data-sl-item="' + i + '">' +
+      var fatI = (it.ingredients || []).findIndex(function (g) { return g.fat; }), fat = fatI >= 0 ? it.ingredients[fatI] : null;
+      var canFat = it.recipe || it.basis === 'ingredient' || it.basis === 'ingredients';
+      var rangeTxt = it.range && !it.unknown && !(it.edited && !it.recipe) ? '<span class="sl-range" data-sl-range>likely ' + it.range.low + '–' + it.range.high + ' kcal</span>' : '';
+      var recipeBtn = (it.ingredients && it.ingredients.length && !it.unknown && it.basis !== 'catalog')
+        ? '<button type="button" class="button small ghost" data-action="sl-saverecipe" data-i="' + i + '">' + (it.recipe && it.recipe.source === 'yours' ? 'Save as new version of “' + esc(it.recipe.name) + '”' : 'Save as my version') + '</button>' : '';
+      return '<div class="sl-item' + (it.unknown ? ' unknown' : it.needsCheck || it.confidence === 'low' ? ' low' : '') + '" data-sl-item="' + i + '">' +
         '<div class="sl-item-top"><input class="sl-name" data-sl="name" data-i="' + i + '" value="' + esc(it.name) + '" aria-label="Food name" maxlength="80"><button type="button" class="meal-remove" data-action="sl-remove" data-i="' + i + '" aria-label="Remove ' + esc(it.name) + ' from this meal">×</button></div>' +
-        '<div class="sl-meta"><span class="sl-badge ' + esc(it.basis) + '">' + esc(basisLabel(it)) + '</span>' + (it.portion ? '<span>' + esc(it.portion) + '</span>' : '') + (it.confidence && !it.unknown ? '<span>' + esc(it.confidence) + ' confidence</span>' : '') + '</div>' +
+        '<div class="sl-meta"><span class="sl-badge ' + esc(it.edited ? 'edited' : it.basis) + '">' + esc(basisLabel(it)) + '</span>' + (it.portion ? '<span>' + esc(it.portion) + '</span>' : '') + (it.confidence && !it.unknown ? '<span>' + esc(it.confidence) + ' confidence</span>' : '') + rangeTxt + '</div>' +
         '<div class="sl-grid">' + field(i, 'grams', 'Grams', it.grams || '', 1) + field(i, 'kcal', 'kcal', it.kcal, 1) + field(i, 'p', 'Protein', it.p) + field(i, 'c', 'Carbs', it.c) + field(i, 'f', 'Fat', it.f) + field(i, 'fib', 'Fibre', it.fib) + '</div>' +
+        (it.needsCheck ? '<div class="sl-check" role="alert"><p>Liftly can’t pin this down from what you typed, so this is a rough estimate, not a measured value. Change the grams, ingredients or calories, or accept it as an estimate.</p><button type="button" class="button small" data-action="sl-accept" data-i="' + i + '">Accept estimate</button></div>' : '') +
         (it.mismatch ? '<p class="sl-warn">Calories and macros don’t quite add up. Check them.</p>' : '') +
+        ((it.questions || []).map(function (q) { return '<div class="sl-fatq"><p>' + esc(q.question) + '</p><div class="sl-opts">' + q.options.map(function (o) { return '<button type="button" class="chip" data-action="sl-fat" data-i="' + i + '" data-g="' + o.grams + '">' + esc(o.label) + '</button>'; }).join('') + '</div></div>'; }).join('')) +
         (it.assumptions.length ? '<ul class="sl-notes">' + it.assumptions.map(function (a) { return '<li>' + esc(a) + '</li>'; }).join('') + '</ul>' : '') +
-        (it.ingredients.length ? '<details class="sl-ings"><summary>Ingredients used (' + it.ingredients.length + ')</summary><ul>' + it.ingredients.map(function (g) { return '<li><span>' + esc(g.name) + (g.ref ? ' <i title="Matched Liftly’s ingredient table">✓</i>' : '') + '</span><b>' + Math.round(g.grams) + ' g</b></li>'; }).join('') + '</ul></details>' : '') +
+        (canFat ? '<label class="sl-fat"><span>Cooking oil / ghee <small>g in this portion</small></span><input type="number" inputmode="decimal" min="0" step="0.5" data-sl="fat" data-i="' + i + '" value="' + (fat ? Math.round(fat.grams * 10) / 10 : 0) + '"></label>' : '') +
+        (it.ingredients.length ? '<details class="sl-ings"><summary>Ingredients used (' + it.ingredients.length + ')</summary><ul>' + it.ingredients.map(function (g, j) { return '<li><span>' + esc(g.name) + (g.ref ? ' <i title="Matched Liftly’s ingredient table">✓</i>' : '') + '</span>' + (canFat ? '<label class="sl-ing-g"><input type="number" inputmode="decimal" min="0" step="0.5" data-sl="ing" data-i="' + i + '" data-j="' + j + '" value="' + Math.round(g.grams * 10) / 10 + '" aria-label="Grams of ' + esc(g.name) + '"> g</label>' : '<b>' + Math.round(g.grams) + ' g</b>') + '</li>'; }).join('') + '</ul></details>' : '') +
+        (recipeBtn ? '<div class="sl-item-actions">' + recipeBtn + '</div>' : '') +
         '</div>';
     }).join('');
     var qs = P.questions.map(function (q, qi) {
@@ -1776,25 +1951,50 @@
   function updateSlItemDom(i) {
     var it = ui.parse.items[i], box = $('[data-sl-item="' + i + '"]'); if (!it || !box) return;
     ['grams', 'kcal', 'p', 'c', 'f', 'fib'].forEach(function (k) { var inp = $('[data-sl="' + k + '"]', box); if (inp && document.activeElement !== inp) inp.value = it[k] == null ? '' : (k === 'grams' && !it[k] ? '' : it[k]); });
-    var b = $('.sl-badge', box); if (b) { b.textContent = basisLabel(it); b.className = 'sl-badge ' + it.basis; }
+    $$('[data-sl="ing"]', box).forEach(function (inp) { var g = it.ingredients[Number(inp.dataset.j)]; if (g && document.activeElement !== inp) inp.value = Math.round(g.grams * 10) / 10; });
+    var fi = it.ingredients.find(function (g) { return g.fat; }), fin = $('[data-sl="fat"]', box); if (fin && document.activeElement !== fin) fin.value = fi ? Math.round(fi.grams * 10) / 10 : 0;
+    var b = $('.sl-badge', box); if (b) { b.textContent = basisLabel(it); b.className = 'sl-badge ' + (it.edited ? 'edited' : it.basis); }
+    var rg = $('[data-sl-range]', box); if (rg) { if (it.range) rg.textContent = 'likely ' + it.range.low + '–' + it.range.high + ' kcal'; }
+    var chk = $('.sl-check', box); if (chk && !it.needsCheck) chk.remove();
     var tot = $('[data-sl-total]'); if (tot) tot.innerHTML = totalsHtml(parseTotals(ui.parse.items));
   }
+  function itemFromRecipeBacked(it) { return !!(it.recipe || it.basis === 'ingredient' || it.basis === 'ingredients'); }
   function onSlInput(t) {
     var i = Number(t.dataset.i), it = ui.parse.items[i], k = t.dataset.sl; if (!it) return;
     if (k === 'name') { it.name = t.value; return; }
     var v = t.value === '' ? null : num(t.value);
+    it.needsCheck = false; it.accepted = true;
+    if (k === 'ing') {
+      var g = it.ingredients[Number(t.dataset.j)]; if (!g) return; g.grams = v || 0;
+      var keep = it.grams; F.recompute(it); it.grams = Math.round(it.ingredients.filter(function (x) { return !x.fat; }).reduce(function (s2, x) { return s2 + num(x.grams); }, 0) + 0) || keep;
+      it.edited = true; if (it.range) it.range = F.rangeFor(it, null, { explicitGrams: true, fatGrams: 0 }); updateSlItemDom(i); return;
+    }
+    if (k === 'fat') { F.setFat(it, v || 0); it.edited = true; if (it.recipe == null) it.basis = it.basis === 'ai' ? 'ingredients' : it.basis; updateSlItemDom(i); return; }
     if (k === 'grams') {
-      if (v > 0 && it.base && it.base.grams > 0) R.scaleMealItem(it, v); else it.grams = v || 0;
+      if (v > 0 && itemFromRecipeBacked(it) && it.ingredients.length) { F.rescalePortion(it, v); it.edited = true; it.range = F.rangeFor(it, null, { explicitGrams: true }); }
+      else if (v > 0 && it.base && it.base.grams > 0) R.scaleMealItem(it, v); else it.grams = v || 0;
     } else {
-      it[k] = v; it.basis = 'edited'; if (k === 'kcal' && v > 0) it.unknown = false;
+      it[k] = v; it.basis = 'edited'; it.edited = true; if (k === 'kcal' && v > 0) it.unknown = false;
       it.base = { grams: it.grams, kcal: num(it.kcal), p: num(it.p), c: num(it.c), f: num(it.f), fib: it.fib == null ? null : num(it.fib) };
+      it.range = null;
     }
     updateSlItemDom(i);
+  }
+  function saveItemAsRecipe(i) {
+    var it = ui.parse.items[i]; if (!it || !it.ingredients.length) return;
+    var name = String(it.name || '').trim(); if (!name) { toast('Give it a name first.'); return; }
+    var r = F.saveRecipeVersion(research.recipes, it, { name: name }, new Date().toISOString());
+    research.recipes = r.recipes; var rec = research.recipes[r.id];
+    it.recipe = { id: r.id, source: 'yours', version: r.version, name: rec.name, variant: '' }; it.basis = 'my-recipe'; it.edited = false; it.needsCheck = false; it.accepted = true;
+    ui.recipesOpen = true; save(); renderFuel();
+    toast(r.created ? 'Saved “' + rec.name + '” as your recipe. Next time you log it, your version is used.' : '“' + rec.name + '” is now version ' + r.version + '. Your earlier version is kept in My recipes.');
   }
   function saveParsed() {
     var P = ui.parse;
     var bad = P.items.find(function (it) { return it.unknown && !(num(it.kcal) > 0); });
     if (bad) { toast('“' + bad.name + '” needs details first: answer the question, enter calories, or remove it.'); return; }
+    var unchecked = P.items.find(function (it) { return it.needsCheck; });
+    if (unchecked) { toast('“' + unchecked.name + '” is a rough estimate: change it or choose “Accept estimate” before saving.'); var ub = $('[data-sl-item="' + P.items.indexOf(unchecked) + '"]'); if (ub && ub.scrollIntoView) ub.scrollIntoView({ block: 'nearest' }); return; }
     var nameless = P.items.find(function (it) { return !String(it.name).trim(); });
     if (nameless) { toast('Give every item a name.'); return; }
     var big = P.items.find(function (it) { return num(it.kcal) > 6000 || num(it.p) > 400 || num(it.c) > 800 || num(it.f) > 400; });
@@ -1804,8 +2004,8 @@
       app.meals.push({
         name: String(it.name).trim(), amount: it.grams > 0 ? Math.round(it.grams) : 1, unit: it.grams > 0 ? 'g' : 'serving',
         kcal: Math.round(num(it.kcal)), p: round1(num(it.p)), c: round1(num(it.c)), f: round1(num(it.f)), fib: it.fib == null ? undefined : round1(num(it.fib)),
-        date: today(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : it.basis === 'edited' ? 'edited' : 'ai', at: stamp,
-        est: { basis: it.basis, confidence: it.confidence, portion: it.portion, input: it.input, assumptions: it.assumptions, ingredients: it.ingredients.map(function (g) { return { name: g.name, grams: Math.round(g.grams) }; }) }
+        date: today(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : (it.edited || it.basis === 'edited') ? 'edited' : (it.basis === 'my-recipe' || it.basis === 'recipe' || it.basis === 'ingredient') ? 'recipe' : 'ai', at: stamp,
+        est: { basis: it.basis, confidence: it.confidence, portion: it.portion, input: it.input, assumptions: it.assumptions, recipe: it.recipe || undefined, range: it.range || undefined, edited: it.edited || undefined, accepted: it.accepted && !it.recipe ? true : undefined, ingredients: it.ingredients.map(function (g) { return { name: g.name, grams: Math.round(g.grams) }; }) }
       });
     });
     var n = P.items.length, kc = Math.round(parseTotals(P.items).kcal), slot = slotLabel(P.slot);
@@ -1853,7 +2053,7 @@
   var CLOUD = !!window.LIFTLY_CLOUD;            // the standalone Liftly website (accounts via Supabase)
   var IN_CLAUDE = HOSTED && !CLOUD;             // the claude.ai-hosted page
   var ACCOUNT = CLOUD ? 'your Liftly account' : 'your claude.ai account';
-  var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, queue: Promise.resolve(), timer: 0, unsub: null };
+  var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, known: {}, queue: Promise.resolve(), timer: 0, unsub: null };
   function syncLabel() {
     return { local: 'Saved on this device', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Synced to your account', unavailable: CLOUD ? 'This device only · not signed in' : 'This device only · sign-in sync unavailable', error: 'Sync problem · saved on this device' }[sync.status] || '';
   }
@@ -1884,27 +2084,35 @@
     if (st !== 'error') sync.errorText = '';
     var slot = $('#acct-slot'); if (slot) slot.innerHTML = accountHtml(); var slotTop = $('#acct-slot-top'); if (slotTop) slotTop.innerHTML = accountHtml();
   }
+  var OBJECT_DOCS = ['recipes', 'foodDays', 'proposals'];
   function monthOf(k) { return /^\d{4}-\d{2}/.test(k || '') ? String(k).slice(0, 7) : 'undated'; }
   function chunkState() {
     var docs = {}, core = {}, lg = {};
-    Object.keys(app).forEach(function (k) { if (['meals', 'weights', 'activities'].indexOf(k) < 0) core[k] = app[k]; });
+    Object.keys(app).forEach(function (k) { if (['meals', 'weights', 'activities', 'readinessLog', 'targetLog'].indexOf(k) < 0) core[k] = app[k]; });
     Object.keys(logger).forEach(function (k) { if (k !== 'history') lg[k] = logger[k]; });
-    docs.core = core; docs.logger = lg; docs.research = research;
+    var rs = {}; Object.keys(research).forEach(function (k) { if (OBJECT_DOCS.indexOf(k) < 0) rs[k] = research[k]; });
+    docs.core = core; docs.logger = lg; docs.research = rs;
+    // Per-record documents: two devices editing different recipes or days merge cleanly.
+    docs.recipes = research.recipes || {}; docs.fooddays = research.foodDays || {}; docs.proposals = research.proposals || {};
     function chunk(prefix, list, dateOf) { list.forEach(function (x) { var id = prefix + '-' + monthOf(dateOf(x)); (docs[id] = docs[id] || []).push(x); }); }
     chunk('meals', app.meals, function (m) { return m.date; });
     chunk('weights', app.weights, function (w) { return R.dateKey(w.date); });
     chunk('acts', app.activities, function (a) { return a.date; });
     chunk('hist', logger.history, function (h) { return R.dateKey(h.date); });
+    chunk('ready', app.readinessLog || [], function (r) { return r.date; });
+    chunk('tlog', app.targetLog || [], function (t) { return R.dateKey(t.at) || t.date; });
     var out = {};
     Object.keys(docs).forEach(function (k) { out[k] = JSON.stringify(docs[k]); });
     return out;
   }
   function hasMeaningfulData() { return app.meals.length || app.weights.length || logger.history.length || app.build || app.activities.length || logger.workouts.some(function (w) { return w.source === 'custom'; }); }
   function applyRemote(docs) {
-    var core = {}, lg = {}, rs = {}, meals = [], weights = [], acts = [], hist = [];
+    var core = {}, lg = {}, rs = {}, meals = [], weights = [], acts = [], hist = [], ready = [], tlog = [], rec = {}, fd = {}, prop = {};
     Object.keys(docs).forEach(function (k) {
       var v; try { v = JSON.parse(docs[k]); } catch (_) { return; }
       if (k === 'core') core = v || {}; else if (k === 'logger') lg = v || {}; else if (k === 'research') rs = v || {};
+      else if (k === 'recipes') rec = v || {}; else if (k === 'fooddays') fd = v || {}; else if (k === 'proposals') prop = v || {};
+      else if (/^ready-/.test(k)) ready = ready.concat(v || []); else if (/^tlog-/.test(k)) tlog = tlog.concat(v || []);
       else if (/^meals-/.test(k)) meals = meals.concat(v || []); else if (/^weights-/.test(k)) weights = weights.concat(v || []);
       else if (/^acts-/.test(k)) acts = acts.concat(v || []); else if (/^hist-/.test(k)) hist = hist.concat(v || []);
     });
@@ -1912,9 +2120,11 @@
     weights.sort(function (a, b) { return (R.dateKey(a.date) || '').localeCompare(R.dateKey(b.date) || ''); });
     acts.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
     hist.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
-    app = Object.assign({ name: 'Athlete', goal: 'Build strength', days: 3, equipment: 'Full gym', logs: {}, readiness: 'Ready', build: null }, core, { meals: meals, weights: weights, activities: acts });
+    ready.sort(function (a, b) { return String(a.at || a.date).localeCompare(String(b.at || b.date)); });
+    tlog.sort(function (a, b) { return String(a.at).localeCompare(String(b.at)); });
+    app = Object.assign({ name: 'Athlete', goal: 'Build strength', days: 3, equipment: 'Full gym', logs: {}, readiness: 'Ready', build: null }, core, { meals: meals, weights: weights, activities: acts, readinessLog: ready, targetLog: tlog });
     logger = Object.assign({ workouts: [], sessions: {}, customExercises: [], restSeconds: 90 }, lg, { history: hist });
-    research = Object.assign({ confirmedFood: {} }, rs);
+    research = Object.assign({ confirmedFood: {} }, rs, { recipes: rec, foodDays: fd, proposals: prop });
     if (!research.confirmedFood) research.confirmedFood = {};
     if (!Array.isArray(logger.workouts)) logger.workouts = [];
     if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
@@ -1930,28 +2140,42 @@
   function pushNow() {
     clearTimeout(sync.timer); sync.timer = 0;
     if (!sync.ready || !sync.db) return Promise.resolve();
+    // After being offline or a failed write, read the account first and merge, so this device's edits never overwrite another device's.
+    if (sync.needPull && sync.onSnap) {
+      var colp = sync.db.collection(sync.base);
+      if (colp.get) return colp.get().then(function (snap) { sync.needPull = false; sync.onSnap(snap); }, function (err) { syncProblem(err); clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000); });
+    }
     var docs = chunkState(), col = sync.db.collection(sync.base), jobs = [];
     Object.keys(docs).forEach(function (k) {
       if (sync.lastSent[k] === docs[k]) return;
       sync.lastSent[k] = docs[k];
-      jobs.push(function () { return col.doc(k).set({ key: k, json: docs[k], at: Date.now() }); });
+      jobs.push(function () { return col.doc(k).set({ key: k, json: docs[k], at: Date.now() }).then(function () { sync.known[k] = docs[k]; }); });
     });
-    Object.keys(sync.lastSent).forEach(function (k) {
-      if (docs[k] == null) { delete sync.lastSent[k]; jobs.push(function () { return col.doc(k).delete(); }); }
-    });
-    if (!jobs.length) { setSyncStatus('synced'); return Promise.resolve(); }
+    var gone = Object.keys(sync.lastSent).filter(function (k) { return docs[k] == null; });
+    var held = false;
+    // Safety: never remove a large share of the account's records on a hunch. A deliberate restore sets allowMassDelete.
+    if (gone.length >= 3 && gone.length > Object.keys(sync.lastSent).length / 2 && !sync.allowMassDelete) {
+      sync.held = gone.length; held = true;
+      sync.errorText = 'Liftly held back deleting ' + gone.length + ' stored records from your account because that looks unintentional. Nothing was removed. If you meant to wipe your data, restore a safety copy or import a backup instead.';
+      gone = [];
+    }
+    sync.allowMassDelete = false;
+    gone.forEach(function (k) { delete sync.lastSent[k]; jobs.push(function () { return col.doc(k).delete().then(function () { delete sync.known[k]; }); }); });
+    if (!jobs.length) { if (held) setSyncStatus('error'); else setSyncStatus('synced'); return Promise.resolve(); }
     sync.queue = sync.queue.then(function () {
       return jobs.reduce(function (p, job) { return p.then(job); }, Promise.resolve());
-    }).then(function () { saveBase(); if (!sync.timer) setSyncStatus('synced'); }, function (err) {
-      console.warn('Liftly sync write failed', err);
-      Object.keys(docs).forEach(function (k) { if (sync.lastSent[k] === docs[k]) delete sync.lastSent[k]; });
+    }).then(function () { saveBase(); if (held) setSyncStatus('error'); else if (!sync.timer) setSyncStatus('synced'); }, function (err) {
+      console.warn('Liftly sync write failed', err); sync.needPull = true;
+      Object.keys(docs).forEach(function (k) { if (sync.lastSent[k] === docs[k] && sync.known[k] !== docs[k]) delete sync.lastSent[k]; });
+      saveBase();
       syncProblem(err);
       clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000);
     });
+    if (held) { var st = sync.status; sync.queue = sync.queue.then(function () { setSyncStatus('error'); }); }
     return sync.queue;
   }
   // Three-way merge per chunk: local (this device), remote (account), base (last version this device synced).
-  function isList(k) { return /^(meals|weights|acts|hist)-/.test(k); }
+  function isList(k) { return /^(meals|weights|acts|hist|ready|tlog)-/.test(k); }
   function countItems(str) { var m = {}; try { (JSON.parse(str || '[]') || []).forEach(function (x) { var j = JSON.stringify(x); m[j] = (m[j] || 0) + 1; }); } catch (_) {} return m; }
   function mergeList(L, Rm, B) {
     var l = countItems(L), r = countItems(Rm), b = countItems(B), out = [];
@@ -1962,6 +2186,9 @@
       for (var i = 0; i < n; i++) out.push(JSON.parse(j));
     });
     return JSON.stringify(out);
+  }
+  function mergeRecipesDoc(L, Rm, B) {
+    try { return JSON.stringify(F.mergeRecipes(JSON.parse(L) || {}, JSON.parse(Rm) || {}, B ? JSON.parse(B) || {} : {})); } catch (_) { return L; }
   }
   function mergeObject(L, Rm, B) {
     var l, r, b; try { l = JSON.parse(L); r = JSON.parse(Rm); b = JSON.parse(B); } catch (_) { return L; }
@@ -1975,6 +2202,16 @@
     });
     return JSON.stringify(out);
   }
+  // If a merge would drop most of the account's records at once, keep the account's copy instead.
+  function keepAgainstMassLoss(merged, remote) {
+    var gone = Object.keys(remote).filter(function (k) { return merged[k] == null; });
+    if (gone.length >= 3 && gone.length > Object.keys(remote).length / 2) {
+      gone.forEach(function (k) { merged[k] = remote[k]; });
+      sync.errorText = 'Liftly kept ' + gone.length + ' records in your account that this device’s copy was missing, because losing them looks unintentional. Nothing was removed.';
+      sync.heldMerge = true;
+    }
+    return merged;
+  }
   function mergeDocs(local, remote, base) {
     var out = {};
     Object.keys(Object.assign({}, local, remote, base)).forEach(function (k) {
@@ -1983,6 +2220,7 @@
       else if (base && L === B) v = Rm;            // only the account changed
       else if (base && Rm === B) v = L;            // only this device changed
       else if (isList(k)) v = mergeList(L, Rm, B); // both changed: combine entries
+      else if (k === 'recipes' && L != null && Rm != null) v = mergeRecipesDoc(L, Rm, B);
       else if (base && L != null && Rm != null && B != null) v = mergeObject(L, Rm, B); // both changed: field by field
       else v = base ? (L != null ? L : Rm) : (Rm != null ? Rm : L);
       if (v != null && !(isList(k) && v === '[]')) out[k] = v;
@@ -1990,7 +2228,7 @@
     return out;
   }
   function baseKey() { return 'liftly-sync-base:' + sync.base; }
-  function saveBase() { try { localStorage.setItem(baseKey(), JSON.stringify(sync.lastSent)); } catch (_) {} }
+  function saveBase() { try { localStorage.setItem(baseKey(), JSON.stringify(sync.known)); } catch (_) {} }
   function readBase() { try { return JSON.parse(localStorage.getItem(baseKey()) || 'null'); } catch (_) { return null; } }
   function sameDocs(a, b) { var ka = Object.keys(a), kb = Object.keys(b); return ka.length === kb.length && ka.every(function (k) { return a[k] === b[k]; }); }
   function startSync() {
@@ -2003,17 +2241,18 @@
       return user.id().then(function (id) {
         if (!id) throw new Error('No user id');
         sync.db = db; sync.base = 'data/users/' + id;
-        sync.unsub = db.collection(sync.base).onSnapshot(function (snap) {
+        var onSnap = function (snap) {
           if (snap.metadata && snap.metadata.fromCache && !snap.docs.length) return; // not known yet
           if (snap.metadata && snap.metadata.hasPendingWrites) return;               // echo of our own write
           var remote = {};
           snap.docs.forEach(function (d) { var v = d.data() || {}; var k = v.key || d.id; if (k && typeof v.json === 'string') remote[k] = v.json; });
           var first = !sync.ready;
           if (first) { settled = true; clearTimeout(fallback); if (CLOUD && !ui.inApp && !ui.landingChosen && !/^#(method|features|home)$/.test(location.hash)) setView('today', { replace: true }); }
-          var base = first ? readBase() : sync.lastSent;
+          var base = first ? readBase() : sync.known;
           if (!first && sameDocs(remote, sync.lastSent)) { if (!sync.timer) setSyncStatus('synced'); return; }
           var local = chunkState(), merged = mergeDocs(local, remote, base);
-          sync.lastSent = remote; sync.ready = true; saveBase();
+          merged = keepAgainstMassLoss(merged, remote);
+          sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.ready = true; saveBase();
           if (!sameDocs(merged, local)) {
             applyRemote(merged);
             var a = document.activeElement;
@@ -2021,18 +2260,127 @@
           }
           if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
           else setSyncStatus('synced');
+          if (sync.heldMerge) { sync.heldMerge = false; setSyncStatus('error'); }
           maybeOnboard();
-        }, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); syncProblem(err); });
+        };
+        sync.onSnap = onSnap;
+        sync.unsub = db.collection(sync.base).onSnapshot(onSnap, function (err) { console.warn('Liftly sync listen failed', err); settled = true; clearTimeout(fallback); syncProblem(err); });
       });
     }).catch(function (err) { console.warn('Liftly sync unavailable', err); settled = true; clearTimeout(fallback); setSyncStatus('unavailable'); });
   }
+  window.addEventListener('online', function () { if (sync.ready && (sync.needPull || sync.status === 'error')) schedulePush(); });
   // Send anything pending when the page is hidden or closed.
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sync.timer) pushNow(); });
   window.addEventListener('pagehide', function () { if (sync.timer) pushNow(); });
   document.addEventListener('focusout', function () { if (sync.pendingRender) setTimeout(function () { var a = document.activeElement; if (!(a && a.matches && a.matches('input, textarea, select'))) { sync.pendingRender = false; render(); } }, 50); });
 
   /* ---------- Backup export / import (moves data between the local app and the online one) ---------- */
-  function backupJson() { return JSON.stringify({ liftlyBackup: 1, exportedAt: new Date().toISOString(), app: app, logger: logger, research: research }); }
+  /* A backup is one JSON file with the data, counts of what is in it, and a checksum, so a damaged or half-written
+     copy is caught before anything is replaced. Version 1 files (no checksum) still import. */
+  function fnv(str) { var h = 0x811c9dc5; for (var i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return ('00000000' + h.toString(16)).slice(-8); }
+  function dataCounts(a, l, r) {
+    return { meals: (a.meals || []).length, weights: (a.weights || []).length, activities: (a.activities || []).length, workouts: (l.history || []).length, readiness: (a.readinessLog || []).length, targetChanges: (a.targetLog || []).length, recipes: Object.keys((r && r.recipes) || {}).length, foodDays: Object.keys((r && r.foodDays) || {}).length };
+  }
+  function makeBackup() {
+    var body = JSON.stringify({ app: app, logger: logger, research: research });
+    return { liftlyBackup: 2, exportedAt: new Date().toISOString(), counts: dataCounts(app, logger, research), checksum: fnv(body), app: app, logger: logger, research: research };
+  }
+  function backupJson() { return JSON.stringify(makeBackup()); }
+  // Returns { ok, error, counts } for a parsed backup object (version 1 or 2).
+  function validateBackup(data) {
+    if (!data || typeof data !== 'object' || (data.liftlyBackup !== 1 && data.liftlyBackup !== 2) || !data.app || typeof data.app !== 'object' || !data.logger || typeof data.logger !== 'object') return { ok: false, error: 'That file is not a Liftly backup.' };
+    ['meals', 'weights', 'activities'].forEach(function (k) { if (data.app[k] != null && !Array.isArray(data.app[k])) data.app[k] = null; });
+    if ((data.app.meals === null) || (data.app.weights === null) || (data.app.activities === null) || (data.logger.history != null && !Array.isArray(data.logger.history))) return { ok: false, error: 'This backup’s data is damaged (lists are not lists). Nothing was changed.' };
+    var counts = dataCounts(data.app, data.logger, data.research || {});
+    if (data.liftlyBackup === 2) {
+      var sum = fnv(JSON.stringify({ app: data.app, logger: data.logger, research: data.research }));
+      if (sum !== data.checksum) return { ok: false, error: 'This backup file was changed or damaged after it was saved (checksum mismatch). Nothing was changed.' };
+      var c0 = data.counts || {}, bad = Object.keys(counts).filter(function (k) { return c0[k] != null && c0[k] !== counts[k]; });
+      if (bad.length) return { ok: false, error: 'This backup’s counts do not match its contents (' + bad.join(', ') + '). Nothing was changed.' };
+    }
+    return { ok: true, counts: counts };
+  }
+
+  /* ---------- Safety copies: kept in this browser (IndexedDB) so any change of data can be rolled back ---------- */
+  var SAFE_DB = 'liftly-safety', SAFE_KEEP = 4;
+  function idb() {
+    return new Promise(function (resolve, reject) {
+      if (!window.indexedDB) return reject(new Error('no indexedDB'));
+      var r = indexedDB.open(SAFE_DB, 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('copies', { keyPath: 'id' }); };
+      r.onsuccess = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error || new Error('idb')); };
+    });
+  }
+  function idbDo(mode, fn) {
+    return idb().then(function (db) { return new Promise(function (resolve, reject) {
+      var tx = db.transaction('copies', mode), st = tx.objectStore('copies'), out = fn(st);
+      tx.oncomplete = function () { db.close(); resolve(out && out.result !== undefined ? out.result : undefined); };
+      tx.onerror = tx.onabort = function () { db.close(); reject(tx.error || new Error('idb tx')); };
+    }); });
+  }
+  // Save a copy, read it back and confirm it matches before reporting success.
+  function makeSafetyCopy(reason) {
+    var b = makeBackup(), json = JSON.stringify(b), id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+    var rec = { id: id, owner: ownerTag(), at: b.exportedAt, reason: reason, counts: b.counts, checksum: b.checksum, json: json };
+    return idbDo('readwrite', function (st) { st.put(rec); }).then(function () {
+      return idbDo('readonly', function (st) { return st.get(id); });
+    }).then(function (back) {
+      var v = back && back.json ? validateBackup(JSON.parse(back.json)) : { ok: false };
+      if (!v.ok) throw new Error('safety copy did not verify');
+      return pruneSafety().then(function () { return { id: id, at: rec.at, counts: rec.counts, reason: reason }; });
+    });
+  }
+  function listSafety() {
+    return idbDo('readonly', function (st) { return st.getAll(); }).then(function (all) {
+      return (all || []).filter(function (r) { return r.owner === ownerTag(); }).map(function (r) { return { id: r.id, at: r.at, reason: r.reason, counts: r.counts }; }).sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    });
+  }
+  function pruneSafety() {
+    return listSafety().then(function (list) { var drop = list.slice(SAFE_KEEP); if (!drop.length) return; return idbDo('readwrite', function (st) { drop.forEach(function (d) { st.delete(d.id); }); }); });
+  }
+  function fillSafetyList() {
+    var el = $('[data-safety-list]'); if (!el) return;
+    if (ui.safetyUnavailable) { el.innerHTML = '<p class="progress-note">This browser can’t keep safety copies (private window or storage blocked). Use Export backup to keep a copy.</p>'; return; }
+    listSafety().then(function (list) {
+      var host = $('[data-safety-list]'); if (!host) return;
+      host.innerHTML = list.length ? '<p class="progress-note"><b>Safety copies on this device</b> (only this account’s). Each was read back and checked when saved.</p>' + list.map(function (c) { return '<div class="safety-row"><span>' + esc(new Date(c.at).toLocaleString()) + ' · ' + esc(c.reason) + '<small>' + c.counts.meals + ' food · ' + c.counts.weights + ' weigh-ins · ' + c.counts.workouts + ' workouts · ' + c.counts.activities + ' activities</small></span><button type="button" class="button small ghost" data-action="restore-safety" data-id="' + esc(c.id) + '">Restore</button></div>'; }).join('') : '<p class="progress-note">No safety copy yet. Tap “Save safety copy” before big changes.</p>';
+    }, function () { ui.safetyUnavailable = true; });
+  }
+  function getSafety(id) { return idbDo('readonly', function (st) { return st.get(id); }).then(function (r) { return r && r.owner === ownerTag() ? r : null; }); }
+  // Which account's data this browser copy belongs to. Copies of one account are never offered to another.
+  function ownerTag() { try { return localStorage.getItem('liftly-owner') || 'guest'; } catch (_) { return 'guest'; } }
+  // On load: if there is data and no recent verified copy, take one (at most weekly).
+  function autoSafety() {
+    if (!hasMeaningfulData()) return;
+    listSafety().then(function (list) {
+      var recent = list.find(function (c) { return /^automatic/.test(c.reason) && Date.now() - Date.parse(c.at) < 7 * 864e5; });
+      if (recent) return;
+      var before = dataCounts(app, logger, research);
+      return makeSafetyCopy('automatic copy').then(function (c) {
+        research.safetyCheck = { at: c.at, ok: JSON.stringify(before) === JSON.stringify(c.counts) }; save();
+        if (ui.view === 'progress') renderProgress();
+      });
+    }).catch(function () { ui.safetyUnavailable = true; });
+  }
+  // Replace the data here with a verified backup object. The caller has already taken a safety copy of what is being replaced.
+  function applyBackup(data) {
+    var core = Object.assign({}, data.app, { meals: undefined, weights: undefined, activities: undefined, readinessLog: undefined, targetLog: undefined });
+    var rs = Object.assign({}, data.research || {}); var rec = rs.recipes || {}, fd = rs.foodDays || {}, prop = rs.proposals || {};
+    delete rs.recipes; delete rs.foodDays; delete rs.proposals;
+    applyRemote({ core: JSON.stringify(core), logger: JSON.stringify(Object.assign({}, data.logger, { history: undefined })), research: JSON.stringify(rs), recipes: JSON.stringify(rec), fooddays: JSON.stringify(fd), proposals: JSON.stringify(prop),
+      'meals-import': JSON.stringify(data.app.meals || []), 'weights-import': JSON.stringify(data.app.weights || []), 'acts-import': JSON.stringify(data.app.activities || []), 'hist-import': JSON.stringify(data.logger.history || []),
+      'ready-import': JSON.stringify(data.app.readinessLog || []), 'tlog-import': JSON.stringify(data.app.targetLog || []) });
+    migrateAfterLoad();
+    sync.allowMassDelete = true;
+    save(); if (sync.ready) pushNow(); render();
+  }
+  function migrateAfterLoad() {
+    if (!Array.isArray(app.readinessLog)) app.readinessLog = [];
+    if (!Array.isArray(app.targetLog)) app.targetLog = [];
+    ['recipes', 'foodDays', 'proposals'].forEach(function (k) { if (!research[k] || typeof research[k] !== 'object') research[k] = {}; });
+    Object.keys(research.confirmedFood || {}).forEach(function (d) { var c = research.confirmedFood[d]; if (c && !research.foodDays[d]) research.foodDays[d] = { state: 'complete', kcal: num(c.kcal), count: num(c.count), at: c.confirmedAt || '' }; });
+  }
   function exportBackup() {
     var json = backupJson(), name = 'liftly-backup-' + today() + '.json';
     if (!IN_CLAUDE) {
@@ -2045,16 +2393,30 @@
     var reader = new FileReader();
     reader.onload = function () {
       var data; try { data = JSON.parse(String(reader.result)); } catch (_) { toast('That file is not a Liftly backup.'); return; }
-      if (!data || data.liftlyBackup !== 1 || typeof data.app !== 'object' || typeof data.logger !== 'object') { toast('That file is not a Liftly backup.'); return; }
-      var n = { meals: (data.app.meals || []).length, w: (data.app.weights || []).length, h: (data.logger.history || []).length };
-      askConfirm('Replace the data here with this backup from ' + (fmtDate(R.dateKey(data.exportedAt)) || 'an earlier date') + '? It has ' + n.meals + ' food entries, ' + n.w + ' weigh-ins and ' + n.h + ' finished workouts. What is here now will be overwritten' + (sync.ready ? ' on every device signed in to this account.' : '.'), 'Replace with backup').then(function (ok) {
+      var v = validateBackup(data);
+      if (!v.ok) { toast(v.error); return; }
+      var n = v.counts;
+      askConfirm('Replace the data here with this backup from ' + (fmtDate(R.dateKey(data.exportedAt)) || 'an earlier date') + '? It has ' + n.meals + ' food entries, ' + n.weights + ' weigh-ins and ' + n.workouts + ' finished workouts. A safety copy of what is here now is saved first, so you can undo this' + (sync.ready ? '. The restore applies to every device signed in to this account.' : '.'), 'Replace with backup').then(function (ok) {
         if (!ok) return;
-        applyRemote({ core: JSON.stringify(Object.assign({}, data.app, { meals: undefined, weights: undefined, activities: undefined })), logger: JSON.stringify(Object.assign({}, data.logger, { history: undefined })), research: JSON.stringify(data.research || {}), 'meals-import': JSON.stringify(data.app.meals || []), 'weights-import': JSON.stringify(data.app.weights || []), 'acts-import': JSON.stringify(data.app.activities || []), 'hist-import': JSON.stringify(data.logger.history || []) });
-        save(); if (sync.ready) pushNow(); render();
-        toast('Backup restored.');
+        makeSafetyCopy('before importing a backup').then(function () {
+          applyBackup(data); toast('Backup restored. Your previous data is saved as a safety copy.');
+        }, function () {
+          askConfirm('Liftly could not save a safety copy of your current data in this browser, so this import could not be undone. Download a backup first (Export backup), then try again. Import anyway?', 'Import anyway').then(function (go) { if (go) { applyBackup(data); toast('Backup restored.'); } });
+        });
       });
     };
     reader.readAsText(file);
+  }
+  function restoreSafety(id) {
+    getSafety(id).then(function (rec) {
+      if (!rec) { toast('That safety copy is gone.'); return; }
+      var data = JSON.parse(rec.json), v = validateBackup(data);
+      if (!v.ok) { toast(v.error); return; }
+      askConfirm('Restore the safety copy from ' + new Date(rec.at).toLocaleString() + ' (' + v.counts.meals + ' food entries, ' + v.counts.workouts + ' workouts)? What is here now is saved as a new safety copy first.', 'Restore').then(function (ok) {
+        if (!ok) return;
+        makeSafetyCopy('before restoring a safety copy').then(function () { applyBackup(data); toast('Safety copy restored.'); render(); }, function () { toast('Could not save a copy of the current data, so nothing was restored.'); });
+      });
+    });
   }
 
   /* ---------- Coach ---------- */
@@ -2066,7 +2428,7 @@
   }
   function insights() {
     var out = [], t = targets(), intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
-    var days = app.meals.filter(function (m) { return m.date >= from && m.date <= to; });
+    var days = app.meals.filter(function (m) { return m.date >= from && m.date <= to && dayState(m.date).state !== 'incomplete'; });
     var byDay = {}; days.forEach(function (m) { byDay[m.date] = byDay[m.date] || { p: 0, kcal: 0 }; byDay[m.date].p += num(m.p); byDay[m.date].kcal += num(m.kcal); });
     var dk = Object.keys(byDay);
     if (!app.build) out.push({ level: 'todo', text: 'Save a Build setup so targets and the split are personal.' });
@@ -2110,9 +2472,9 @@
       'Date: ' + today() + ' (' + weekdayName() + ')',
       'Profile: ' + (R.buildValid(b) ? b.sex + ', ' + b.age + ' y, ' + b.height + ' cm, goal ' + b.goal + ' (' + (b.pace || 'balanced') + '), target weight ' + (b.targetWeight || 'none') + (b.eventEnabled && b.eventDate ? ' by ' + b.eventDate : '') + ', ' + b.days + ' days x ' + b.sessionLength + ' min, ' + b.equipment + ', experience ' + (b.experience || 'unknown') + ', protein preference ' + (b.protein || 'moderate') : 'no Build setup saved'),
       'Targets (' + t.source + '): ' + t.calories + ' kcal, protein ' + t.protein + ' g, carbs ' + t.carbs + ' g, fat ' + t.fat + ' g. Calorie floor in app: ' + (b.sex === 'female' ? 1200 : 1500) + ' kcal.',
-      'Maintenance: formula ' + (eb.formula || 'n/a') + ' kcal; measured from log ' + (eb.measured || 'not yet (' + eb.learning.confirmedCount + '/14 confirmed food days, ' + eb.learning.weighIns + '/14 weigh-in days)'),
+      'Maintenance: formula ' + (eb.formula || 'n/a') + ' kcal; measured from log ' + (eb.measured || 'not yet (' + eb.learning.confirmedCount + '/14 Complete food days, ' + eb.learning.weighIns + '/14 weigh-in days)'),
       'Latest weight: ' + (lw ? num(lw.kg).toFixed(1) + ' kg' : 'none') + '. Weigh-ins last 28 days: ' + (w28.join(', ') || 'none'),
-      'Food last 14 days (kcal/protein g): ' + (Object.keys(intake).sort().map(function (k) { return k + ' ' + Math.round(intake[k].kcal) + '/' + Math.round(intake[k].p); }).join(', ') || 'none logged'),
+      'Food last 14 days (kcal/protein g; state = what the person confirmed, Unknown means not confirmed so do not assume it is complete): ' + (Object.keys(intake).sort().map(function (k) { return k + ' ' + Math.round(intake[k].kcal) + '/' + Math.round(intake[k].p) + ' ' + dayState(k).state; }).join(', ') || 'none logged'),
       'Training block: ' + R.blockInfo(app.goal, research.blockStart).type + ' week ' + R.blockInfo(app.goal, research.blockStart).week + ' of 4. Readiness today: ' + app.readiness + '.',
       'Split: ' + (logger.workouts.map(function (w) { return (w.day || 'any day') + ' ' + w.name + ' [' + w.exercises.map(function (e) { return e.name + ' ' + e.sets + 'x' + e.reps; }).join(', ') + ']'; }).join(' | ') || 'none'),
       'Working sets per muscle, last 7 days: ' + (JSON.stringify(weeklyMuscleSets()) || '{}'),
@@ -2267,7 +2629,7 @@
     var act = el.dataset.action, w = activeWorkout(), s = w ? session(w) : null, eid = el.dataset.eid;
     var exIdx = w && eid ? w.exercises.findIndex(function (x) { return x.id === eid; }) : -1;
     switch (act) {
-      case 'readiness': app.readiness = el.dataset.value; save(); render(); break;
+      case 'readiness': setReadiness(el.dataset.value); break;
       case 'open-workout': logger.activeId = el.dataset.id; save(); setView('training'); scrollToApp(); break;
       case 'new-workout': openWorkoutModal(); break;
       case 'look': {
@@ -2310,7 +2672,17 @@
       case 'food-pick': { var fd = foods[Number(el.dataset.index)], fm = foodForm(); if (!fd || !fm) break; if (ui.food.editIndex != null) { resetFoodForm(); renderFuel(); fm = foodForm(); } ui.food.override = false; delete fm.dataset.aiEstimate; fm.elements.name.value = fd.name; fm.elements.amount.value = fd.defaultAmount || 100; fm.elements.unit.value = fd.defaultUnit || 'g'; updateFoodEstimate(); fm.scrollIntoView({ block: 'center', behavior: 'smooth' }); fm.elements.amount.focus({ preventScroll: true }); fm.elements.amount.select(); break; }
       case 'food-reset': { var fr = foodForm(); if (!fr) break; ui.food.override = false; delete fr.dataset.aiEstimate; updateFoodEstimate(); break; }
       case 'preset': addPreset(el.dataset.preset); break;
-      case 'confirm-food': { var tm = todayMeals(); research.confirmedFood[today()] = { kcal: mealTotals(tm).kcal, count: tm.length, confirmedAt: new Date().toISOString() }; save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
+      case 'confirm-food': { var tm = todayMeals(); if (!tm.length) break; setDayState(today(), 'complete'); save(); renderFuel(); toast('Today’s food log is confirmed for calibration.'); break; }
+      case 'day-state': { var dk = el.dataset.day, ds = el.dataset.state; if (ds === 'complete' && !dayActual(dk).count) break; setDayState(dk, ds); save(); render(); toast(fmtDate(dk) + ': ' + (ds === 'complete' ? 'Complete' : ds === 'incomplete' ? 'Incomplete (kept out of calibration)' : 'Unknown') + '.'); break; }
+      case 'prop-accept': { var pa = research.proposals[el.dataset.id]; if (pa && pa.status === 'pending') { applyTargets(pa.id, pa.to, 'accepted'); save(); render(); toast('Targets updated to ' + pa.to.calories.toLocaleString() + ' kcal. You can see the change in Target history.'); } break; }
+      case 'prop-edit': ui.propEdit = el.dataset.id; renderFuel(); break;
+      case 'prop-edit-cancel': ui.propEdit = null; renderFuel(); break;
+      case 'prop-decline': { var pd = research.proposals[el.dataset.id]; if (pd && pd.status === 'pending') { pd.status = 'declined'; pd.decidedAt = new Date().toISOString(); targetLogAdd(pd.kind, 'declined', approvedTargets(), approvedTargets(), 'You declined a proposed change to ' + pd.to.calories + ' kcal.'); save(); renderFuel(); toast('Declined. Your targets stay as they are.'); } break; }
+      case 'recipe-archive': { var ra = research.recipes[el.dataset.id]; if (ra) { ra.archived = !ra.archived; ra.updatedAt = new Date().toISOString(); ui.recipesOpen = true; save(); renderFuel(); } break; }
+      case 'recipe-restore': { var rr = F.restoreVersion(research.recipes, el.dataset.id, Number(el.dataset.v), new Date().toISOString()); if (rr.ok) { research.recipes = rr.recipes; ui.recipesOpen = true; save(); renderFuel(); toast('Restored as version ' + rr.version + '. Nothing was deleted.'); } break; }
+      case 'sl-accept': { var ai0 = ui.parse.items[Number(el.dataset.i)]; if (ai0) { ai0.needsCheck = false; ai0.accepted = true; renderFuel(); } break; }
+      case 'sl-fat': { var fi = ui.parse.items[Number(el.dataset.i)]; if (fi) { F.setFat(fi, Number(el.dataset.g)); renderFuel(); } break; }
+      case 'sl-saverecipe': { saveItemAsRecipe(Number(el.dataset.i)); break; }
       case 'remove-weight': { var wi = Number(el.dataset.index), wt = app.weights[wi]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = app.weights.indexOf(wt); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
       case 'coach-ask': askCoach(el.dataset.q); break;
       case 'sl-remove': ui.parse.items.splice(Number(el.dataset.i), 1); if (!ui.parse.items.length && !ui.parse.questions.length) ui.parse = Object.assign(blankParse(), { text: ui.parse.text, slot: ui.parse.slot }); renderFuel(); break;
@@ -2326,6 +2698,8 @@
       case 'coach-clear': askConfirm('Clear the coach conversation?', 'Clear').then(function (ok) { if (ok) { app.coachChat = []; save(); renderCoach(); } }); break;
       case 'claude-food': { var cf = foodForm(); if (cf) claudeFoodEstimate(cf); break; }
       case 'export-data': exportBackup(); break;
+      case 'make-safety': makeSafetyCopy('saved by you').then(function () { toast('Safety copy saved and checked.'); fillSafetyList(); }, function () { toast('Could not save a safety copy in this browser. Use Export backup.'); }); break;
+      case 'restore-safety': restoreSafety(el.dataset.id); break;
       case 'open-signin': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signin'); break;
       case 'open-signup': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signup'); break;
       case 'sync-info': askConfirm(sync.status === 'error' ? (sync.errorText || 'Liftly couldn’t sync.') + ' Try again now?' : syncLabel(), sync.status === 'error' ? 'Try again' : 'OK').then(function (ok) { if (ok && sync.status === 'error') { if (sync.ready) pushNow(); else location.reload(); } }); break;
@@ -2410,6 +2784,14 @@
     if (form.id === 'build-form') { e.preventDefault(); saveBuild(form); return; }
     if (form.id === 'fix-custom-food') { e.preventDefault(); saveFood(form); return; }
     if (form.id === 'workout-form') { e.preventDefault(); createWorkout(form); return; }
+    if (form.dataset.form === 'prop-edit') {
+      e.preventDefault(); var pe = research.proposals[form.dataset.id], a0 = approvedTargets(); if (!pe || !a0) return;
+      var kc = Math.round(num(form.elements.calories.value) / 25) * 25, fl = app.build.sex === 'female' ? 1200 : 1500;
+      if (!(kc >= fl && kc <= 6000)) { toast('Calories should be between ' + fl.toLocaleString() + ' and 6,000.'); return; }
+      var mac = macrosForCalories(app.build, kc, a0); mac.protein = Math.round(num(form.elements.protein.value)) || a0.protein;
+      mac.carbs = Math.max(0, Math.round((kc - mac.protein * 4 - mac.fat * 9) / 4));
+      applyTargets(pe.id, Object.assign({}, pe.to, mac), 'edited'); ui.propEdit = null; save(); render(); toast('Targets set to your numbers: ' + kc.toLocaleString() + ' kcal.'); return;
+    }
     if (form.dataset.form === 'smart-food') {
       e.preventDefault();
       var txt = String(form.elements.text.value || '');
@@ -2440,13 +2822,11 @@
       if (tr.error) { toast(tr.error); return; }
       app.treadmill = { kmh: num(fd.get('kmh')), incline: num(fd.get('incline')), minutes: num(fd.get('minutes')), mode: String(fd.get('mode') || 'auto') };
       app.activities.push({ kind: 'cardio', value: Math.round(num(fd.get('minutes'))), kcal: tr.kcal, netKcal: tr.netKcal, note: 'treadmill · ' + num(fd.get('kmh')) + ' km/h · ' + num(fd.get('incline')) + '%', date: today() });
-      app.activities = app.activities.slice(-500);
       save(); render(); toast('Logged ' + Math.round(num(fd.get('minutes'))) + ' min treadmill · ' + tr.kcal + ' kcal.');
     } else if (kind === 'activity') {
       var v = num(fd.get('value')), k = String(fd.get('kind') || 'steps');
       if (!(v > 0 && v < 200001) || (k === 'cardio' && v > 1440)) { toast('Enter a realistic amount.'); return; }
       app.activities.push({ kind: k === 'cardio' ? 'cardio' : 'steps', value: Math.round(v), date: today() });
-      app.activities = app.activities.slice(-500);
       save(); render(); toast('Activity logged.');
     } else if (kind === 'coach') {
       var q = String(fd.get('q') || '').trim(); if (q) askCoach(q);
@@ -2517,6 +2897,9 @@
   if (startView) setView(startView, { replace: true }); else setView('today', { stay: true });
   window.LiftlyApp = { refreshAccount: function () { refreshAccount(); }, version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
   startSync();
+  setTimeout(autoSafety, 4000);
+  // Test harness only: present when the fake Supabase used by the automated tests is loaded.
+  if (window.LIFTLY_CLOUD_TEST) window.__liftlyTest = { app: function () { return app; }, logger: function () { return logger; }, research: function () { return research; }, save: save, pushNow: pushNow, sync: sync, makeBackup: makeBackup, validateBackup: validateBackup };
 
   window.LiftlyToast = toast;
   if (!IN_CLAUDE && 'serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {

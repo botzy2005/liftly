@@ -1,0 +1,1381 @@
+{
+ "note": "Reference values are computed from Liftly's own ingredient table for a typical home recipe. They are a common yardstick for comparing models, not laboratory measurements. Cases marked ambiguous leave oil, recipe or portion open on purpose.",
+ "cases": [
+  {
+   "id": "c01",
+   "text": "2 chapati and 1 bowl dal",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "chapati",
+      "roti",
+      "phulka"
+     ],
+     "grams": 80,
+     "ings": [
+      [
+       "whole wheat flour (atta)",
+       60
+      ],
+      [
+       "vegetable oil",
+       4
+      ]
+     ]
+    },
+    {
+     "names": [
+      "dal",
+      "pappu",
+      "toor dal"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       150.0
+      ],
+      [
+       "tomato",
+       30.0
+      ],
+      [
+       "onion",
+       15.0
+      ],
+      [
+       "vegetable oil",
+       5.0
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c02",
+   "text": "1 plate curd rice",
+   "tags": [
+    "common",
+    "regional"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "curd rice",
+      "perugu annam",
+      "thayir sadam"
+     ],
+     "grams": 250,
+     "ings": [
+      [
+       "rice, cooked",
+       150
+      ],
+      [
+       "curd (yogurt), whole milk",
+       100
+      ],
+      [
+       "vegetable oil",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c03",
+   "text": "2 idli with 1 bowl sambar",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "idli"
+     ],
+     "grams": 80,
+     "ings": [
+      [
+       "rice, raw",
+       28
+      ],
+      [
+       "urad dal, raw",
+       10
+      ]
+     ]
+    },
+    {
+     "names": [
+      "sambar"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       60
+      ],
+      [
+       "mixed vegetables",
+       70
+      ],
+      [
+       "tomato",
+       25
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "tamarind",
+       4
+      ],
+      [
+       "vegetable oil",
+       5
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c04",
+   "text": "1 masala dosa",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "masala dosa",
+      "dosa"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "rice, raw",
+       25
+      ],
+      [
+       "urad dal, raw",
+       8
+      ],
+      [
+       "potato",
+       80
+      ],
+      [
+       "onion",
+       20
+      ],
+      [
+       "vegetable oil",
+       9
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c05",
+   "text": "2 pesarattu",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "pesarattu",
+      "pesara",
+      "green gram dosa",
+      "moong dosa"
+     ],
+     "grams": 180,
+     "ings": [
+      [
+       "moong dal, raw",
+       60
+      ],
+      [
+       "rice, raw",
+       10
+      ],
+      [
+       "onion",
+       20
+      ],
+      [
+       "vegetable oil",
+       10
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c06",
+   "text": "1 serving yennekatrikai",
+   "tags": [
+    "regional",
+    "telugu",
+    "kannada"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "yennekatrikai",
+      "stuffed brinjal",
+      "gutti vankaya",
+      "brinjal"
+     ],
+     "grams": 150,
+     "ings": [
+      [
+       "brinjal",
+       110
+      ],
+      [
+       "peanuts",
+       12
+      ],
+      [
+       "sesame seeds",
+       4
+      ],
+      [
+       "coconut, fresh grated",
+       8
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "tamarind",
+       3
+      ],
+      [
+       "vegetable oil",
+       15
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c07",
+   "text": "gutti vankaya kura with 2 rotte",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "gutti vankaya",
+      "stuffed brinjal",
+      "brinjal"
+     ],
+     "grams": 150,
+     "ings": [
+      [
+       "brinjal",
+       110
+      ],
+      [
+       "peanuts",
+       12
+      ],
+      [
+       "sesame seeds",
+       4
+      ],
+      [
+       "coconut, fresh grated",
+       8
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "tamarind",
+       3
+      ],
+      [
+       "vegetable oil",
+       15
+      ]
+     ]
+    },
+    {
+     "names": [
+      "chapati",
+      "roti",
+      "phulka"
+     ],
+     "grams": 80,
+     "ings": [
+      [
+       "whole wheat flour (atta)",
+       60
+      ],
+      [
+       "vegetable oil",
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c08",
+   "text": "1 bowl perugu annam",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "curd rice",
+      "perugu annam",
+      "curd"
+     ],
+     "grams": 250,
+     "ings": [
+      [
+       "rice, cooked",
+       150
+      ],
+      [
+       "curd (yogurt), whole milk",
+       100
+      ],
+      [
+       "vegetable oil",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c09",
+   "text": "1 katori kodi kura and 1 cup annam",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "chicken curry",
+      "kodi kura",
+      "chicken"
+     ],
+     "grams": 170,
+     "ings": [
+      [
+       "chicken breast, raw",
+       110
+      ],
+      [
+       "onion",
+       43
+      ],
+      [
+       "tomato",
+       34
+      ],
+      [
+       "vegetable oil",
+       10
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 160,
+     "ings": [
+      [
+       "rice, cooked",
+       160
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c10",
+   "text": "1 bowl palakura pappu with 1 cup rice",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "palakura pappu",
+      "spinach dal",
+      "palak dal",
+      "dal"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       120
+      ],
+      [
+       "spinach",
+       70
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "tomato",
+       15
+      ],
+      [
+       "vegetable oil",
+       5
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 160,
+     "ings": [
+      [
+       "rice, cooked",
+       160
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c11",
+   "text": "gongura pappu annam",
+   "tags": [
+    "regional",
+    "telugu"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "gongura pappu",
+      "gongura dal",
+      "dal"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       120
+      ],
+      [
+       "sorrel leaves (gongura)",
+       60
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "vegetable oil",
+       6
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 180,
+     "ings": [
+      [
+       "rice, cooked",
+       180
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c12",
+   "text": "1 ragi mudde and 1 bowl soppu saaru",
+   "tags": [
+    "regional",
+    "kannada"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "ragi mudde",
+      "ragi ball",
+      "mudde"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "ragi flour",
+       60
+      ]
+     ]
+    },
+    {
+     "names": [
+      "soppu saaru",
+      "saaru",
+      "greens dal"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       40
+      ],
+      [
+       "spinach",
+       40
+      ],
+      [
+       "tomato",
+       20
+      ],
+      [
+       "vegetable oil",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c13",
+   "text": "1 plate bisi bele bath",
+   "tags": [
+    "regional",
+    "kannada"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "bisi bele bath",
+      "bisibelebath"
+     ],
+     "grams": 300,
+     "ings": [
+      [
+       "rice, cooked",
+       120
+      ],
+      [
+       "toor dal, cooked",
+       60
+      ],
+      [
+       "mixed vegetables",
+       60
+      ],
+      [
+       "ghee",
+       10
+      ],
+      [
+       "onion",
+       20
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c14",
+   "text": "1 bowl thayir sadam",
+   "tags": [
+    "regional",
+    "tamil"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "curd rice",
+      "thayir sadam",
+      "thayir"
+     ],
+     "grams": 250,
+     "ings": [
+      [
+       "rice, cooked",
+       150
+      ],
+      [
+       "curd (yogurt), whole milk",
+       100
+      ],
+      [
+       "vegetable oil",
+       3
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c15",
+   "text": "2 egg omelette and 1 cup chai",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "omelette",
+      "omelet",
+      "egg"
+     ],
+     "grams": 110,
+     "ings": [
+      [
+       "egg, whole",
+       100
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "vegetable oil",
+       5
+      ]
+     ]
+    },
+    {
+     "names": [
+      "chai",
+      "tea"
+     ],
+     "grams": 150,
+     "ings": [
+      [
+       "milk, toned",
+       100
+      ],
+      [
+       "sugar",
+       6
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c16",
+   "text": "egg curry with 2 eggs and 2 chapati",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "egg curry",
+      "egg masala",
+      "guddu kura"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "egg, whole",
+       100
+      ],
+      [
+       "onion",
+       50
+      ],
+      [
+       "tomato",
+       40
+      ],
+      [
+       "vegetable oil",
+       10
+      ]
+     ]
+    },
+    {
+     "names": [
+      "chapati",
+      "roti",
+      "phulka"
+     ],
+     "grams": 80,
+     "ings": [
+      [
+       "whole wheat flour (atta)",
+       60
+      ],
+      [
+       "vegetable oil",
+       4
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c17",
+   "text": "1 bowl paneer butter masala with 2 phulka",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "paneer butter masala",
+      "paneer makhani",
+      "paneer"
+     ],
+     "grams": 180,
+     "ings": [
+      [
+       "paneer",
+       80
+      ],
+      [
+       "onion",
+       30
+      ],
+      [
+       "tomato",
+       60
+      ],
+      [
+       "cashews",
+       12
+      ],
+      [
+       "butter",
+       12
+      ],
+      [
+       "vegetable oil",
+       6
+      ]
+     ]
+    },
+    {
+     "names": [
+      "phulka",
+      "chapati",
+      "roti"
+     ],
+     "grams": 60,
+     "ings": [
+      [
+       "whole wheat flour (atta)",
+       45
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c18",
+   "text": "1 cup soya chunks curry with 1 cup rice",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "soya chunks curry",
+      "soya curry",
+      "soya"
+     ],
+     "grams": 180,
+     "ings": [
+      [
+       "soya chunks, dry",
+       40
+      ],
+      [
+       "onion",
+       40
+      ],
+      [
+       "tomato",
+       40
+      ],
+      [
+       "vegetable oil",
+       10
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 160,
+     "ings": [
+      [
+       "rice, cooked",
+       160
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c19",
+   "text": "1 bowl chicken curry and 1 cup rice",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "chicken curry"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "chicken breast, raw",
+       130
+      ],
+      [
+       "onion",
+       50
+      ],
+      [
+       "tomato",
+       40
+      ],
+      [
+       "vegetable oil",
+       12
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 160,
+     "ings": [
+      [
+       "rice, cooked",
+       160
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c20",
+   "text": "1 plate rajma chawal",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "rajma",
+      "rajma chawal"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "kidney beans, cooked",
+       130
+      ],
+      [
+       "onion",
+       30
+      ],
+      [
+       "tomato",
+       30
+      ],
+      [
+       "vegetable oil",
+       8
+      ]
+     ]
+    },
+    {
+     "names": [
+      "rice",
+      "annam",
+      "sadam"
+     ],
+     "grams": 150,
+     "ings": [
+      [
+       "rice, cooked",
+       150
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c21",
+   "text": "1 plate poha",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "poha"
+     ],
+     "grams": 180,
+     "ings": [
+      [
+       "flattened rice (poha), dry",
+       50
+      ],
+      [
+       "onion",
+       20
+      ],
+      [
+       "peanuts",
+       8
+      ],
+      [
+       "vegetable oil",
+       6
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c22",
+   "text": "1 bowl upma",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "upma"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "semolina (rava)",
+       50
+      ],
+      [
+       "onion",
+       20
+      ],
+      [
+       "mixed vegetables",
+       20
+      ],
+      [
+       "vegetable oil",
+       8
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c23",
+   "text": "1 plate lemon rice with 1 boiled egg",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "lemon rice",
+      "chitrannam"
+     ],
+     "grams": 220,
+     "ings": [
+      [
+       "rice, cooked",
+       180
+      ],
+      [
+       "peanuts",
+       8
+      ],
+      [
+       "vegetable oil",
+       8
+      ]
+     ]
+    },
+    {
+     "names": [
+      "egg",
+      "boiled egg"
+     ],
+     "grams": 50,
+     "ings": [
+      [
+       "egg, whole",
+       50
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c24",
+   "text": "2 cups tea with sugar",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "tea",
+      "chai"
+     ],
+     "grams": 300,
+     "ings": [
+      [
+       "milk, toned",
+       200
+      ],
+      [
+       "sugar",
+       12
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c25",
+   "text": "half cup dal, 1 chapati and sabzi",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "dal",
+      "pappu",
+      "toor dal"
+     ],
+     "grams": 100,
+     "ings": [
+      [
+       "toor dal, cooked",
+       75.0
+      ],
+      [
+       "tomato",
+       15.0
+      ],
+      [
+       "onion",
+       7.5
+      ],
+      [
+       "vegetable oil",
+       2.5
+      ]
+     ]
+    },
+    {
+     "names": [
+      "chapati",
+      "roti",
+      "phulka"
+     ],
+     "grams": 40,
+     "ings": [
+      [
+       "whole wheat flour (atta)",
+       30
+      ],
+      [
+       "vegetable oil",
+       2
+      ]
+     ]
+    },
+    {
+     "names": [
+      "sabzi",
+      "vegetable",
+      "curry"
+     ],
+     "grams": 120,
+     "ings": [
+      [
+       "mixed vegetables",
+       100
+      ],
+      [
+       "vegetable oil",
+       7
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c26",
+   "text": "3 idli",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "idli"
+     ],
+     "grams": 120,
+     "ings": [
+      [
+       "rice, raw",
+       42
+      ],
+      [
+       "urad dal, raw",
+       15
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c27",
+   "text": "250 g cooked rice and 200 g chicken curry",
+   "tags": [
+    "grams"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "rice"
+     ],
+     "grams": 250,
+     "ings": [
+      [
+       "rice, cooked",
+       250
+      ]
+     ]
+    },
+    {
+     "names": [
+      "chicken curry"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "chicken breast, raw",
+       130
+      ],
+      [
+       "onion",
+       50
+      ],
+      [
+       "tomato",
+       40
+      ],
+      [
+       "vegetable oil",
+       12
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c28",
+   "text": "homemade fried rice 1 plate",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "fried rice"
+     ],
+     "grams": 300,
+     "ings": [
+      [
+       "rice, cooked",
+       230
+      ],
+      [
+       "mixed vegetables",
+       40
+      ],
+      [
+       "egg, whole",
+       25
+      ],
+      [
+       "vegetable oil",
+       14
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c29",
+   "text": "1 bowl dal fry with extra ghee",
+   "tags": [
+    "common"
+   ],
+   "ambiguous": false,
+   "items": [
+    {
+     "names": [
+      "dal fry",
+      "dal",
+      "pappu"
+     ],
+     "grams": 200,
+     "ings": [
+      [
+       "toor dal, cooked",
+       150
+      ],
+      [
+       "tomato",
+       30
+      ],
+      [
+       "onion",
+       15
+      ],
+      [
+       "ghee",
+       15
+      ]
+     ]
+    }
+   ]
+  },
+  {
+   "id": "c30",
+   "text": "1 katori beans poriyal and 1 bowl sambar rice",
+   "tags": [
+    "regional",
+    "tamil"
+   ],
+   "ambiguous": true,
+   "items": [
+    {
+     "names": [
+      "poriyal",
+      "beans poriyal",
+      "palya",
+      "beans"
+     ],
+     "grams": 110,
+     "ings": [
+      [
+       "mixed vegetables",
+       100
+      ],
+      [
+       "coconut, fresh grated",
+       8
+      ],
+      [
+       "vegetable oil",
+       7
+      ]
+     ]
+    },
+    {
+     "names": [
+      "sambar rice",
+      "sambar sadam",
+      "sambar"
+     ],
+     "grams": 300,
+     "ings": [
+      [
+       "rice, cooked",
+       150
+      ],
+      [
+       "toor dal, cooked",
+       50
+      ],
+      [
+       "mixed vegetables",
+       60
+      ],
+      [
+       "vegetable oil",
+       5
+      ]
+     ]
+    }
+   ]
+  }
+ ]
+}

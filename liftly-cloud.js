@@ -149,6 +149,7 @@
               delete: function () { return track(client.from('liftly_docs').delete().eq('user_id', uid).eq('key', key)); }
             };
           },
+          get: function () { return fetchAll().then(function (rows) { return snapshot(rows); }); },
           onSnapshot: function (next, error) {
             var l = { next: next, error: error }; listeners.push(l);
             start(); emitFresh();

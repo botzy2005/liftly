@@ -1,0 +1,140 @@
+#!/usr/bin/env node
+// Liftly food-AI benchmark. Compares models on representative Indian meal entries, using the same prompt the app sends
+// (LiftlyResearch.mealPrompt) and the same post-processing (LiftlyResearch.normalizeMealParse recomputes calories from
+// ingredient-level reference data). It makes real API calls, so it needs ANTHROPIC_API_KEY and/or GEMINI_API_KEY in the
+// environment (GitHub: Settings -> Secrets). Nothing is written anywhere except ./benchmark-out.
+//
+//   node benchmark/food-ai-benchmark.mjs                     all models whose key is present
+//   node benchmark/food-ai-benchmark.mjs --models claude-haiku-5-5,gemini-3.5-flash-lite --repeat 3
+//   node benchmark/food-ai-benchmark.mjs --mock               scoring pipeline check with fake providers (no network, NOT a result)
+//
+// The reference answers are computed from Liftly's ingredient table for a typical home recipe. They are a shared yardstick,
+// not laboratory values, so read the scores as "which model agrees best with a sensible reference", not as absolute truth.
+import fs from 'node:fs'; import path from 'node:path'; import vm from 'node:vm'; import { fileURLToPath } from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url)), root = path.join(here, '..');
+const args = process.argv.slice(2), flag = (n) => args.includes('--' + n), opt = (n, d) => { const i = args.indexOf('--' + n); return i >= 0 ? args[i + 1] : d; };
+
+// Prices in USD per 1M tokens. Checked against the providers' pricing pages on 2026-12-14; check again before relying on them.
+// Gemini output prices include thinking tokens. Claude Haiku 5.5 is the price for prompts up to 100k tokens (ours are far below).
+const PRICES = {
+  'claude-haiku-5-5':      { provider: 'anthropic', in: 0.10, out: 0.50, src: 'https://platform.claude.com/docs/en/about-claude/pricing' },
+  'gemini-3.5-flash-lite': { provider: 'gemini',    in: 0.30, out: 2.50, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
+  'gemini-3.1-flash-lite': { provider: 'gemini',    in: 0.25, out: 1.50, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
+  'gemini-2.5-flash-lite': { provider: 'gemini',    in: 0.10, out: 0.40, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
+};
+if (opt('prices')) Object.assign(PRICES, JSON.parse(fs.readFileSync(opt('prices'), 'utf8')));
+
+// --- load the app's own pure code ---
+const sandbox = { window: {} }; vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(root, 'liftly-research.js'), 'utf8'), sandbox);
+const R = sandbox.window.LiftlyResearch;
+const cases = JSON.parse(fs.readFileSync(path.join(here, 'cases.json'), 'utf8')).cases;
+
+// --- reference values from the ingredient table ---
+function refTotals(ings) {
+  const a = { kcal: 0, p: 0, c: 0, f: 0 };
+  for (const [n, g] of ings) { const r = R.findIngredient(n); if (!r) throw new Error('reference ingredient missing: ' + n); a.kcal += r.kcal * g / 100; a.p += r.p * g / 100; a.c += r.c * g / 100; a.f += r.f * g / 100; }
+  return a;
+}
+for (const c of cases) for (const t of c.items) { t.ref = refTotals(t.ings); t.keyIngs = t.ings.map(([n]) => R.findIngredient(n).name).filter((n) => n !== 'vegetable oil'); }
+
+// --- providers (same request shape as the Edge Function) ---
+async function callModel(model, prompt) {
+  const pr = PRICES[model]; if (!pr) throw new Error('no price entry for ' + model);
+  const t0 = Date.now();
+  if (pr.provider === 'anthropic') {
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] }) });
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('anthropic ' + r.status + ' ' + (d?.error?.type || ''));
+    return { text: (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), ms: Date.now() - t0, tin: d.usage?.input_tokens || 0, tout: d.usage?.output_tokens || 0, truncated: d.stop_reason === 'max_tokens' };
+  }
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'content-type': 'application/json' },
+    body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 2000, responseMimeType: 'application/json' } }) });
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('gemini ' + r.status + ' ' + (d?.error?.status || ''));
+  const cand = (d.candidates || [])[0] || {}, u = d.usageMetadata || {};
+  return { text: ((cand.content || {}).parts || []).map((p) => p.text || '').join('').trim(), ms: Date.now() - t0, tin: u.promptTokenCount || 0, tout: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), truncated: cand.finishReason === 'MAX_TOKENS' };
+}
+// Fake provider for checking the scoring pipeline only. It answers from the reference with seeded noise; its numbers mean nothing.
+function mockModel(model, c, seed) {
+  let s = [...(model + c.id + seed)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7); const rnd = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const bad = model.includes('2.5') ? 0.25 : model.includes('gemini') ? 0.12 : 0.08;
+  const items = c.items.map((t) => ({ input: c.text, name: t.names[0], portion: '', grams: Math.round(t.grams * (1 + (rnd() - 0.5) * 0.6 * (1 + bad * 4))), unknown: rnd() < bad / 3,
+    ingredients: t.ings.filter(() => rnd() > bad).map(([n, g]) => ({ name: n, grams: Math.round(g * (1 + (rnd() - 0.5) * 0.4)) })), kcal: Math.round(t.ref.kcal * (1 + (rnd() - 0.5) * 0.5)), protein: Math.round(t.ref.p), carbs: Math.round(t.ref.c), fat: Math.round(t.ref.f),
+    confidence: c.ambiguous && rnd() > 0.4 ? 'low' : 'medium', assumptions: [] }));
+  const text = rnd() < bad / 4 ? 'Sure! Here is the estimate: not json' : JSON.stringify({ items, questions: c.ambiguous && rnd() > 0.4 ? [{ item: items[0].name, question: 'How much oil?', options: ['little', 'usual', 'a lot'] }] : [] });
+  return { text, ms: Math.round(400 + rnd() * 1200), tin: 1500, tout: 450 + Math.round(rnd() * 200), truncated: false };
+}
+
+// --- scoring ---
+const words = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').split(/\s+/).filter(Boolean);
+const nameHit = (got, accepted) => accepted.some((a) => { const w = words(a); const g = ' ' + words(got).join(' ') + ' '; return g.includes(' ' + w.join(' ') + ' '); });
+const within = (v, ref, tol) => ref > 0 && Math.abs(v - ref) / ref <= tol;
+function parseJson(text) { try { const m = String(text).match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : null; } catch { return null; } }
+function score(c, raw) {
+  const out = { jsonOk: false, schemaOk: false, identified: 0, ingRecall: 0, portion: 0, kcal: 0, protein: 0, rawKcal: 0, asked: false, items: c.items.length };
+  const j = parseJson(raw.text); if (!j) return out; out.jsonOk = true;
+  out.schemaOk = Array.isArray(j.items) && j.items.length > 0 && j.items.every((x) => x && typeof x.name === 'string' && Array.isArray(x.ingredients) && Number.isFinite(Number(x.grams)));
+  const parsed = R.normalizeMealParse(j); // the app's own pipeline: ingredient-level recompute
+  out.asked = (parsed.questions.length > 0) || parsed.items.some((x) => x.confidence === 'low' || x.unknown);
+  const rawItems = Array.isArray(j.items) ? j.items : [];
+  for (const t of c.items) {
+    const idx = parsed.items.findIndex((x) => nameHit(x.name, t.names) || nameHit(x.input, t.names)); const it = idx >= 0 ? parsed.items[idx] : null; if (!it || it.unknown) continue;
+    out.identified++;
+    const got = new Set((it.ingredients || []).map((g) => (R.findIngredient(g.name) || {}).name).filter(Boolean));
+    out.ingRecall += t.keyIngs.length ? t.keyIngs.filter((n) => got.has(n)).length / t.keyIngs.length : 1;
+    if (within(it.grams, t.grams, 0.25)) out.portion++;
+    if (within(it.kcal, t.ref.kcal, 0.20)) out.kcal++;
+    if (within(it.p, t.ref.p, 0.20) || Math.abs(it.p - t.ref.p) <= 3) out.protein++;
+    const rk = Number(rawItems[idx] && rawItems[idx].kcal); if (within(rk, t.ref.kcal, 0.20)) out.rawKcal++;
+  }
+  return out;
+}
+const pct = (a, b) => (b ? Math.round(1000 * a / b) / 10 : null);
+const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
+
+async function runModel(model, repeat, mock) {
+  const rows = [], conc = 3; const jobs = []; for (const c of cases) for (let k = 0; k < repeat; k++) jobs.push({ c, k });
+  let next = 0;
+  async function worker() {
+    for (;;) { const i = next++; if (i >= jobs.length) return; const { c, k } = jobs[i];
+      let raw, err = '';
+      try { raw = mock ? mockModel(model, c, k) : await callModel(model, R.mealPrompt(c.text, {})); } catch (e) { err = String(e.message || e); raw = { text: '', ms: 0, tin: 0, tout: 0 }; }
+      rows.push({ c, k, err, raw, s: err ? null : score(c, raw) }); if (!mock) await new Promise((r) => setTimeout(r, 120)); }
+  }
+  await Promise.all(Array.from({ length: conc }, worker));
+  return rows;
+}
+function summarize(model, rows) {
+  const ok = rows.filter((r) => r.s), pr = PRICES[model], n = rows.length;
+  const sum = (f, sel = ok) => sel.reduce((a, r) => a + f(r.s), 0);
+  const items = sum((s) => s.items), reg = ok.filter((r) => r.c.tags.includes('regional')), regItems = sum((s) => s.items, reg);
+  const amb = ok.filter((r) => r.c.ambiguous), clear = ok.filter((r) => !r.c.ambiguous);
+  const cost = rows.reduce((a, r) => a + (r.raw.tin * pr.in + r.raw.tout * pr.out) / 1e6, 0);
+  return { model, provider: pr.provider, requests: n, failed: n - ok.length, errors: [...new Set(rows.filter((r) => r.err).map((r) => r.err))].slice(0, 3),
+    jsonValidPct: pct(ok.filter((r) => r.s.jsonOk).length, n), schemaValidPct: pct(ok.filter((r) => r.s.schemaOk).length, n),
+    identificationPct: pct(sum((s) => s.identified), items), ingredientRecallPct: pct(sum((s) => s.ingRecall), items),
+    portionWithin25Pct: pct(sum((s) => s.portion), items), kcalWithin20AfterRecomputePct: pct(sum((s) => s.kcal), items), kcalWithin20ModelStatedPct: pct(sum((s) => s.rawKcal), items), proteinOkPct: pct(sum((s) => s.protein), items),
+    regionalIdentificationPct: pct(sum((s) => s.identified, reg), regItems), regionalCases: reg.length,
+    flagsAmbiguousPct: pct(amb.filter((r) => r.s.asked).length, amb.length), falseAlarmPct: pct(clear.filter((r) => r.s.asked).length, clear.length),
+    latencyP50ms: q(rows.map((r) => r.raw.ms).filter(Boolean), 0.5), latencyP95ms: q(rows.map((r) => r.raw.ms).filter(Boolean), 0.95),
+    tokensInAvg: Math.round(rows.reduce((a, r) => a + r.raw.tin, 0) / n), tokensOutAvg: Math.round(rows.reduce((a, r) => a + r.raw.tout, 0) / n),
+    costTotalUsd: Math.round(cost * 1e5) / 1e5, costPer1000EntriesUsd: Math.round(cost / n * 1000 * 100) / 100, priceInOut: `${pr.in}/${pr.out} per 1M tokens`, priceSource: pr.src };
+}
+
+const mock = flag('mock'), repeat = Number(opt('repeat', 1)) || 1;
+const wanted = (opt('models', '') || '').split(',').filter(Boolean);
+let models = (wanted.length ? wanted : Object.keys(PRICES)).filter((m) => PRICES[m]);
+if (!mock) models = models.filter((m) => process.env[PRICES[m].provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY']);
+if (!models.length) { console.error('No models to run: set ANTHROPIC_API_KEY and/or GEMINI_API_KEY (or use --mock to check the scoring only).'); process.exit(2); }
+const results = []; const outDir = path.join(process.cwd(), 'benchmark-out'); fs.mkdirSync(outDir, { recursive: true });
+for (const m of models) { console.error('running', m, mock ? '(MOCK)' : ''); const rows = await runModel(m, repeat, mock); results.push({ summary: summarize(m, rows), rows }); }
+const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
+const summaries = results.map((r) => r.summary);
+fs.writeFileSync(path.join(outDir, `summary-${stamp}${mock ? '-MOCK' : ''}.json`), JSON.stringify({ generatedAt: new Date().toISOString(), mock, repeat, cases: cases.length, summaries }, null, 1));
+fs.writeFileSync(path.join(outDir, `details-${stamp}${mock ? '-MOCK' : ''}.json`), JSON.stringify(results.map((r) => ({ model: r.summary.model, rows: r.rows.map((x) => ({ id: x.c.id, k: x.k, err: x.err, ms: x.raw.ms, tin: x.raw.tin, tout: x.raw.tout, score: x.s, text: x.raw.text.slice(0, 3000) })) })), null, 1));
+const cols = [['model', 'Model'], ['identificationPct', 'Dish ID %'], ['ingredientRecallPct', 'Ingredient recall %'], ['portionWithin25Pct', 'Portion ±25% %'], ['kcalWithin20AfterRecomputePct', 'kcal ±20% (after recompute) %'], ['kcalWithin20ModelStatedPct', 'kcal ±20% (model’s own) %'], ['regionalIdentificationPct', 'Regional names %'], ['schemaValidPct', 'Valid structure %'], ['flagsAmbiguousPct', 'Flags ambiguity %'], ['falseAlarmPct', 'False alarms %'], ['latencyP50ms', 'p50 ms'], ['latencyP95ms', 'p95 ms'], ['costPer1000EntriesUsd', 'USD per 1000 entries']];
+let md = `# Liftly food AI benchmark${mock ? ' (MOCK: scoring pipeline check, not a result)' : ''}\n\n${cases.length} entries × ${repeat} run(s) per model. Reference values come from Liftly's ingredient table (typical home recipe), not a laboratory.\n\n| ${cols.map((c) => c[1]).join(' | ')} |\n|${cols.map(() => '---').join('|')}|\n`;
+for (const s of summaries) md += `| ${cols.map((c) => s[c[0]] ?? '–').join(' | ')} |\n`;
+md += `\nPrices used (per 1M tokens in/out): ${summaries.map((s) => `${s.model} ${s.priceInOut}`).join('; ')}. Sources: ${[...new Set(summaries.map((s) => s.priceSource))].join(', ')}.\nFailed requests: ${summaries.map((s) => `${s.model} ${s.failed}`).join(', ')}.\n`;
+fs.writeFileSync(path.join(outDir, `report-${stamp}${mock ? '-MOCK' : ''}.md`), md);
+console.log(md);

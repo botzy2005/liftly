@@ -737,6 +737,9 @@
   .sync-status[data-state=error],.sync-status[data-state=unavailable]{color:#ffcf7a;border-color:#5a4a22}
   .data-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
   .data-actions label{cursor:pointer}
+  .safety-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-top:1px solid var(--line,rgba(255,255,255,.1));font-size:13px}
+  .safety-row small{display:block;opacity:.7;margin-top:2px}
+  .safety-list{margin-top:10px}
   /* Claude food estimate */
   .claude-food-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
   .claude-food-actions .photo-label{cursor:pointer}
@@ -896,6 +899,27 @@
     .meal-row{align-items:flex-start}
   }
   @media(prefers-reduced-motion:reduce){#liftly-toast{transition:none}}
+
+  /* Food & Fuel: Phase 1 */
+  .sl-range{color:var(--t-amber);font:600 10px var(--t-mono);letter-spacing:.04em}
+  .sl-check{margin:8px 0;padding:9px 10px;border:1px solid #5a4a22;background:#14110a;display:flex;gap:10px;align-items:center;justify-content:space-between}.sl-check p{margin:0;font-size:12px;color:#e9c97a}
+  .sl-fatq{margin:8px 0;padding:8px 10px;border:1px dashed var(--t-line-2)}.sl-fatq p{margin:0 0 6px;font-size:12px;color:#c4cede}
+  .sl-fat{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0 0;font-size:12px;color:var(--t-muted)}.sl-fat input{width:84px}
+  .sl-ing-g{display:inline-flex;gap:4px;align-items:center}.sl-ing-g input{width:70px}
+  .sl-item-actions{margin-top:8px}
+  .sl-badge.my-recipe{border-color:#2a4a36;color:#8fd9a8}.sl-badge.recipe{border-color:#2d4163;color:#a9c4f5}.sl-badge.ingredient{border-color:#2d4163;color:#a9c4f5}
+  .fd-actions{display:flex;gap:6px;flex-wrap:wrap}.fd-indicator{margin:8px 0 0;font-size:12px;color:var(--t-muted)}.fd-indicator b{color:#8fd9a8}
+  .fd-list{margin-top:8px}.fd-row{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;padding:7px 0;border-top:1px solid var(--t-line)}.fd-row small{display:block;color:var(--t-muted);font-size:11px}.fd-btns{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
+  .fd-state{font-style:normal;font:600 10px var(--t-mono);text-transform:uppercase;letter-spacing:.08em}.fd-state.complete{color:#8fd9a8}.fd-state.incomplete{color:var(--t-amber)}.fd-state.unknown{color:var(--t-muted)}
+  .fh-inc{color:var(--t-amber);font-style:normal}
+  .prop-current,.prop-card{margin:10px 0;padding:10px 12px;border:1px solid var(--t-line);background:#0b0b0e}.prop-card{border-color:#5a4a22}
+  .prop-delta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px;color:#c4cede;margin:6px 0}.prop-delta b{color:#fff}
+  .prop-head{display:flex;justify-content:space-between;gap:8px;font-size:12px}.prop-head span{color:var(--t-amber);font:600 10px var(--t-mono);text-transform:uppercase}
+  .prop-why{font-size:12px;color:var(--t-muted);line-height:1.5;margin:6px 0}.prop-actions,.prop-edit{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end}.prop-edit label{display:grid;gap:3px;font-size:11px;color:var(--t-muted)}.prop-edit input{width:96px}
+  .prop-none{font-size:12px;color:var(--t-muted);margin:8px 0}.prop-log{margin-top:8px;font-size:12px}.prop-log div{padding:5px 0;border-top:1px solid var(--t-line)}.prop-log small{display:block;color:var(--t-muted)}
+  .my-recipes summary{cursor:pointer}.my-recipes summary span{margin-left:10px;color:var(--t-muted);font-size:11px}
+  .mr-row{padding:9px 0;border-top:1px solid var(--t-line)}.mr-row.archived{opacity:.6}.mr-top{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.mr-top small,.mr-alias{display:block;color:var(--t-muted);font-size:11px}
+  .mr-ver{display:flex;justify-content:space-between;gap:10px;align-items:center;padding:6px 0;font-size:12px}.mr-ver small{display:block;color:var(--t-muted);font-size:11px}
 </style>
 <style id="liftly-telemetry">
   /* ==== LIFTLY TELEMETRY ====
@@ -1459,6 +1483,7 @@
   <script src="liftly-config.js"></script>
   <script src="liftly-cloud.js"></script>
   <script src="liftly-research.js"></script>
+  <script src="liftly-food.js"></script>
   <script src="liftly-app.js"></script>
 <script type="module" id="liftly-local-ai">
 (() => {
