@@ -122,6 +122,33 @@ with sync_playwright() as p:
     sign_out(d1); signin(d1, A); d1.wait_for_timeout(5000)
     sa = state(d1)
     chk('account A data back after switching', len(sa['a'].get('meals', [])) == 4 and sa['r'].get('recipes', {}).get(rid, {}).get('version') == 2)
+    # expired session (no sign-out), then a DIFFERENT account signs in on the same browser: nothing may cross over
+    def expire(pg):
+        pg.evaluate("Object.keys(localStorage).filter(k=>/^sb-.*-auth-token/.test(k)).forEach(k=>localStorage.removeItem(k))")
+    def cloud_view(who):
+        cx, px, ex = dev(b); signin(px, who); px.wait_for_timeout(6000); st = state(px); cx.close(); return st, ex
+    a_meals = len(state(d1)['a'].get('meals', [])); a_hist = len(state(d1)['l'].get('history', []))
+    for rnd in (1, 2):
+        expire(d1); d1.reload(); d1.wait_for_timeout(3000)
+        signin(d1, B); d1.wait_for_timeout(8000)
+        sb = state(d1)
+        chk(f'expired session → account B (round {rnd}): no A food, recipes, workouts or name on the device', not sb['a'].get('meals') and not sb['r'].get('recipes') and not sb['l'].get('history') and sb['a'].get('name') == 'Verify B', (len(sb['a'].get('meals', [])), len(sb['l'].get('history', [])), sb['a'].get('name')))
+        chk(f'expired session → account B (round {rnd}): A data set aside on this browser, not deleted', d1.evaluate("Object.keys(localStorage).some(k=>k.indexOf('liftly-stash:')===0)"))
+        cb, ecb = cloud_view(B)
+        chk(f'account B cloud (round {rnd}): none of A data arrived', not cb['a'].get('meals') and not cb['r'].get('recipes') and not cb['l'].get('history') and cb['a'].get('name') == 'Verify B', (len(cb['a'].get('meals', [])), cb['a'].get('name')))
+        # back the other way, also by an expired session
+        expire(d1); d1.reload(); d1.wait_for_timeout(3000)
+        signin(d1, A); d1.wait_for_timeout(8000)
+        sa = state(d1)
+        chk(f'expired session → account A (round {rnd}): A data back, name not B', len(sa['a'].get('meals', [])) == a_meals and len(sa['l'].get('history', [])) == a_hist and sa['a'].get('name') == 'Verify A', (len(sa['a'].get('meals', [])), len(sa['l'].get('history', [])), sa['a'].get('name')))
+        ca, eca = cloud_view(A)
+        chk(f'account A cloud (round {rnd}): intact, no B data', len(ca['a'].get('meals', [])) == a_meals and len(ca['l'].get('history', [])) == a_hist and ca['a'].get('name') == 'Verify A' and ca['r'].get('recipes', {}).get(rid, {}).get('version') == 2, (len(ca['a'].get('meals', [])), ca['a'].get('name')))
+        e1 += [x for x in ecb + eca]
+    # normal sign-out / sign-in still clean after all of that
+    sign_out(d1); signin(d1, B); d1.wait_for_timeout(5000)
+    chk('normal sign-out then B: still no A data', not state(d1)['a'].get('meals') and state(d1)['a'].get('name') == 'Verify B')
+    sign_out(d1); signin(d1, A); d1.wait_for_timeout(5000)
+    chk('normal sign-out then A: A data complete', len(state(d1)['a'].get('meals', [])) == a_meals and state(d1)['a'].get('name') == 'Verify A')
     errs = [e for e in e1 + e2 if 'Failed to fetch' not in e and 'ERR_INTERNET_DISCONNECTED' not in e]
     chk('no page errors', not errs, errs[:2])
     b.close()
