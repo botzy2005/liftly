@@ -77,7 +77,13 @@
     if (!lsGet(CONFIG_CACHE)) whenReady(function () { notice('Accounts aren’t available right now. Liftly is saving on this device.'); });
   });
 
+  // Supabase reports a password sign-in twice (the SIGNED_IN event, then the signIn promise). If the first call has
+  // already set this page's data aside and asked for a reload, the second must do nothing: otherwise it would start
+  // syncing the previous account's data, still held in this page's memory, into the new account before the reload lands.
+  var leaving = false;
+  function reloadNow() { leaving = true; location.reload(); }
   function onSignedIn(s) {
+    if (leaving) return;
     var uid = s.user && s.user.id;
     if (!uid) return;
     var owner = lsGet(OWNER);
@@ -85,18 +91,18 @@
     // because the app has already loaded it into memory. (The new session survives the reload.)
     if (owner && owner !== uid) {
       if (!clearLocalLiftly(owner)) { notice('This browser’s storage is full, so Liftly can’t switch accounts safely. Export a backup from Progress first.'); return; }
-      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); location.reload(); return;
+      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); reloadNow(); return;
     }
     // Coming back to this account after signing out: bring back its set-aside copy (including anything that had not synced).
     // Any guest logs made meanwhile are set aside too, so nothing is lost.
     if (!owner && lsGet(STASH + uid)) {
       if (liftlyKeys().length && !clearLocalLiftly(null)) { notice('This browser’s storage is full. Export a backup from Progress first.'); return; }
-      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); location.reload(); return;
+      restoreStash(uid); lsSet(OWNER, uid); lsDel(SKIP); closeGate(); reloadNow(); return;
     }
     lsSet(OWNER, uid); lsDel(SKIP);
     var wasSkipping = authResolvedAsGuest;
     closeGate();
-    if (wasSkipping) { location.reload(); return; }
+    if (wasSkipping) { reloadNow(); return; }
     resolveAuth(s);
   }
   var authResolvedAsGuest = false;
