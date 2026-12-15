@@ -52,7 +52,7 @@ elif cmd == 'delete':
     if not ids: print('no test accounts to delete'); sys.exit(0)
     s, d = sql("delete from auth.users where id in (" + ",".join(f"'{i}'" for i in ids) + ") and email like 'liftly-verify-%@example.com'")
     if s in (200, 201):
-        s2, d2 = sql("select count(*) as n from public.liftly_docs where user_id in (" + ",".join(f"'{i}'" for i in ids) + ")")
+        inl = ",".join(f"'{i}'" for i in ids); s2, d2 = sql(f"select (select count(*) from public.liftly_docs where user_id in ({inl})) + (select count(*) from public.liftly_ai_usage where user_id in ({inl})) as n")
         s3, d3 = sql("select count(*) as n from auth.users where id in (" + ",".join(f"'{i}'" for i in ids) + ")")
         print(f'PASS deleted test accounts; accounts left: {d3[0]["n"] if isinstance(d3, list) else "?"}, rows left: {d2[0]["n"] if isinstance(d2, list) else "?"}')
     else:

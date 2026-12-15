@@ -1,6 +1,6 @@
 # Food AI benchmark
 
-Compares AI models on 30 representative Indian meal entries (home-style dishes, Telugu / Kannada / Tamil names, oil and portion variations, explicit grams, and deliberately ambiguous entries).
+Compares AI models on 30 representative Indian meal entries (home-style dishes, Telugu / Kannada / Tamil names, oil and portion variations, explicit grams, and deliberately ambiguous entries), plus 15 South Indian homemade vegetarian meals (`cases-south-veg.json`), reported separately as well.
 
 It uses the same prompt the app sends (`LiftlyResearch.mealPrompt`) and the same post-processing (`normalizeMealParse`, which recalculates calories from Liftly's ingredient table). It scores:
 
@@ -13,6 +13,7 @@ It uses the same prompt the app sends (`LiftlyResearch.mealPrompt`) and the same
 | Regional names | dish ID on the Telugu / Kannada / Tamil entries only |
 | Valid structure | JSON parses and has the fields the app needs |
 | Flags ambiguity / false alarms | on ambiguous entries, does it say "low confidence" or ask a question; on clear ones, does it cry wolf |
+| Median kcal error, whole-meal kcal ±20% | how far off the calories are per food, and for the whole meal as it lands in the day's total |
 | p50 / p95 latency, tokens, cost | from the provider's own usage numbers and the price table at the top of the script |
 
 **The reference values are Liftly's own ingredient-table calculation for a typical home recipe.** They are a shared yardstick, not laboratory measurements.
@@ -23,7 +24,7 @@ GitHub: add `ANTHROPIC_API_KEY` and/or `GEMINI_API_KEY` under *Settings → Secr
 
 Locally: `ANTHROPIC_API_KEY=… GEMINI_API_KEY=… node benchmark/food-ai-benchmark.mjs --repeat 3`.
 
-`--mock` runs the scoring with fake providers to check the harness. Its numbers mean nothing.
+`claude-sonnet-5-5` (larger, about 20× the price of Haiku) runs only when named with `--models`, to show whether a bigger model is worth it. `--mock` runs the scoring with fake providers to check the harness. Its numbers mean nothing.
 
 ## Choosing the default
 

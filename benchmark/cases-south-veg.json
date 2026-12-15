@@ -1,0 +1,51 @@
+{
+  "note": "Supplementary set: South Indian homemade vegetarian meals, written the way they are usually typed. Reference values are computed from Liftly's ingredient table for a typical home recipe, the same yardstick as cases.json. Cases marked ambiguous leave the portion or oil open on purpose.",
+  "cases": [
+    {"id": "s01", "text": "2 idli, 1 medu vada, sambar and coconut chutney", "tags": ["south-veg"], "ambiguous": false, "items": [
+      {"names": ["idli"], "grams": 80, "ings": [["rice, raw", 28], ["urad dal, raw", 10]]},
+      {"names": ["medu vada", "vada", "uddina vade", "garelu"], "grams": 50, "ings": [["urad dal, raw", 22], ["onion", 5], ["vegetable oil", 8]]},
+      {"names": ["sambar", "sambhar"], "grams": 200, "ings": [["toor dal, cooked", 60], ["mixed vegetables", 70], ["tomato", 25], ["onion", 15], ["tamarind", 4], ["vegetable oil", 5]]},
+      {"names": ["coconut chutney", "chutney"], "grams": 40, "ings": [["coconut, fresh grated", 20], ["chana dal, cooked", 6], ["vegetable oil", 2]]}]},
+    {"id": "s02", "text": "1 plate ven pongal with sambar", "tags": ["south-veg", "regional", "tamil"], "ambiguous": false, "items": [
+      {"names": ["ven pongal", "pongal", "khara pongal"], "grams": 250, "ings": [["rice, raw", 50], ["moong dal, raw", 20], ["ghee", 10], ["cashews", 5]]},
+      {"names": ["sambar", "sambhar"], "grams": 150, "ings": [["toor dal, cooked", 45], ["mixed vegetables", 55], ["tomato", 20], ["onion", 10], ["tamarind", 3], ["vegetable oil", 4]]}]},
+    {"id": "s03", "text": "rasam rice and beans poriyal", "tags": ["south-veg", "regional", "tamil"], "ambiguous": true, "items": [
+      {"names": ["rasam rice", "rasam sadam", "rasam", "saaru anna"], "grams": 300, "ings": [["rice, cooked", 200], ["toor dal, cooked", 20], ["tomato", 40], ["tamarind", 3], ["vegetable oil", 3]]},
+      {"names": ["beans poriyal", "poriyal", "beans palya", "beans"], "grams": 100, "ings": [["green beans", 90], ["coconut, fresh grated", 8], ["vegetable oil", 5]]}]},
+    {"id": "s04", "text": "2 ragi dosa with peanut chutney", "tags": ["south-veg"], "ambiguous": false, "items": [
+      {"names": ["ragi dosa", "ragi dose", "finger millet dosa", "dosa"], "grams": 120, "ings": [["ragi flour", 40], ["rice, raw", 10], ["vegetable oil", 6]]},
+      {"names": ["peanut chutney", "groundnut chutney", "palli chutney", "chutney"], "grams": 40, "ings": [["peanuts", 20], ["tamarind", 1], ["vegetable oil", 2]]}]},
+    {"id": "s05", "text": "1 bowl avial and 1 cup rice", "tags": ["south-veg", "regional", "kerala"], "ambiguous": false, "items": [
+      {"names": ["avial", "aviyal"], "grams": 200, "ings": [["mixed vegetables", 150], ["coconut, fresh grated", 25], ["curd (yogurt), whole milk", 30], ["vegetable oil", 6]]},
+      {"names": ["rice", "steamed rice", "white rice"], "grams": 160, "ings": [["rice, cooked", 160]]}]},
+    {"id": "s06", "text": "1 plate curd rice and 1 glass buttermilk", "tags": ["south-veg"], "ambiguous": false, "items": [
+      {"names": ["curd rice", "thayir sadam", "perugu annam", "mosaranna"], "grams": 300, "ings": [["rice, cooked", 180], ["curd (yogurt), whole milk", 120], ["vegetable oil", 2]]},
+      {"names": ["buttermilk", "majjige", "chaas", "mor"], "grams": 200, "ings": [["buttermilk", 200]]}]},
+    {"id": "s07", "text": "3 chapati with paneer bhurji", "tags": ["south-veg"], "ambiguous": true, "items": [
+      {"names": ["chapati", "roti", "phulka"], "grams": 120, "ings": [["whole wheat flour (atta)", 75], ["vegetable oil", 3]]},
+      {"names": ["paneer bhurji", "paneer"], "grams": 150, "ings": [["paneer", 100], ["onion", 30], ["tomato", 30], ["vegetable oil", 7]]}]},
+    {"id": "s08", "text": "1 plate puliyogare", "tags": ["south-veg", "regional", "kannada"], "ambiguous": false, "items": [
+      {"names": ["puliyogare", "puliyodarai", "pulihora", "tamarind rice"], "grams": 230, "ings": [["rice, cooked", 200], ["tamarind", 10], ["peanuts", 10], ["sesame seeds", 3], ["jaggery", 3], ["vegetable oil", 10]]}]},
+    {"id": "s09", "text": "1 bowl moong dal kootu with 2 chapati", "tags": ["south-veg", "regional", "tamil"], "ambiguous": false, "items": [
+      {"names": ["kootu", "moong dal kootu", "sorakaya kootu"], "grams": 200, "ings": [["moong dal, cooked", 80], ["bottle gourd", 80], ["coconut, fresh grated", 15], ["vegetable oil", 4]]},
+      {"names": ["chapati", "roti", "phulka"], "grams": 80, "ings": [["whole wheat flour (atta)", 50], ["vegetable oil", 2]]}]},
+    {"id": "s10", "text": "3 set dosa with vegetable sagu", "tags": ["south-veg", "regional", "kannada"], "ambiguous": false, "items": [
+      {"names": ["set dosa", "set dose", "dosa"], "grams": 180, "ings": [["rice, raw", 60], ["urad dal, raw", 10], ["vegetable oil", 6]]},
+      {"names": ["vegetable sagu", "sagu", "veg kurma", "kurma"], "grams": 150, "ings": [["mixed vegetables", 100], ["coconut, fresh grated", 15], ["onion", 15], ["vegetable oil", 5]]}]},
+    {"id": "s11", "text": "1 plate tomato bath", "tags": ["south-veg", "regional", "kannada"], "ambiguous": false, "items": [
+      {"names": ["tomato bath", "tomato upma", "tomato rava bath", "upma"], "grams": 220, "ings": [["semolina (rava)", 60], ["tomato", 60], ["onion", 20], ["vegetable oil", 10]]}]},
+    {"id": "s12", "text": "1 cup rice, 1 bowl dal tadka with lots of ghee and cabbage poriyal", "tags": ["south-veg"], "ambiguous": false, "items": [
+      {"names": ["rice", "steamed rice", "white rice"], "grams": 160, "ings": [["rice, cooked", 160]]},
+      {"names": ["dal tadka", "dal", "tadka dal"], "grams": 200, "ings": [["toor dal, cooked", 170], ["tomato", 15], ["ghee", 15]]},
+      {"names": ["cabbage poriyal", "poriyal", "cabbage palya", "cabbage"], "grams": 110, "ings": [["cabbage", 100], ["coconut, fresh grated", 8], ["vegetable oil", 5]]}]},
+    {"id": "s13", "text": "some idli and chutney", "tags": ["south-veg"], "ambiguous": true, "items": [
+      {"names": ["idli"], "grams": 120, "ings": [["rice, raw", 42], ["urad dal, raw", 15]]},
+      {"names": ["chutney", "coconut chutney"], "grams": 40, "ings": [["coconut, fresh grated", 20], ["chana dal, cooked", 6], ["vegetable oil", 2]]}]},
+    {"id": "s14", "text": "150 g curd rice and 100 g beans poriyal", "tags": ["south-veg", "grams"], "ambiguous": false, "items": [
+      {"names": ["curd rice", "thayir sadam", "perugu annam", "mosaranna"], "grams": 150, "ings": [["rice, cooked", 90], ["curd (yogurt), whole milk", 60], ["vegetable oil", 1]]},
+      {"names": ["beans poriyal", "poriyal", "beans palya", "beans"], "grams": 100, "ings": [["green beans", 90], ["coconut, fresh grated", 8], ["vegetable oil", 5]]}]},
+    {"id": "s15", "text": "1 glass milk and 2 bananas", "tags": ["south-veg"], "ambiguous": false, "items": [
+      {"names": ["milk"], "grams": 250, "ings": [["milk, whole", 250]]},
+      {"names": ["banana", "bananas"], "grams": 240, "ings": [["banana", 240]]}]}
+  ]
+}

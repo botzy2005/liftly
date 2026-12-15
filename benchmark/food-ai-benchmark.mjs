@@ -18,6 +18,8 @@ const args = process.argv.slice(2), flag = (n) => args.includes('--' + n), opt =
 // Gemini output prices include thinking tokens. Claude Haiku 5.5 is the price for prompts up to 100k tokens (ours are far below).
 const PRICES = {
   'claude-haiku-5-5':      { provider: 'anthropic', in: 0.10, out: 0.50, src: 'https://platform.claude.com/docs/en/about-claude/pricing' },
+  // Larger Claude model, run only when named with --models (about 20x the price): shows whether a bigger model is worth it.
+  'claude-sonnet-5-5':     { provider: 'anthropic', in: 2.00, out: 10.00, src: 'https://platform.claude.com/docs/en/about-claude/pricing', optIn: true },
   'gemini-3.5-flash-lite': { provider: 'gemini',    in: 0.30, out: 2.50, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
   'gemini-3.1-flash-lite': { provider: 'gemini',    in: 0.25, out: 1.50, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
   'gemini-2.5-flash-lite': { provider: 'gemini',    in: 0.10, out: 0.40, src: 'https://ai.google.dev/gemini-api/docs/pricing' },
@@ -28,7 +30,9 @@ if (opt('prices')) Object.assign(PRICES, JSON.parse(fs.readFileSync(opt('prices'
 const sandbox = { window: {} }; vm.createContext(sandbox);
 vm.runInContext(fs.readFileSync(path.join(root, 'liftly-research.js'), 'utf8'), sandbox);
 const R = sandbox.window.LiftlyResearch;
-const cases = JSON.parse(fs.readFileSync(path.join(here, 'cases.json'), 'utf8')).cases;
+// The 30 core entries plus the South Indian homemade vegetarian set (tag south-veg), unless --cases names other files.
+const caseFiles = (opt('cases', '') || 'cases.json,cases-south-veg.json').split(',').filter(Boolean);
+const cases = caseFiles.flatMap((f) => JSON.parse(fs.readFileSync(path.isAbsolute(f) ? f : path.join(here, f), 'utf8')).cases);
 
 // --- reference values from the ingredient table ---
 function refTotals(ings) {
@@ -71,7 +75,7 @@ const nameHit = (got, accepted) => accepted.some((a) => { const w = words(a); co
 const within = (v, ref, tol) => ref > 0 && Math.abs(v - ref) / ref <= tol;
 function parseJson(text) { try { const m = String(text).match(/\{[\s\S]*\}/); return m ? JSON.parse(m[0]) : null; } catch { return null; } }
 function score(c, raw) {
-  const out = { jsonOk: false, schemaOk: false, identified: 0, ingRecall: 0, portion: 0, kcal: 0, protein: 0, rawKcal: 0, asked: false, items: c.items.length };
+  const out = { jsonOk: false, schemaOk: false, identified: 0, ingRecall: 0, portion: 0, kcal: 0, protein: 0, rawKcal: 0, asked: false, items: c.items.length, kcalErr: [], mealKcalErr: null };
   const j = parseJson(raw.text); if (!j) return out; out.jsonOk = true;
   out.schemaOk = Array.isArray(j.items) && j.items.length > 0 && j.items.every((x) => x && typeof x.name === 'string' && Array.isArray(x.ingredients) && Number.isFinite(Number(x.grams)));
   const parsed = R.normalizeMealParse(j); // the app's own pipeline: ingredient-level recompute
@@ -86,7 +90,11 @@ function score(c, raw) {
     if (within(it.kcal, t.ref.kcal, 0.20)) out.kcal++;
     if (within(it.p, t.ref.p, 0.20) || Math.abs(it.p - t.ref.p) <= 3) out.protein++;
     const rk = Number(rawItems[idx] && rawItems[idx].kcal); if (within(rk, t.ref.kcal, 0.20)) out.rawKcal++;
+    if (t.ref.kcal > 0) out.kcalErr.push(Math.abs(it.kcal - t.ref.kcal) / t.ref.kcal);
   }
+  // whole-meal calories (what ends up in the day's total), whatever the split into items
+  const refMeal = c.items.reduce((a, t) => a + t.ref.kcal, 0), gotMeal = parsed.items.filter((x) => !x.unknown).reduce((a, x) => a + (Number(x.kcal) || 0), 0);
+  if (refMeal > 0) out.mealKcalErr = Math.abs(gotMeal - refMeal) / refMeal;
   return out;
 }
 const pct = (a, b) => (b ? Math.round(1000 * a / b) / 10 : null);
@@ -115,6 +123,10 @@ function summarize(model, rows) {
     identificationPct: pct(sum((s) => s.identified), items), ingredientRecallPct: pct(sum((s) => s.ingRecall), items),
     portionWithin25Pct: pct(sum((s) => s.portion), items), kcalWithin20AfterRecomputePct: pct(sum((s) => s.kcal), items), kcalWithin20ModelStatedPct: pct(sum((s) => s.rawKcal), items), proteinOkPct: pct(sum((s) => s.protein), items),
     regionalIdentificationPct: pct(sum((s) => s.identified, reg), regItems), regionalCases: reg.length,
+    kcalMedianErrPct: (() => { const e = ok.flatMap((r) => r.s.kcalErr); return e.length ? Math.round(q(e, 0.5) * 1000) / 10 : null; })(),
+    mealKcalMedianErrPct: (() => { const e = ok.map((r) => r.s.mealKcalErr).filter((x) => x != null); return e.length ? Math.round(q(e, 0.5) * 1000) / 10 : null; })(),
+    mealKcalWithin20Pct: pct(ok.filter((r) => r.s.mealKcalErr != null && r.s.mealKcalErr <= 0.2).length, ok.length),
+    southVeg: (() => { const sv = ok.filter((r) => r.c.tags.includes('south-veg')), si = sum((s) => s.items, sv); return { cases: sv.length, identificationPct: pct(sum((s) => s.identified, sv), si), ingredientRecallPct: pct(sum((s) => s.ingRecall, sv), si), kcalWithin20Pct: pct(sum((s) => s.kcal, sv), si), proteinOkPct: pct(sum((s) => s.protein, sv), si), mealKcalWithin20Pct: pct(sv.filter((r) => r.s.mealKcalErr != null && r.s.mealKcalErr <= 0.2).length, sv.length) }; })(),
     flagsAmbiguousPct: pct(amb.filter((r) => r.s.asked).length, amb.length), falseAlarmPct: pct(clear.filter((r) => r.s.asked).length, clear.length),
     latencyP50ms: q(rows.map((r) => r.raw.ms).filter(Boolean), 0.5), latencyP95ms: q(rows.map((r) => r.raw.ms).filter(Boolean), 0.95),
     tokensInAvg: Math.round(rows.reduce((a, r) => a + r.raw.tin, 0) / n), tokensOutAvg: Math.round(rows.reduce((a, r) => a + r.raw.tout, 0) / n),
@@ -123,7 +135,7 @@ function summarize(model, rows) {
 
 const mock = flag('mock'), repeat = Number(opt('repeat', 1)) || 1;
 const wanted = (opt('models', '') || '').split(',').filter(Boolean);
-let models = (wanted.length ? wanted : Object.keys(PRICES)).filter((m) => PRICES[m]);
+let models = (wanted.length ? wanted : Object.keys(PRICES).filter((m) => !PRICES[m].optIn)).filter((m) => PRICES[m]);
 if (!mock) models = models.filter((m) => process.env[PRICES[m].provider === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'GEMINI_API_KEY']);
 if (!models.length) { console.error('No models to run: set ANTHROPIC_API_KEY and/or GEMINI_API_KEY (or use --mock to check the scoring only).'); process.exit(2); }
 const results = []; const outDir = path.join(process.cwd(), 'benchmark-out'); fs.mkdirSync(outDir, { recursive: true });
@@ -132,9 +144,11 @@ const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
 const summaries = results.map((r) => r.summary);
 fs.writeFileSync(path.join(outDir, `summary-${stamp}${mock ? '-MOCK' : ''}.json`), JSON.stringify({ generatedAt: new Date().toISOString(), mock, repeat, cases: cases.length, summaries }, null, 1));
 fs.writeFileSync(path.join(outDir, `details-${stamp}${mock ? '-MOCK' : ''}.json`), JSON.stringify(results.map((r) => ({ model: r.summary.model, rows: r.rows.map((x) => ({ id: x.c.id, k: x.k, err: x.err, ms: x.raw.ms, tin: x.raw.tin, tout: x.raw.tout, score: x.s, text: x.raw.text.slice(0, 3000) })) })), null, 1));
-const cols = [['model', 'Model'], ['identificationPct', 'Dish ID %'], ['ingredientRecallPct', 'Ingredient recall %'], ['portionWithin25Pct', 'Portion ±25% %'], ['kcalWithin20AfterRecomputePct', 'kcal ±20% (after recompute) %'], ['kcalWithin20ModelStatedPct', 'kcal ±20% (model’s own) %'], ['regionalIdentificationPct', 'Regional names %'], ['schemaValidPct', 'Valid structure %'], ['flagsAmbiguousPct', 'Flags ambiguity %'], ['falseAlarmPct', 'False alarms %'], ['latencyP50ms', 'p50 ms'], ['latencyP95ms', 'p95 ms'], ['costPer1000EntriesUsd', 'USD per 1000 entries']];
+const cols = [['model', 'Model'], ['identificationPct', 'Dish ID %'], ['ingredientRecallPct', 'Ingredient recall %'], ['portionWithin25Pct', 'Portion ±25% %'], ['kcalWithin20AfterRecomputePct', 'kcal ±20% (after recompute) %'], ['kcalWithin20ModelStatedPct', 'kcal ±20% (model’s own) %'], ['proteinOkPct', 'Protein ±20% or ±3 g %'], ['kcalMedianErrPct', 'Median kcal error %'], ['mealKcalWithin20Pct', 'Whole meal kcal ±20% %'], ['regionalIdentificationPct', 'Regional names %'], ['schemaValidPct', 'Valid structure %'], ['flagsAmbiguousPct', 'Flags ambiguity %'], ['falseAlarmPct', 'False alarms %'], ['latencyP50ms', 'p50 ms'], ['latencyP95ms', 'p95 ms'], ['costPer1000EntriesUsd', 'USD per 1000 entries']];
 let md = `# Liftly food AI benchmark${mock ? ' (MOCK: scoring pipeline check, not a result)' : ''}\n\n${cases.length} entries × ${repeat} run(s) per model. Reference values come from Liftly's ingredient table (typical home recipe), not a laboratory.\n\n| ${cols.map((c) => c[1]).join(' | ')} |\n|${cols.map(() => '---').join('|')}|\n`;
 for (const s of summaries) md += `| ${cols.map((c) => s[c[0]] ?? '–').join(' | ')} |\n`;
+md += `\n## South Indian homemade vegetarian set\n\n| Model | Entries | Dish ID % | Ingredient recall % | kcal ±20% % | Protein ok % | Whole meal kcal ±20% % |\n|---|---|---|---|---|---|---|\n`;
+for (const s of summaries) { const v = s.southVeg; md += `| ${s.model} | ${v.cases} | ${v.identificationPct ?? '–'} | ${v.ingredientRecallPct ?? '–'} | ${v.kcalWithin20Pct ?? '–'} | ${v.proteinOkPct ?? '–'} | ${v.mealKcalWithin20Pct ?? '–'} |\n`; }
 md += `\nPrices used (per 1M tokens in/out): ${summaries.map((s) => `${s.model} ${s.priceInOut}`).join('; ')}. Sources: ${[...new Set(summaries.map((s) => s.priceSource))].join(', ')}.\nFailed requests: ${summaries.map((s) => `${s.model} ${s.failed}`).join(', ')}.\n`;
 fs.writeFileSync(path.join(outDir, `report-${stamp}${mock ? '-MOCK' : ''}.md`), md);
 console.log(md);

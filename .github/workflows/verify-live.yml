@@ -5,6 +5,11 @@
 name: Verify live site
 on:
   workflow_dispatch:
+    inputs:
+      ai:
+        description: 'Also test AI food logging with the real AI provider (uses a few AI requests)'
+        type: boolean
+        default: false
   push:
     tags: ['verify-*']
 permissions:
@@ -62,6 +67,11 @@ jobs:
         env:
           LIVE_URL: https://${{ github.repository_owner }}.github.io/liftly/
         run: python verify/live_e2e.py
+      - name: AI food logging on the live site (South Indian vegetarian meals)
+        if: ${{ inputs.ai }}
+        env:
+          LIVE_URL: https://${{ github.repository_owner }}.github.io/liftly/
+        run: python verify/live_ai_e2e.py
       - name: Cloud records for the test accounts (counts only)
         if: always()
         env: { SUPABASE_ANON_KEY: '${{ vars.SUPABASE_ANON_KEY }}' }
