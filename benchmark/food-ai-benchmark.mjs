@@ -43,18 +43,20 @@ function refTotals(ings) {
 for (const c of cases) for (const t of c.items) { t.ref = refTotals(t.ings); t.keyIngs = t.ings.map(([n]) => R.findIngredient(n).name).filter((n) => n !== 'vegetable oil'); }
 
 // --- providers (same request shape as the Edge Function) ---
+// Provider error text, shortened, with anything that looks like a key removed (keys are sent in headers, never in URLs).
+function safeMsg(m) { return String(m || '').replace(/AIza[0-9A-Za-z_-]{10,}|sk-ant-[0-9A-Za-z_-]{10,}/g, '[key]').replace(/\s+/g, ' ').slice(0, 220); }
 async function callModel(model, prompt) {
   const pr = PRICES[model]; if (!pr) throw new Error('no price entry for ' + model);
   const t0 = Date.now();
   if (pr.provider === 'anthropic') {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model, max_tokens: 2000, messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }] }) });
-    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('anthropic ' + r.status + ' ' + (d?.error?.type || ''));
+    const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('anthropic ' + r.status + ' ' + (d?.error?.type || '') + ' ' + safeMsg(d?.error?.message));
     return { text: (d.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('').trim(), ms: Date.now() - t0, tin: d.usage?.input_tokens || 0, tout: d.usage?.output_tokens || 0, truncated: d.stop_reason === 'max_tokens' };
   }
   const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, { method: 'POST', headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'content-type': 'application/json' },
     body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }] }], generationConfig: { maxOutputTokens: 2000, responseMimeType: 'application/json' } }) });
-  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('gemini ' + r.status + ' ' + (d?.error?.status || ''));
+  const d = await r.json().catch(() => ({})); if (!r.ok) throw new Error('gemini ' + r.status + ' ' + (d?.error?.status || '') + ' ' + safeMsg(d?.error?.message));
   const cand = (d.candidates || [])[0] || {}, u = d.usageMetadata || {};
   return { text: ((cand.content || {}).parts || []).map((p) => p.text || '').join('').trim(), ms: Date.now() - t0, tin: u.promptTokenCount || 0, tout: (u.candidatesTokenCount || 0) + (u.thoughtsTokenCount || 0), truncated: cand.finishReason === 'MAX_TOKENS' };
 }
@@ -102,6 +104,7 @@ const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((x
 
 // --rpm N: at most N requests a minute per model, one at a time (for free tiers). A 429 is retried after a pause, up to 4 times.
 const RPM = Number(opt('rpm', 0)) || 0;
+const ERRS = {}; // model -> provider error text -> count (key-free)
 async function callWithRetry(model, prompt) {
   for (let a = 0; ; a++) {
     try { return await callModel(model, prompt); }
@@ -117,7 +120,7 @@ async function runModel(model, repeat, mock) {
       if (!mock && rows.length >= 3 && rows.slice(0, 3).every((r) => r.err)) { rows.push({ c, k, err: 'skipped: first 3 requests failed', raw: { text: '', ms: 0, tin: 0, tout: 0 }, s: null }); continue; }
       let raw, err = '';
       const started = Date.now();
-      try { raw = mock ? mockModel(model, c, k) : await callWithRetry(model, R.mealPrompt(c.text, {})); } catch (e) { err = String(e.message || e); raw = { text: '', ms: 0, tin: 0, tout: 0 }; }
+      try { raw = mock ? mockModel(model, c, k) : await callWithRetry(model, R.mealPrompt(c.text, {})); } catch (e) { err = String(e.message || e); raw = { text: '', ms: 0, tin: 0, tout: 0 }; const m = (ERRS[model] = ERRS[model] || {}); m[err] = (m[err] || 0) + 1; }
       rows.push({ c, k, err, raw, s: err ? null : score(c, raw) }); if (!mock) await new Promise((r) => setTimeout(r, RPM ? Math.max(0, 60000 / RPM - (Date.now() - started)) : 120)); }
   }
   await Promise.all(Array.from({ length: conc }, worker));
@@ -161,5 +164,6 @@ for (const s of summaries) md += `| ${cols.map((c) => s[c[0]] ?? '–').join(' |
 md += `\n## South Indian homemade vegetarian set\n\n| Model | Entries | Dish ID % | Ingredient recall % | kcal ±20% % | Protein ok % | Whole meal kcal ±20% % |\n|---|---|---|---|---|---|---|\n`;
 for (const s of summaries) { const v = s.southVeg; md += `| ${s.model} | ${v.cases} | ${v.identificationPct ?? '–'} | ${v.ingredientRecallPct ?? '–'} | ${v.kcalWithin20Pct ?? '–'} | ${v.proteinOkPct ?? '–'} | ${v.mealKcalWithin20Pct ?? '–'} |\n`; }
 md += `\nPrices used (per 1M tokens in/out): ${summaries.map((s) => `${s.model} ${s.priceInOut}`).join('; ')}. Sources: ${[...new Set(summaries.map((s) => s.priceSource))].join(', ')}.\nFailed requests: ${summaries.map((s) => `${s.model} ${s.failed}`).join(', ')}.\n`;
+for (const [m, e] of Object.entries(ERRS)) md += `\nErrors from ${m}: ${Object.entries(e).map(([t, n]) => `${n} × ${t}`).join('; ')}\n`;
 fs.writeFileSync(path.join(outDir, `report-${stamp}${mock ? '-MOCK' : ''}.md`), md);
 console.log(md);
