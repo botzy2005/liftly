@@ -100,14 +100,25 @@ function score(c, raw) {
 const pct = (a, b) => (b ? Math.round(1000 * a / b) / 10 : null);
 const q = (arr, p) => { if (!arr.length) return null; const s = [...arr].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * (s.length - 1) + 0.5))]; };
 
+// --rpm N: at most N requests a minute per model, one at a time (for free tiers). A 429 is retried after a pause, up to 4 times.
+const RPM = Number(opt('rpm', 0)) || 0;
+async function callWithRetry(model, prompt) {
+  for (let a = 0; ; a++) {
+    try { return await callModel(model, prompt); }
+    catch (e) { if (!/ 429 /.test(String(e.message) + ' ') || a >= 4) throw e; await new Promise((r) => setTimeout(r, 15000 * (a + 1))); }
+  }
+}
 async function runModel(model, repeat, mock) {
-  const rows = [], conc = 3; const jobs = []; for (const c of cases) for (let k = 0; k < repeat; k++) jobs.push({ c, k });
+  const rows = [], conc = RPM ? 1 : 3; const jobs = []; for (const c of cases) for (let k = 0; k < repeat; k++) jobs.push({ c, k });
   let next = 0;
   async function worker() {
     for (;;) { const i = next++; if (i >= jobs.length) return; const { c, k } = jobs[i];
+      // a model that fails its first three requests (no access, no free tier) is not worth waiting on
+      if (!mock && rows.length >= 3 && rows.slice(0, 3).every((r) => r.err)) { rows.push({ c, k, err: 'skipped: first 3 requests failed', raw: { text: '', ms: 0, tin: 0, tout: 0 }, s: null }); continue; }
       let raw, err = '';
-      try { raw = mock ? mockModel(model, c, k) : await callModel(model, R.mealPrompt(c.text, {})); } catch (e) { err = String(e.message || e); raw = { text: '', ms: 0, tin: 0, tout: 0 }; }
-      rows.push({ c, k, err, raw, s: err ? null : score(c, raw) }); if (!mock) await new Promise((r) => setTimeout(r, 120)); }
+      const started = Date.now();
+      try { raw = mock ? mockModel(model, c, k) : await callWithRetry(model, R.mealPrompt(c.text, {})); } catch (e) { err = String(e.message || e); raw = { text: '', ms: 0, tin: 0, tout: 0 }; }
+      rows.push({ c, k, err, raw, s: err ? null : score(c, raw) }); if (!mock) await new Promise((r) => setTimeout(r, RPM ? Math.max(0, 60000 / RPM - (Date.now() - started)) : 120)); }
   }
   await Promise.all(Array.from({ length: conc }, worker));
   return rows;
