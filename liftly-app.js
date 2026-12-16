@@ -24,6 +24,7 @@
     var d = new Date(key + 'T12:00:00');
     return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
   }
+  function fmtDateY(key) { return fmtDate(key) + (/^\d{4}/.test(key || '') && key.slice(0, 4) !== today().slice(0, 4) ? ' ' + key.slice(0, 4) : ''); }
   function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); }
   function round1(v) { return Math.round(v * 10) / 10; }
   function debounce(fn, ms) { var t = 0; return function () { var a = arguments, self = this; clearTimeout(t); t = setTimeout(function () { fn.apply(self, a); }, ms); }; }
@@ -1447,7 +1448,7 @@
     var anySets = Object.keys(sets).length > 0;
     var ebLine = eb.maint ? (eb.avgIntake ? 'You ate about <b>' + eb.avgIntake.toLocaleString() + ' kcal</b> on ' + eb.loggedDays + ' logged day' + (eb.loggedDays === 1 ? '' : 's') + ' in the last two weeks (today excluded). At ' + eb.maint.toLocaleString() + ' kcal maintenance that predicts about <b>' + signed(eb.kgWeek, 2) + ' kg/week</b>.' + (eb.loggedDays < 10 ? ' With few logged days, treat this as rough.' : '') : 'Log food on a few full days to see what your current eating predicts.') : 'Save a Build setup to get a maintenance estimate.';
     host.innerHTML = '<div class="page-title-row"><div><h3>Your progress</h3><p>Built only from what you log: weigh-ins, food, finished workouts and activity.</p></div><div class="range-chips" role="group" aria-label="Chart range">' + [[7, '7D'], [28, '28D'], [90, '90D'], [365, '1Y']].map(function (r) { return '<button type="button" data-action="range" data-range="' + r[0] + '" class="' + (range === r[0] ? 'selected' : '') + '" aria-pressed="' + (range === r[0]) + '">' + r[1] + '</button>'; }).join('') + '</div></div>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT · CALORIES · ' + (range === 365 ? '1Y' : range + 'D') + '</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' +
+      bodyweightPanel() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT · CALORIES · ' + (range === 365 ? '1Y' : range + 'D') + '</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' +
       '<div class="fuel-glance"><div><strong>' + (chart.latestAvg ? chart.latestAvg.toFixed(1) : '—') + '<i>kg</i></strong><small>7-day average weight</small></div><div><strong>' + (chart.change == null ? '—' : signed(chart.change, 2)) + '<i>kg</i></strong><small>change over this range</small></div><div><strong>' + (chart.avgKcal ? chart.avgKcal.toLocaleString() : '—') + '</strong><small>avg kcal · ' + chart.kcalDays + ' logged day' + (chart.kcalDays === 1 ? '' : 's') + '</small></div></div>' +
       (chart.empty ? '<p class="empty">Log weigh-ins and food to see your bodyweight and calories together.</p>' : chart.svg + '<div class="wc-legend"><span class="l-line">7-day average weight</span><span class="l-dot">weigh-in</span><span class="l-bar">daily kcal</span><span class="l-target">kcal target</span></div>') +
       '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><input name="date" type="date" value="' + today() + '" max="' + today() + '" aria-label="Weigh-in date"><button class="button small" type="submit">＋ Log weight</button></form>' +
@@ -1567,56 +1568,136 @@
   }
 
   /* ================= Goal curve ================= */
+  // Bodyweight analysis (LiftlyResearch.bodyweightAnalysis) with this account's Build, vacations and today.
+  function bwInputs() {
+    var b = app.build, valid = b && R.buildValid(b), t = valid ? targets() : null, tw = valid ? num(b.targetWeight) : 0;
+    var vacs = (app.vacations || []).map(function (v) { return { from: v.from, to: v.to }; });
+    if (app.vacation && app.vacation.from) vacs.push({ from: app.vacation.from, to: app.vacation.until && app.vacation.until < today() ? app.vacation.until : today() });
+    var plan = valid ? (b.goal === 'lose' ? -(t.weeklyKg || 0) : b.goal === 'gain' ? (t.weeklyKg || 0) : 0) : null;
+    return {
+      today: today(), vacations: vacs, planKgWeek: plan,
+      start: valid && num(b.weight) > 0 ? { kg: num(b.weight), date: b.savedAt ? R.dateKey(b.savedAt) : null } : null,
+      target: tw >= 35 && tw <= 250 && valid && Math.abs(tw - num(b.weight)) >= 0.2 ? tw : null,
+      eventDate: valid && b.eventEnabled && /^\d{4}-\d{2}-\d{2}$/.test(b.eventDate || '') ? b.eventDate : null, goal: valid ? b.goal : ''
+    };
+  }
+  function bwAnalysis() { var o = bwInputs(), a = R.bodyweightAnalysis(app.weights, o); a.inputs = o; return a; }
+  var CONF_TXT = {
+    paused: 'Not enough weigh-ins yet: the rate and projections are paused until there are 6 weigh-in days covering at least 14 days.',
+    provisional: 'Provisional: fewer than 10 weigh-in days or under 3 weeks of data. Treat the rate and dates as rough.',
+    low: 'Low confidence: your weigh-ins vary a lot, so the likely range is wide.',
+    medium: 'Medium confidence.', high: 'High confidence: steady weigh-ins over 3–4 weeks.'
+  };
+  var VERDICT = {
+    'on-track': ['On track', 'ok'], faster: ['Faster than planned', 'warn'], slower: ['Slower than planned', 'warn'], opposite: ['Moving the other way', 'warn'],
+    stable: ['Stable', 'ok'], gaining: ['Gaining', 'warn'], losing: ['Losing', 'warn'], unknown: ['Not enough data', '']
+  };
+  function kgW(v) { return signed(v, 2) + ' kg/week'; }
+  function rangeTxt(x) { return x && x !== 'beyond' ? fmtDateY(x.date) : x === 'beyond' ? 'over 2 years' : ''; }
+  function bodyweightPanel() {
+    var a = bwAnalysis(), o = a.inputs;
+    if (!a.latest) return '<section class="panel bw-panel"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT · OVERVIEW</span></div><p class="empty">Log a morning weigh-in to start. Weigh after the toilet, before food or water, ideally every day.</p></section>';
+    var tile = function (v, u, label, sub) { return '<div><strong>' + v + (u ? '<i>' + u + '</i>' : '') + '</strong><small>' + label + (sub ? '<em>' + sub + '</em>' : '') + '</small></div>'; };
+    var rate = a.rate, v = VERDICT[a.plan.verdict] || VERDICT.unknown;
+    var tiles = tile(a.latest.kg.toFixed(1), 'kg', 'latest weigh-in', esc(fmtDate(a.latest.date))) +
+      tile(a.avg7.kg != null ? a.avg7.kg.toFixed(1) : '—', 'kg', '7-day average', a.avg7.n + ' weigh-in' + (a.avg7.n === 1 ? '' : 's')) +
+      tile(rate ? signed(rate.kgWeek, 2) : '—', rate ? 'kg/wk' : '', '28-day trend', rate ? 'likely ' + signed(rate.lo, 2) + ' to ' + signed(rate.hi, 2) : 'needs more weigh-ins') +
+      (a.start ? tile(a.total != null ? signed(a.total, 1) : '—', 'kg', 'since start', esc(a.start.kg.toFixed(1) + ' kg' + (a.start.date ? ' on ' + fmtDate(a.start.date) : '')) + (a.totalPct != null ? ' · ' + signed(a.totalPct, 1) + '%' : '')) : '');
+    var wk = function (c, label) { return '<div><span>' + label + '</span><b>' + (c.kg != null ? signed(c.kg, 2) + ' kg' : '—') + '</b><small>' + (c.kg != null ? 'average ' + c.a.kg.toFixed(1) + ' kg (' + c.a.n + ' weigh-ins) vs ' + c.b.kg.toFixed(1) + ' kg (' + c.b.n + ')' : 'needs 2+ weigh-ins in each week') + '</small></div>'; };
+    var planLine = o.planKgWeek == null ? 'Save a Build setup to compare with a planned rate.' : o.planKgWeek === 0 ? 'Your Build goal keeps weight roughly steady (within ±0.15 kg/week).' : 'Planned ' + kgW(o.planKgWeek) + ' (your Build pace).';
+    var verdictTxt = a.plan.verdict === 'unknown' ? '' : a.plan.verdict === 'on-track' ? 'Your measured rate is within the expected range of your plan.' :
+      a.plan.verdict === 'faster' ? (o.planKgWeek < 0 ? 'Losing faster than planned. Early in a diet much of this is water; if it continues, consider whether the deficit is too large.' : 'Gaining faster than planned: some is water and glycogen, but a steady excess adds fat.') :
+      a.plan.verdict === 'slower' ? 'Slower than planned. Check that food logs are complete before changing anything; Liftly will suggest a calorie change only with your approval.' :
+      a.plan.verdict === 'opposite' ? 'Weight is moving away from your goal. One or two weeks can be water; look at the 30-day change.' :
+      a.plan.verdict === 'stable' ? 'Weight is steady, as your goal intends.' : 'Weight is changing although your goal is to hold it.';
+    return '<section class="panel bw-panel"><div class="dash-card-top"><span class="dash-kicker">BODYWEIGHT · OVERVIEW</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' +
+      '<div class="fuel-glance bw-glance">' + tiles + '</div>' +
+      '<div class="bw-weekly"><div class="bw-weekly-grid">' + wk(a.change7, 'Last 7 days') + wk(a.change30, 'Last 30 days') +
+      '<div><span>Average rate</span><b>' + (rate ? kgW(rate.kgWeek) : '—') + '</b><small>' + (rate ? 'Theil–Sen slope over 28 days · likely range ' + signed(rate.lo, 2) + ' to ' + signed(rate.hi, 2) : 'needs 6 weigh-in days over 14+ days') + '</small></div>' +
+      '<div><span>Against plan</span><b class="bw-verdict ' + v[1] + '">' + v[0] + '</b><small>' + esc(planLine) + '</small></div></div>' +
+      (verdictTxt ? '<p class="progress-note">' + verdictTxt + '</p>' : '') + '</div>' +
+      '<p class="progress-note small bw-conf" data-conf="' + a.confidence + '"><b>' + (a.confidence === 'paused' ? 'Paused' : a.confidence.charAt(0).toUpperCase() + a.confidence.slice(1)) + '</b> · Based on ' + a.window.days + ' weigh-in day' + (a.window.days === 1 ? '' : 's') + ' over the last 28 days' + (a.window.excludedVacation ? ' (' + a.window.excludedVacation + ' vacation day' + (a.window.excludedVacation === 1 ? '' : 's') + ' left out)' : '') + '. ' + CONF_TXT[a.confidence] + (a.stale ? ' Your last weigh-in was ' + esc(fmtDate(a.latest.date)) + '.' : '') + ' Weekly changes compare weekly averages, not single mornings; daily swings of 0.5–1.5 kg are mostly water, salt and food in the gut, not fat.</p></section>';
+  }
+  /* ================= Goal curve ================= */
   function goalCurve() {
     var b = app.build; if (!b || !R.buildValid(b)) return { reason: 'Save a Build setup to see your goal curve.' };
-    var t = targets(), tl = R.timeline(b, t), target = num(b.targetWeight);
-    if (!tl) return { reason: 'Add a target weight in Build to draw the curve.' };
-    var series = rollingAverage(R.datedWeights(app.weights), 7).filter(function (w) { return w.date >= daysAgoKey(83); });
-    var cur = series.length ? series[series.length - 1] : { date: today(), kg: num(b.weight) };
-    var plan = tl.goalMatches && t.weeklyKg > 0 ? t.weeklyKg : 0, dir = tl.direction === 'lose' ? -1 : 1;
-    var remaining = Math.abs(target - cur.kg), crossed = (dir < 0 && cur.kg <= target) || (dir > 0 && cur.kg >= target);
-    var planWeeks = plan && !crossed ? Math.min(78, Math.ceil(remaining / plan)) : 0;
-    var planEnd = R.localDay(new Date(new Date(today() + 'T12:00:00').getTime() + planWeeks * 7 * 86400000));
-    var ev = b.eventEnabled && /^\d{4}-\d{2}-\d{2}$/.test(b.eventDate || '') && b.eventDate > today() ? b.eventDate : '';
-    var trend = R.weightTrend(R.datedWeights(app.weights).filter(function (w) { return w.date >= daysAgoKey(28); }));
-    var trendOk = trend != null && !crossed && ((dir < 0 && trend < -0.0005) || (dir > 0 && trend > 0.0005));
-    var trendDays = trendOk ? Math.min(540, Math.ceil(remaining / Math.abs(trend))) : 0;
-    var trendEta = trendOk ? R.localDay(new Date(new Date(today() + 'T12:00:00').getTime() + trendDays * 86400000)) : '';
-    var startKey = series.length ? series[0].date : daysAgoKey(28);
-    var endKey = [planEnd, ev, trendEta && trendDays <= 365 ? trendEta : '', R.localDay(new Date(Date.now() + 28 * 86400000))].filter(Boolean).sort().pop();
-    var W = 600, H = 220, L = 40, Rr = 14, top = 14, bottom = 190, span = Math.max(1, R.dayCount(endKey, startKey));
-    var x = function (k) { return L + R.dayCount(k, startKey) / span * (W - L - Rr); };
-    var vals = series.map(function (w) { return w.kg; }).concat([target, cur.kg]);
-    var lo = Math.min.apply(null, vals) - 0.6, hi = Math.max.apply(null, vals) + 0.6, y = function (v) { return top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top); };
-    var pts = function (a) { return a.map(function (p) { return x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1); }).join(' '); };
-    var svg = '<svg class="gc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Goal curve: weight trend and projection to ' + target + ' kg">' +
-      '<line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(target).toFixed(1) + '" y2="' + y(target).toFixed(1) + '"></line><text class="wc-axis" x="2" y="' + (y(target) + 3).toFixed(1) + '">' + target + '</text>' +
+    var a = bwAnalysis(), o = a.inputs;
+    if (!o.target) return { reason: 'Add a target weight in Build to draw the curve.' };
+    var target = o.target, p = a.projection, startKey = o.start && o.start.date ? o.start.date : (a.days.length ? a.days[0].date : today());
+    if (startKey < daysAgoKey(180)) startKey = daysAgoKey(180);
+    if (a.days.length && a.days[0].date > startKey && R.dayCount(a.days[0].date, startKey) > 60) startKey = a.days[0].date;
+    var planEndKey = null;
+    if (o.start && o.planKgWeek && (target - o.start.kg) * o.planKgWeek > 0) planEndKey = R.localDay(new Date(new Date((o.start.date || today()) + 'T12:00:00').getTime() + Math.abs(target - o.start.kg) / Math.abs(o.planKgWeek) * 7 * 86400000));
+    var cap = R.localDay(new Date(Date.now() + 365 * 86400000));
+    var ends = [R.localDay(new Date(Date.now() + 28 * 86400000))];
+    if (p.latest && p.latest !== 'beyond') ends.push(p.latest.date); else if (p.earliest && p.earliest !== 'beyond') ends.push(R.localDay(new Date(new Date(p.earliest.date + 'T12:00:00').getTime() + 56 * 86400000)));
+    // The plan sets the range only when there is no measured projection; otherwise a slow plan would squash the chart.
+    if (planEndKey && !(p.rates && (p.status === 'range' || p.status === 'open'))) ends.push(planEndKey); if (o.eventDate) ends.push(o.eventDate);
+    var endKey = ends.sort().pop(); if (endKey > cap) endKey = cap;
+    var narrow = window.innerWidth < 650, W = narrow ? 340 : 600, H = narrow ? 230 : 240, L = 36, Rr = 12, top = 14, bottom = H - 30;
+    var span = Math.max(1, R.dayCount(endKey, startKey)), x = function (k) { return L + Math.max(0, Math.min(span, R.dayCount(k, startKey))) / span * (W - L - Rr); };
+    var shown = a.days.filter(function (d) { return d.date >= startKey; }), sm = a.smooth.filter(function (d) { return d.date >= startKey; });
+    var now = a.trendNow != null ? a.trendNow : a.current ? a.current.kg : (o.start ? o.start.kg : target);
+    var vals = shown.map(function (d) { return d.kg; }).concat([target, now]).concat(o.start ? [o.start.kg] : []);
+    var lo = Math.min.apply(null, vals) - 0.6, hi = Math.max.apply(null, vals) + 0.6, y = function (v) { return top + (1 - (Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo || 1)) * (bottom - top); };
+    var pt = function (k, v) { return x(k).toFixed(1) + ',' + y(v).toFixed(1); };
+    var at = function (rate, k) { return now + rate * R.dayCount(k, today()) / 7; };
+    var proj = '', cone = '';
+    if (p.rates && (p.status === 'range' || p.status === 'open')) {
+      var endFor = function (r) { if (!(r * (target - now) > 0)) return [endKey, at(r, endKey)]; var d = R.localDay(new Date(Date.now() + (target - now) / r * 7 * 86400000)); return d > endKey ? [endKey, at(r, endKey)] : [d, target]; };
+      var f = endFor(p.rates.fast), sl = endFor(p.rates.slow), m = endFor(p.rates.mid);
+      cone = '<polygon class="gc-cone' + (p.provisional ? ' provisional' : '') + '" points="' + [pt(today(), now), pt(f[0], f[1]), (f[1] === target && sl[1] === target ? '' : pt(endKey, f[1])), pt(sl[0], sl[1])].filter(Boolean).join(' ') + '"></polygon>';
+      proj = '<polyline class="gc-trend" points="' + pt(today(), now) + ' ' + pt(m[0], m[1]) + '"></polyline>';
+    }
+    var segs = [], cur = [];
+    sm.forEach(function (d) { if (d.gapBefore && cur.length) { segs.push(cur); cur = []; } cur.push(d); }); if (cur.length) segs.push(cur);
+    var gaps = []; for (var i = 1; i < shown.length; i++) if (R.dayCount(shown[i].date, shown[i - 1].date) > 7) gaps.push([shown[i - 1].date, shown[i].date]);
+    var vacs = o.vacations.filter(function (v) { return v.to >= startKey && v.from <= endKey; });
+    var mil = (a.milestones || []).filter(function (mm) { return mm.frac < 1; });
+    var svg = '<svg class="gc-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Goal curve: weigh-ins, smoothed trend, original plan and projection to ' + target + ' kg">' +
+      vacs.map(function (v) { return '<rect class="gc-vac" x="' + x(v.from).toFixed(1) + '" y="' + top + '" width="' + Math.max(2, x(v.to) - x(v.from)).toFixed(1) + '" height="' + (bottom - top) + '"><title>Vacation ' + esc(fmtDate(v.from)) + '–' + esc(fmtDate(v.to)) + ': left out of the rate</title></rect>'; }).join('') +
+      gaps.map(function (g) { return '<rect class="gc-gap" x="' + x(g[0]).toFixed(1) + '" y="' + (bottom - 6) + '" width="' + Math.max(2, x(g[1]) - x(g[0])).toFixed(1) + '" height="6"><title>No weigh-ins ' + esc(fmtDate(g[0])) + ' to ' + esc(fmtDate(g[1])) + '</title></rect>'; }).join('') +
+      '<line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(target).toFixed(1) + '" y2="' + y(target).toFixed(1) + '"></line><text class="wc-axis gc-label" x="2" y="' + (y(target) + 4).toFixed(1) + '">' + target + '</text>' +
+      mil.map(function (mm) { return '<line class="gc-mile' + (mm.reached ? ' hit' : '') + '" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(mm.kg).toFixed(1) + '" y2="' + y(mm.kg).toFixed(1) + '"></line>'; }).join('') +
       '<line class="gc-today" x1="' + x(today()).toFixed(1) + '" x2="' + x(today()).toFixed(1) + '" y1="' + top + '" y2="' + bottom + '"></line>' +
-      (ev ? '<line class="gc-event" x1="' + x(ev).toFixed(1) + '" x2="' + x(ev).toFixed(1) + '" y1="' + top + '" y2="' + bottom + '"></line><text class="wc-axis" text-anchor="end" x="' + (x(ev) - 3).toFixed(1) + '" y="' + (top + 9) + '">event</text>' : '') +
-      (ev && !crossed ? '<polyline class="gc-need" points="' + pts([[cur.date, cur.kg], [ev, target]]) + '"></polyline>' : '') +
-      (planWeeks ? '<polyline class="gc-plan" points="' + pts([[cur.date, cur.kg], [planEnd, target]]) + '"></polyline>' : '') +
-      (trendOk ? '<polyline class="gc-trend" points="' + pts([[cur.date, cur.kg], [trendDays <= 365 ? trendEta : endKey, trendDays <= 365 ? target : cur.kg + (trend > 0 ? 1 : -1) * Math.abs(trend) * span]]) + '"></polyline>' : '') +
-      (series.length > 1 ? '<polyline class="wc-line" points="' + pts(series.map(function (w) { return [w.date, w.kg]; })) + '"></polyline>' : '') +
-      '<circle class="wc-dot" cx="' + x(cur.date).toFixed(1) + '" cy="' + y(cur.kg).toFixed(1) + '" r="4"></circle>' +
-      '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(startKey)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">' + esc(fmtDate(endKey)) + '</text></svg>';
-    return { svg: svg, cur: cur, target: target, tl: tl, plan: plan, planWeeks: planWeeks, planEnd: planEnd, ev: ev, trend: trend, trendOk: trendOk, trendEta: trendEta, trendDays: trendDays, crossed: crossed, remaining: remaining, hasWeights: series.length > 0 };
+      (o.eventDate ? '<line class="gc-event" x1="' + x(o.eventDate).toFixed(1) + '" x2="' + x(o.eventDate).toFixed(1) + '" y1="' + top + '" y2="' + bottom + '"></line><text class="wc-axis gc-label" text-anchor="end" x="' + (x(o.eventDate) - 3).toFixed(1) + '" y="' + (top + 10) + '">event</text>' + (p.status !== 'reached' ? '<polyline class="gc-need" points="' + pt(today(), now) + ' ' + pt(o.eventDate, target) + '"></polyline>' : '') : '') +
+      (planEndKey ? '<polyline class="gc-plan" points="' + pt(o.start.date || today(), o.start.kg) + ' ' + pt(planEndKey > endKey ? endKey : planEndKey, planEndKey > endKey ? o.start.kg + o.planKgWeek * R.dayCount(endKey, o.start.date || today()) / 7 : target) + '"></polyline>' : '') +
+      cone + proj +
+      shown.map(function (d) { return '<circle class="wc-dot' + (d.vacation ? ' vac' : '') + '" cx="' + x(d.date).toFixed(1) + '" cy="' + y(d.kg).toFixed(1) + '" r="' + (narrow ? 2.4 : 3) + '"><title>' + esc(fmtDate(d.date)) + ': ' + d.kg.toFixed(1) + ' kg' + (d.vacation ? ' (vacation, left out of the rate)' : '') + '</title></circle>'; }).join('') +
+      segs.filter(function (sg) { return sg.length > 1; }).map(function (sg) { return '<polyline class="wc-line gc-smooth" points="' + sg.map(function (d) { return pt(d.date, d.kg); }).join(' ') + '"></polyline>'; }).join('') +
+      (a.milestones || []).filter(function (mm) { return mm.reached && mm.reached >= startKey; }).map(function (mm) { return '<circle class="gc-hit" cx="' + x(mm.reached).toFixed(1) + '" cy="' + y(mm.kg).toFixed(1) + '" r="5"><title>' + Math.round(mm.frac * 100) + '% milestone, ' + mm.kg + ' kg, reached ' + esc(fmtDate(mm.reached)) + '</title></circle>'; }).join('') +
+      '<text class="wc-axis gc-label" x="' + L + '" y="' + (H - 8) + '">' + esc(fmtDate(startKey)) + '</text><text class="wc-axis gc-label" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 8) + '">' + esc(fmtDateY(endKey)) + '</text>' +
+      (Math.abs(y(target) - top) > 14 ? '<text class="wc-axis gc-label" x="2" y="' + (top + 8) + '">' + hi.toFixed(1) + '</text>' : '') + (Math.abs(y(target) - bottom) > 14 ? '<text class="wc-axis gc-label" x="2" y="' + bottom + '">' + lo.toFixed(1) + '</text>' : '') + '</svg>';
+    return { svg: svg, a: a, o: o, target: target, now: now, planEndKey: planEndKey, endKey: endKey };
   }
   function goalCurvePanel() {
     var g = goalCurve();
     if (g.reason) return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">GOAL CURVE</span><button class="text-link" type="button" data-go="build">Open Build ↗</button></div><p class="empty">' + esc(g.reason) + '</p></section>';
-    var notes = [];
-    if (g.crossed) notes.push('Your 7-day average is already at or past ' + g.target + ' kg. Time to set the next target.');
+    var a = g.a, o = g.o, p = a.projection, notes = [];
+    if (p.status === 'reached') notes.push('<b>Target reached:</b> your trend weight is at or past ' + g.target + ' kg. Set the next target in Build when you are ready; holding at maintenance for a few weeks first helps the new weight settle.');
+    else if (p.status === 'paused') notes.push('<b>Projection paused:</b> it needs 6 weigh-in days covering at least 14 days in the last 4 weeks, so a few days of water weight cannot set a date.' + (p.plan && p.plan !== 'beyond' ? ' At your planned pace you would reach ' + g.target + ' kg around ' + esc(fmtDate(p.plan.date)) + ' (plan, not measured).' : ''));
     else {
-      if (g.planWeeks) notes.push('Plan pace ' + g.plan.toFixed(2) + ' kg/week → ' + g.target + ' kg around <b>' + esc(fmtDate(g.planEnd)) + '</b> (' + g.planWeeks + ' weeks).');
-      else if (!g.tl.goalMatches) notes.push('Your goal in Build does not match the direction to ' + g.target + ' kg, so there is no plan line.');
-      if (g.ev) notes.push('To reach it by ' + esc(fmtDate(g.ev)) + ' you would need ' + (g.tl.requiredKgWeek != null ? g.tl.requiredKgWeek.toFixed(2) + ' kg/week' + (g.tl.requiredPct > 1 ? ' (' + g.tl.requiredPct + '% of bodyweight, aggressive)' : '') : 'a faster pace') + '.');
-      if (g.trendOk) notes.push('Your logged trend is ' + signed(g.trend * 7, 2) + ' kg/week' + (g.trendDays <= 365 ? ' → ' + g.target + ' kg around <b>' + esc(fmtDate(g.trendEta)) + '</b> if it holds.' : ': more than a year away at this rate.'));
-      else if (g.hasWeights) notes.push('Your 4-week trend is flat or moving away from ' + g.target + ' kg, so there is no trend projection yet.');
-      else notes.push('Log weigh-ins on several days to add your real trend to the curve.');
+      var lbl = p.provisional ? ' <span class="bw-tag">provisional</span>' : '';
+      if (p.status === 'range') notes.push('<b>Likely between ' + esc(rangeTxt(p.earliest)) + ' and ' + esc(rangeTxt(p.latest)) + '</b>' + lbl + ', if your measured rate (' + kgW(a.rate.kgWeek) + ', likely ' + signed(a.rate.lo, 2) + ' to ' + signed(a.rate.hi, 2) + ') continues.');
+      else if (p.status === 'open') notes.push('<b>Earliest around ' + esc(rangeTxt(p.earliest)) + '</b>' + lbl + ', but your rate could be close to zero, so there is no reliable latest date yet.');
+      else notes.push('<b>No reliable date:</b> your 4-week trend is flat or moving away from ' + g.target + ' kg.');
+      if (p.capped) notes.push('Your recent rate is faster than Liftly projects (' + (o.planKgWeek < 0 || g.target < g.now ? 'loss above 1% of bodyweight a week' : 'gain above 0.5% a week') + '); that pace is mostly water and not sustainable, so the projection uses the safer rate.');
+      if (p.plan) notes.push('At your planned pace (' + kgW(o.planKgWeek) + ') you would reach it around ' + esc(rangeTxt(p.plan)) + ' (plan, not measured).');
     }
-    return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">GOAL CURVE · ' + g.cur.kg.toFixed(1) + ' → ' + g.target + ' KG</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' + g.svg +
-      '<div class="wc-legend"><span class="l-line">7-day average</span><span class="gc-key plan">plan pace</span><span class="gc-key trend">your trend</span>' + (g.ev ? '<span class="gc-key need">needed for event</span>' : '') + '</div>' +
-      notes.map(function (n) { return '<p class="progress-note">' + n + '</p>'; }).join('') + '<p class="progress-note">Projections are estimates: real weight moves in steps and water swings.</p></section>';
+    if (p.event) notes.push('Event ' + esc(fmtDateY(p.event.date)) + ': ' + ({ likely: 'likely reached by then', possible: 'possible, not certain', unlikely: 'unlikely at the current rate', unknown: 'not enough data yet' })[p.event.verdict] + '. It would need ' + kgW(p.event.requiredKgWeek) + (p.event.requiredPct > 1 ? ' (' + p.event.requiredPct + '% of bodyweight a week: too aggressive; consider moving the date or the target)' : '') + '.');
+    var mil = (a.milestones || []).map(function (m) {
+      var name = m.frac === 1 ? 'Target' : Math.round(m.frac * 100) + '%';
+      return '<li class="' + (m.reached ? 'hit' : '') + '"><span>' + name + ' · ' + m.kg.toFixed(1) + ' kg</span><small>' + (m.reached ? 'reached ' + esc(fmtDate(m.reached)) + ' (smoothed trend)' : m.earliest && m.latest ? 'likely ' + esc(fmtDateY(m.earliest)) + ' – ' + esc(fmtDateY(m.latest)) : m.earliest ? 'earliest ' + esc(fmtDateY(m.earliest)) : 'no reliable date yet') + '</small></li>';
+    }).join('');
+    var dirWord = g.target < (a.start ? a.start.kg : g.now) ? 'Lose' : 'Gain';
+    var phases = '<ol class="bw-phases"><li><b>' + dirWord + ' to ' + g.target + ' kg</b><small>' + (a.start ? 'from ' + a.start.kg.toFixed(1) + ' kg' + (a.start.date ? ' (' + esc(fmtDate(a.start.date)) + ')' : '') : '') + (o.planKgWeek ? ' at ' + kgW(o.planKgWeek) + ' planned' : '') + '</small></li>' +
+      (o.eventDate ? '<li><b>Event · ' + esc(fmtDateY(o.eventDate)) + '</b><small>from your Build</small></li>' : '') +
+      '<li><b>Hold at maintenance</b><small>suggested for 2–4 weeks after reaching the target; not a setting, and nothing changes until you update Build</small></li></ol>';
+    return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">GOAL CURVE · ' + g.now.toFixed(1) + ' → ' + g.target + ' KG</span><a class="text-link" href="science.html#weight">Method ↗</a></div>' + g.svg +
+      '<div class="wc-legend"><span class="l-dot">weigh-in (measured)</span><span class="l-line">smoothed trend</span>' + (g.planEndKey ? '<span class="gc-key plan">original plan</span>' : '') + '<span class="gc-key trend">projection (estimate)</span>' + (o.eventDate ? '<span class="gc-key need">needed for event</span>' : '') + '</div>' +
+      notes.map(function (n) { return '<p class="progress-note">' + n + '</p>'; }).join('') +
+      '<details class="progress-more bw-more"><summary>Milestones and phases</summary>' + (mil ? '<ul class="bw-miles">' + mil + '</ul>' : '') + phases + '</details>' +
+      '<p class="progress-note small">Dots are your weigh-ins; everything else is an estimate. The shaded cone is the likely range from your measured rate; dates are ranges, not promises. Shaded columns are vacations, left out of the rate; marks on the bottom edge are gaps of more than a week without weigh-ins.</p></section>';
   }
 
   /* ================= Vacation mode ================= */

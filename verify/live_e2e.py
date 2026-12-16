@@ -129,6 +129,23 @@ with sync_playwright() as p:
     chk('records: the other device shows the PR on Today', d2.locator('.today-prs').count() == 1 and '60 kg × 8' in d2.text_content('.today-prs'))
     d2.click('.tab[data-view="progress"]'); d2.wait_for_timeout(500)
     chk('records: Progress shows the all-time best e1RM', d2.locator('[data-lift]').count() >= 1 and '76 kg' in d2.text_content('#view-progress'))
+    # bodyweight: offline weigh-ins on device 1 reach device 2; overview and goal curve agree
+    import datetime as _dt
+    _dk = lambda n: (_dt.date.today() - _dt.timedelta(days=n)).isoformat()
+    BWA = "(()=>{const a=JSON.parse(localStorage.getItem('liftly-functional-v1'));const r=LiftlyResearch.bodyweightAnalysis(a.weights,{today:LiftlyResearch.today()});return JSON.stringify({n:r.days.length,rate:r.rate,avg7:r.avg7,c7:r.change7})})()"
+    d1.click('.tab[data-view="progress"]'); d1.wait_for_timeout(800)
+    c1.set_offline(True); d1.evaluate("window.dispatchEvent(new Event('offline'))")
+    for n, kg in [(9, 80.6), (7, 80.2), (5, 80.4), (3, 79.9), (1, 79.7)]:
+        d1.fill('#view-progress [data-form="weight"] input[name=weight]', str(kg)); d1.fill('#view-progress [data-form="weight"] input[name=date]', _dk(n))
+        d1.click('#view-progress [data-form="weight"] button'); d1.wait_for_timeout(300)
+    nw = d1.evaluate("JSON.parse(localStorage.getItem('liftly-functional-v1')).weights.length")
+    chk('bodyweight: overview shows offline weigh-ins', d1.locator('.bw-panel').count() == 1 and '7-day average' in d1.text_content('.bw-panel') and nw >= 5, nw)
+    chk('bodyweight: projection paused with this little data', d1.locator('.bw-conf[data-conf="paused"]').count() == 1)
+    c1.set_offline(False); d1.evaluate("window.dispatchEvent(new Event('online'))"); d1.wait_for_timeout(8000)
+    d2.reload(); ok = wait_for(d2, "JSON.parse(localStorage.getItem('liftly-functional-v1')).weights.length===%d" % nw, 30000)
+    chk('bodyweight: offline weigh-ins reach the other device', ok)
+    d2.click('.tab[data-view="progress"]'); d2.wait_for_timeout(600)
+    chk('bodyweight: both devices show the same analysis', d1.evaluate(BWA) == d2.evaluate(BWA) and d2.locator('.bw-panel').count() == 1, (d1.evaluate(BWA), d2.evaluate(BWA)))
     # account switching
     sign_out(d1); signin(d1, B); onboard(d1, 'Verify B'); d1.wait_for_timeout(3000)
     sb = state(d1)

@@ -65,6 +65,127 @@
     return slopes.length ? median(slopes) : null;
   }
 
+  /* ---------- Bodyweight analysis: overview, smoothed trend, rate with a range, projection, milestones ----------
+     Worked out from weigh-ins each time; nothing is stored. Measured values (weigh-ins, weekly averages) are kept apart
+     from estimates (smoothed trend, rate, projection), and every estimate says how much data it rests on.
+       Daily value      the mean of that day's weigh-ins (several weigh-ins on one day count once).
+       Smoothed trend   each day moves 10% of the way to the day's weigh-in, more after a gap (1 − 0.9^days); one salty or
+                        watery morning moves it about a tenth. A gap of more than 7 days breaks the line.
+       Rate             Theil–Sen slope over the last 28 days, with a 90% range (Sen 1968, normal approximation). Vacation days
+                        and the 2 days after are left out: travel water and salt are not real change.
+       Confidence       fewer than 6 days or under 14 days covered: paused. Fewer than 10 days or under 21 days: provisional.
+                        Otherwise by the width of the range.
+       Trend weight     where the rate line sits today (median of weigh-ins carried along the slope): used for projections,
+                        because the smoothed line trails a steady trend by about a week.
+       Projection       remaining kg ÷ the rate range gives a date range, never one date; capped at 2 years. If the range
+                        reaches zero or points away from the target, there is no reliable date. Loss faster than 1% of
+                        bodyweight a week or gain faster than 0.5% a week is not used: it is mostly water. */
+  var Z90 = 1.645;
+  function dailyWeights(weights) {
+    var by = {};
+    datedWeights(weights).forEach(function (w) { (by[w.date] = by[w.date] || []).push(w.kg); });
+    return Object.keys(by).sort().map(function (d) { var a = by[d]; return { date: d, kg: Math.round(a.reduce(function (s, v) { return s + v; }, 0) / a.length * 100) / 100, n: a.length }; });
+  }
+  function addDays(key, n) { var d = new Date(key + 'T12:00:00'); d.setDate(d.getDate() + n); return localDay(d); }
+  function senSlope(points) {
+    var slopes = [];
+    for (var i = 0; i < points.length; i++) for (var j = i + 1; j < points.length; j++) { var dd = dayCount(points[j].date, points[i].date); if (dd > 0) slopes.push((points[j].kg - points[i].kg) / dd); }
+    if (!slopes.length) return null;
+    slopes.sort(function (a, b) { return a - b; });
+    var n = points.length, N = slopes.length, C = Z90 * Math.sqrt(n * (n - 1) * (2 * n + 5) / 18);
+    var lo = Math.max(0, Math.min(N - 1, Math.round((N - C) / 2) - 1)), hi = Math.max(0, Math.min(N - 1, Math.round((N + C) / 2)));
+    return { slope: median(slopes), lo: slopes[lo], hi: slopes[hi] };
+  }
+  function bodyweightAnalysis(weights, o) {
+    o = o || {};
+    var t = o.today || today(), days = dailyWeights(weights).filter(function (d) { return d.date <= t; });
+    var vac = (o.vacations || []).filter(function (v) { return v && v.from; });
+    var affected = function (k) { return vac.some(function (v) { return k >= v.from && k <= addDays(v.to || t, 2); }); };
+    days.forEach(function (d) { d.vacation = affected(d.date); });
+    var res = { days: days, latest: days.length ? days[days.length - 1] : null };
+    // smoothed trend
+    var s = null, prev = null;
+    res.smooth = days.map(function (d) {
+      var gap = prev ? dayCount(d.date, prev) : 0;
+      s = s == null ? d.kg : s + (1 - Math.pow(0.9, Math.max(1, gap))) * (d.kg - s);
+      prev = d.date; return { date: d.date, kg: Math.round(s * 100) / 100, gapBefore: gap > 7 };
+    });
+    res.current = res.smooth.length ? res.smooth[res.smooth.length - 1] : null;
+    var mean = function (from, to, useVac) { var a = days.filter(function (d) { return d.date >= from && d.date <= to && (useVac || !d.vacation); }); return a.length ? { kg: Math.round(a.reduce(function (x, d) { return x + d.kg; }, 0) / a.length * 100) / 100, n: a.length } : { kg: null, n: 0 }; };
+    res.avg7 = mean(addDays(t, -6), t, true);
+    var w0 = mean(addDays(t, -6), t), w1 = mean(addDays(t, -13), addDays(t, -7)), w4 = mean(addDays(t, -36), addDays(t, -30));
+    res.change7 = w0.n >= 2 && w1.n >= 2 ? { kg: Math.round((w0.kg - w1.kg) * 100) / 100, a: w0, b: w1 } : { kg: null, a: w0, b: w1 };
+    res.change30 = w0.n >= 2 && w4.n >= 2 ? { kg: Math.round((w0.kg - w4.kg) * 100) / 100, a: w0, b: w4 } : { kg: null, a: w0, b: w4 };
+    // rate over 28 days
+    var win = days.filter(function (d) { return d.date >= addDays(t, -27) && !d.vacation; });
+    var span = win.length > 1 ? dayCount(win[win.length - 1].date, win[0].date) : 0, sen = win.length >= 2 ? senSlope(win) : null;
+    res.window = { days: win.length, span: span, excludedVacation: days.filter(function (d) { return d.date >= addDays(t, -27) && d.vacation; }).length, lastDate: win.length ? win[win.length - 1].date : null };
+    if (sen && win.length >= 6 && span >= 14) {
+      res.rate = { kgWeek: Math.round(sen.slope * 7 * 100) / 100, lo: Math.round(sen.lo * 7 * 100) / 100, hi: Math.round(sen.hi * 7 * 100) / 100 };
+      var width = res.rate.hi - res.rate.lo;
+      res.confidence = win.length < 10 || span < 21 ? 'provisional' : width > 0.6 ? 'low' : width > 0.3 ? 'medium' : 'high';
+      // where the trend line is today: median of each weigh-in carried along the slope (no smoothing lag)
+      res.trendNow = Math.round(median(win.map(function (d) { return d.kg + sen.slope * dayCount(t, d.date); })) * 100) / 100;
+    } else { res.rate = null; res.confidence = 'paused'; }
+    if (res.latest && dayCount(t, res.latest.date) > 10) { res.stale = true; if (res.confidence !== 'paused') res.confidence = 'provisional'; }
+    // start and change
+    var cur = res.avg7.n ? res.avg7.kg : res.latest ? res.latest.kg : null;
+    res.currentMeasured = cur;
+    if (o.start && number(o.start.kg) > 0) {
+      res.start = { kg: number(o.start.kg), date: o.start.date || null };
+      if (cur != null) { res.total = Math.round((cur - res.start.kg) * 100) / 100; res.totalPct = Math.round(res.total / res.start.kg * 1000) / 10; }
+    }
+    // plan comparison
+    var plan = o.planKgWeek == null ? null : number(o.planKgWeek);
+    res.plan = { kgWeek: plan, verdict: 'unknown' };
+    if (res.rate && plan != null) {
+      var r = res.rate.kgWeek;
+      if (plan === 0) res.plan.verdict = Math.abs(r) <= 0.15 ? 'stable' : r > 0 ? 'gaining' : 'losing';
+      else {
+        var tol = Math.max(0.15, Math.abs(plan) / 2); res.plan.tolerance = tol;
+        if ((res.rate.lo <= plan && plan <= res.rate.hi) || Math.abs(r - plan) <= tol) res.plan.verdict = 'on-track';
+        else if (Math.sign(r) !== Math.sign(plan) && Math.abs(r) > 0.05) res.plan.verdict = 'opposite';
+        else res.plan.verdict = Math.abs(r) > Math.abs(plan) ? 'faster' : 'slower';
+      }
+    }
+    // projection
+    var target = number(o.target), now = res.trendNow != null ? res.trendNow : res.current ? res.current.kg : cur;
+    res.projection = { status: 'none' };
+    if (target > 0 && now != null) {
+      var startKg = res.start ? res.start.kg : now, dir = target < startKg ? -1 : 1, remaining = target - now;
+      var bw = now, capRate = function (v) { return dir < 0 ? Math.max(v, -0.01 * bw) : Math.min(v, 0.005 * bw); };
+      var eta = function (rate) { if (!(rate * dir > 0.0001)) return null; var wk = remaining / rate; return wk > 104 ? 'beyond' : { weeks: Math.round(wk * 10) / 10, date: addDays(t, Math.ceil(wk * 7)) }; };
+      var p = res.projection;
+      if ((dir < 0 && now <= target) || (dir > 0 && now >= target)) p.status = 'reached';
+      else if (!res.rate) p.status = 'paused';
+      else {
+        var fast = capRate(dir < 0 ? res.rate.lo : res.rate.hi), slow = capRate(dir < 0 ? res.rate.hi : res.rate.lo), mid = capRate(res.rate.kgWeek);
+        p.capped = (dir < 0 ? res.rate.lo < fast : res.rate.hi > fast) || false;
+        p.earliest = eta(fast); p.latest = eta(slow); p.central = eta(mid);
+        p.status = p.earliest == null ? 'not-toward' : p.latest == null ? 'open' : 'range';
+        p.rates = { fast: Math.round(fast * 100) / 100, slow: Math.round(slow * 100) / 100, mid: Math.round(mid * 100) / 100 };
+      }
+      p.provisional = res.confidence === 'provisional' || res.confidence === 'low';
+      if (plan && plan * dir > 0 && p.status !== 'reached') { var pw = Math.abs(remaining / plan); p.plan = pw > 104 ? 'beyond' : { weeks: Math.round(pw * 10) / 10, date: addDays(t, Math.ceil(pw * 7)) }; }
+      if (o.eventDate && /^\d{4}-\d{2}-\d{2}$/.test(o.eventDate) && o.eventDate > t && p.status !== 'reached') {
+        var e = o.eventDate, ok = function (x) { return x && x !== 'beyond' && x.date <= e; };
+        p.event = { date: e, verdict: p.status === 'paused' ? 'unknown' : ok(p.latest) ? 'likely' : ok(p.earliest) ? 'possible' : 'unlikely', requiredKgWeek: Math.round(remaining / (dayCount(e, t) / 7) * 100) / 100 };
+        p.event.requiredPct = Math.round(Math.abs(p.event.requiredKgWeek) / bw * 1000) / 10;
+      }
+      // milestones: 25 / 50 / 75 / 100% of the way from the starting weight
+      if (res.start) {
+        var sinceStart = res.smooth.filter(function (x) { return !res.start.date || x.date >= res.start.date; });
+        res.milestones = [0.25, 0.5, 0.75, 1].map(function (f) {
+          var kg = Math.round((startKg + f * (target - startKg)) * 10) / 10, hit = sinceStart.find(function (x) { return dir < 0 ? x.kg <= kg : x.kg >= kg; });
+          var m = { frac: f, kg: kg, reached: hit ? hit.date : null };
+          if (!hit && p.rates) { var rem = kg - now, e1 = p.rates.fast * dir > 0.0001 ? rem / p.rates.fast : null, e2 = p.rates.slow * dir > 0.0001 ? rem / p.rates.slow : null; m.earliest = e1 != null && e1 <= 104 ? addDays(t, Math.ceil(e1 * 7)) : null; m.latest = e2 != null && e2 <= 104 ? addDays(t, Math.ceil(e2 * 7)) : null; }
+          return m;
+        });
+      }
+    }
+    return res;
+  }
+
   /* ---------- Energy ---------- */
   function stepFactor(steps) {
     steps = number(steps);
@@ -717,6 +838,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, liveRecords: liveRecords, topSet: topSet, prQualifies: prQualifies, exerciseKey: exKey
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, prQualifies: prQualifies, exerciseKey: exKey
   };
 })();

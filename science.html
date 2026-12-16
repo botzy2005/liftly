@@ -185,6 +185,13 @@ h1 em{font-style:normal;color:var(--red)}
             <div class="truth"><b>LIMIT</b><span>Unconfirmed food days are excluded. Bodyweight does not identify whether mass change came from fat, muscle, water or other tissue.</span></div>
           </div>
           <div class="panel">
+            <div class="panel-label">Goal progress: smoothed trend, likely range and projection</div>
+            <div class="equation">s<sub>t</sub> = s<sub>t−1</sub> + (1 − 0.9<sup>Δt</sup>)(w<sub>t</sub> − s<sub>t−1</sub>)</div>
+            <p style="margin-top:12px">Several weigh-ins on one day are averaged into one daily value. The smoothed line moves about 10% of the way towards each new daily value, so a salty dinner or a hard session shifts it a little, not a lot; it breaks where there are more than 7 days without a weigh-in, and missing days are never filled in. The rate is the Theil–Sen slope of the last 28 days with a 90% range (Sen's method). It needs at least 6 weigh-in days covering 14 days; with fewer, the rate and projections are paused. Under 10 weigh-in days or 3 weeks it is marked provisional. Vacation days and the 2 days after are left out of the rate and weekly comparisons (shown as hollow dots). Weekly changes compare 7-day averages, each with at least 2 weigh-ins, not two single mornings.</p>
+            <p style="margin-top:8px">The projection to your target uses the fast and slow ends of the likely range, so it gives a date range, not a date. It never assumes faster than 1% of bodyweight a week for loss or 0.5% a week for gain. The original plan line starts from your Build starting weight on the day you saved it, at your Build pace. Milestones are 25%, 50% and 75% of the way; a milestone counts as reached when the smoothed trend crosses it.</p>
+            <div class="truth"><b>LIMIT</b><span>Projections are estimates and change as you log. They never change your calorie or protein targets or your Build; any change is a separate suggestion you approve.</span></div>
+          </div>
+          <div class="panel">
             <div class="panel-label">Research context</div>
             <div class="equation">x̂<sub>k</sub> = x̂<sub>k−1</sub> + K<sub>k</sub>(z<sub>k</sub> − x̂<sub>k−1</sub>)</div>
             <p style="margin-top:12px">Here, z is the observed maintenance from confirmed intake and weight trend. Liftly uses the scalar gain K = P/(P+R); each new observation updates the previous estimate in proportion to its uncertainty. Liftly’s process and measurement variances (65² and 500² kcal²) are its own defaults, not published constants.</p>
