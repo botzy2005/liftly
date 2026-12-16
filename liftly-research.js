@@ -216,6 +216,95 @@
     });
     return rows.sort(function (a, b) { return new Date(a.date).getTime() - new Date(b.date).getTime(); });
   }
+  /* ---------- Personal records, top sets, all-time bests ----------
+     Calculated from workout history every time (never stored), so they follow history through sync, backup and restore.
+     A set counts toward records when it is completed, not a warm-up, has weight, 1–10 reps, and RPE 6+ or no RPE.
+     Records are kept per exercise name (case and spacing ignored), so variations such as "Incline Dumbbell Press" and
+     "Dumbbell Press" never share records.
+       e1RM PR   the session's best estimated 1RM beats every earlier session of that exercise.
+       rep PR    the weight beats the heaviest earlier weight lifted for at least that many reps (60 kg × 9 after a best of
+                 57.5 kg for 9+ reps), and is not beaten in the same session by a set with as much weight and as many reps.
+     The first session of an exercise sets the baseline; it is never a PR. */
+  function exKey(n) { return normName(n).replace(/\s+/g, ' '); }
+  function prQualifies(set) {
+    if (!set || !set.done || /warm.?up/i.test(String(set.type || ''))) return false;
+    var w = number(set.weight), reps = number(set.reps), rpe = String(set.rpe == null ? '' : set.rpe).trim();
+    if (!(w > 0) || !Number.isInteger(reps) || reps < 1 || reps > 10) return false;
+    if (rpe !== '') { var r = Number(rpe); if (!isFinite(r) || r < 6 || r > 10) return false; }
+    return true;
+  }
+  function recSet(set, i) { return { i: i, weight: number(set.weight), reps: number(set.reps), rpe: String(set.rpe == null ? '' : set.rpe).trim(), e1rm: Math.round(setE1rm(set) * 10) / 10 }; }
+  // Strongest completed working set by estimated 1RM (Epley with reps in reserve). Sets that meet the record rules are
+  // preferred; otherwise any rep count is ranked and e1RM is only shown for 1–10 reps. Bodyweight sets rank by reps.
+  function topSet(sets) {
+    var best = null, anyQ = (sets || []).some(prQualifies);
+    (sets || []).forEach(function (s, i) {
+      if (!s || !s.done || /warm.?up/i.test(String(s.type || ''))) return;
+      // when some sets meet the record rules, the top set is chosen among them, so TOP SET and PRs agree
+      if (anyQ && !prQualifies(s)) return;
+      var w = number(s.weight), reps = number(s.reps); if (!(reps >= 1)) return;
+      var rpe = number(s.rpe), rir = rpe >= 6 && rpe <= 10 ? 10 - rpe : 0;
+      var score = w > 0 ? w * (1 + Math.min(30, reps + rir) / 30) : reps / 1000;
+      if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && w > best.weight)) best = { i: i, weight: w, reps: reps, rpe: String(s.rpe == null ? '' : s.rpe).trim(), score: score, e1rm: w > 0 && reps <= 10 ? Math.round(score * 10) / 10 : null, bodyweight: !(w > 0) };
+    });
+    return best;
+  }
+  function bestAtLeast(byReps, r) { var b = null; Object.keys(byReps).forEach(function (k) { if (Number(k) >= r && (!b || byReps[k].weight > b.weight)) b = byReps[k]; }); return b; }
+  function sortedSessions(history) {
+    return (history || []).map(function (h, idx) { return { h: h, idx: idx, t: new Date(h && h.date).getTime() }; })
+      .filter(function (x) { return x.h && isFinite(x.t); })
+      .sort(function (a, b) { return a.t - b.t || b.idx - a.idx; });
+  }
+  function strengthRecords(history) {
+    var ex = {}, prs = [];
+    sortedSessions(history).forEach(function (x) {
+      var h = x.h, date = h.date;
+      (h.exercises || []).forEach(function (e) {
+        var key = exKey(e.name); if (!key) return;
+        var q = (e.sets || []).map(function (s, i) { return prQualifies(s) ? recSet(s, i) : null; }).filter(Boolean);
+        var st = ex[key] || (ex[key] = { key: key, name: e.name, best: null, byReps: {}, prs: [], sessions: [] });
+        st.name = e.name;
+        var top = topSet(e.sets);
+        if (!q.length) { if (top) st.sessions.push({ date: date, top: top, qualifies: false }); return; }
+        var qTop = q.reduce(function (a, b) { return b.e1rm > a.e1rm + 1e-9 || (Math.abs(b.e1rm - a.e1rm) < 1e-9 && b.weight > a.weight) ? b : a; });
+        var found = {};
+        var add = function (s, type, prev) { var k = s.i; if (!found[k]) found[k] = { date: date, exercise: e.name, key: key, setIndex: s.i, weight: s.weight, reps: s.reps, rpe: s.rpe, e1rm: s.e1rm, types: [], prev: {} }; found[k].types.push(type); found[k].prev[type] = prev; };
+        if (st.best && qTop.e1rm > st.best.e1rm + 0.05) add(qTop, 'e1rm', { e1rm: st.best.e1rm, weight: st.best.weight, reps: st.best.reps, date: st.best.date });
+        if (st.sessions.some(function (s) { return s.qualifies; })) {
+          q.forEach(function (s) {
+            var dominated = q.some(function (t) { return t !== s && t.weight >= s.weight && t.reps >= s.reps && (t.weight > s.weight || t.reps > s.reps || t.i < s.i); });
+            if (dominated) return;
+            var prev = bestAtLeast(st.byReps, s.reps);
+            if (prev && s.weight > prev.weight + 0.01) add(s, 'reps', { weight: prev.weight, reps: prev.reps, date: prev.date });
+          });
+        }
+        Object.keys(found).forEach(function (k) { st.prs.push(found[k]); prs.push(found[k]); });
+        if (!st.best || qTop.e1rm > st.best.e1rm + 0.05) st.best = { e1rm: qTop.e1rm, weight: qTop.weight, reps: qTop.reps, rpe: qTop.rpe, date: date };
+        q.forEach(function (s) { var b = st.byReps[s.reps]; if (!b || s.weight > b.weight) st.byReps[s.reps] = { weight: s.weight, reps: s.reps, date: date }; });
+        st.sessions.push({ date: date, top: top, qTop: qTop, qualifies: true, pr: Object.keys(found).length > 0 });
+      });
+    });
+    prs.sort(function (a, b) { return new Date(b.date).getTime() - new Date(a.date).getTime(); });
+    return { exercises: ex, prs: prs };
+  }
+  // The workout in progress, set by set in the order you log them, against history and the sets before it today.
+  // Returns {index: {types:[...], prev:{...}}} for sets that are records right now. No history for the exercise: none.
+  function liveRecords(records, name, sets) {
+    var st = records && records.exercises[exKey(name)], out = {};
+    if (!st || !st.best) return out;
+    var best = { e1rm: st.best.e1rm, weight: st.best.weight, reps: st.best.reps, date: st.best.date }, byReps = {};
+    Object.keys(st.byReps).forEach(function (k) { byReps[k] = st.byReps[k]; });
+    (sets || []).forEach(function (s, i) {
+      if (!prQualifies(s)) return;
+      var r = recSet(s, i), types = [], prev = {};
+      if (r.e1rm > best.e1rm + 0.05) { types.push('e1rm'); prev.e1rm = { e1rm: best.e1rm, weight: best.weight, reps: best.reps, date: best.date }; best = { e1rm: r.e1rm, weight: r.weight, reps: r.reps, date: 'today' }; }
+      var pb = bestAtLeast(byReps, r.reps);
+      if (pb && r.weight > pb.weight + 0.01) { types.push('reps'); prev.reps = { weight: pb.weight, reps: pb.reps, date: pb.date }; }
+      var b = byReps[r.reps]; if (!b || r.weight > b.weight) byReps[r.reps] = { weight: r.weight, reps: r.reps, date: 'today' };
+      if (types.length) out[i] = { types: types, prev: prev, e1rm: r.e1rm };
+    });
+    return out;
+  }
   function kalmanStrength(obs) {
     if (!obs.length) return null;
     var mean = obs[0].e1rm, variance = Math.pow(Math.max(4, mean * 0.08), 2);
@@ -628,6 +717,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, liveRecords: liveRecords, topSet: topSet, prQualifies: prQualifies, exerciseKey: exKey
   };
 })();

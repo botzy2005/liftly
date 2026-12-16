@@ -115,6 +115,20 @@ with sync_playwright() as p:
     d1.wait_for_timeout(6000); d1.reload()
     ok = wait_for(d1, "JSON.parse(localStorage.getItem('liftly-hevy-v1')).history.length>=1", 30000)
     chk('training: the finished workout reaches the first device', ok)
+    # personal records: a heavier session on device 1 is a PR (purple, TOP SET), shows on Today on device 2
+    d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(800)
+    d1.fill(f'[data-set-field="weight"][data-eid="{e}"][data-si="0"]', '60'); d1.fill(f'[data-set-field="reps"][data-eid="{e}"][data-si="0"]', '8')
+    d1.click(q('toggle-set', 0)); d1.wait_for_timeout(400)
+    if d1.locator(q('skip-rir', 0)).count(): d1.click(q('skip-rir', 0)); d1.wait_for_timeout(300)
+    pr_txt = d1.text_content(f'[data-pr="{e}-0"]') if d1.locator(f'[data-pr="{e}-0"]').count() else ''
+    chk('records: a new best is highlighted as a PR with the previous best', 'NEW e1RM PR' in pr_txt and 'previous best' in pr_txt, pr_txt)
+    chk('records: the PR set is the TOP SET', d1.evaluate(f"document.querySelector('[data-action=\"toggle-set\"][data-eid=\"{e}\"][data-si=\"0\"]').closest('tr').className").count('hl-row-top') == 1)
+    d1.click('[data-action="finish"]'); d1.wait_for_timeout(1500)
+    d2.wait_for_timeout(6000); d2.reload(); wait_for(d2, "JSON.parse(localStorage.getItem('liftly-hevy-v1')).history.length>=2", 30000); d2.wait_for_timeout(1500)
+    d2.click('.tab[data-view="today"]'); d2.wait_for_timeout(500)
+    chk('records: the other device shows the PR on Today', d2.locator('.today-prs').count() == 1 and '60 kg × 8' in d2.text_content('.today-prs'))
+    d2.click('.tab[data-view="progress"]'); d2.wait_for_timeout(500)
+    chk('records: Progress shows the all-time best e1RM', d2.locator('[data-lift]').count() >= 1 and '76 kg' in d2.text_content('#view-progress'))
     # account switching
     sign_out(d1); signin(d1, B); onboard(d1, 'Verify B'); d1.wait_for_timeout(3000)
     sb = state(d1)

@@ -769,6 +769,13 @@
   }
 
   /* ---------- Today ---------- */
+  function recentPrCard() {
+    var from = daysAgoKey(13), prs = prRecords().prs.filter(function (p) { var k = R.dateKey(p.date); return k && k >= from; });
+    if (!prs.length) return '';
+    return '<section class="panel today-prs"><div class="dash-card-top"><span class="dash-kicker">PERSONAL RECORDS · LAST 14 DAYS</span><button class="text-link" type="button" data-go="progress">All records ↗</button></div><ul class="pr-list">' +
+      prs.slice(0, 6).map(function (p) { return '<li><b class="hl-pr-badge">' + prLabel(p.types) + '</b><span><strong>' + esc(p.exercise) + '</strong> ' + esc(kgTxt(p.weight) + ' × ' + p.reps + ' · e1RM ' + kgTxt(p.e1rm)) + '<small>' + esc(shortDate(p.date) + ' · ' + prDetail(p)) + '</small></span></li>'; }).join('') +
+      '</ul>' + (prs.length > 6 ? '<p class="progress-note small">+ ' + (prs.length - 6) + ' more in Progress.</p>' : '') + '</section>';
+  }
   function renderToday() {
     var host = $('#view-today'); if (!host) return;
     var now = new Date(), hour = now.getHours();
@@ -795,7 +802,7 @@
       : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
     host.innerHTML = '<div class="today-dashboard">' +
       '<header class="today-heading"><div><span class="dash-kicker">YOUR TRAINING SPACE</span><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '.</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · Training, food and bodyweight at a glance.</p></div></header>' +
-      briefCard() + vacationCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Open Training ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
+      briefCard() + vacationCard() + recentPrCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Open Training ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
       '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
       '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
       '<div class="today-lower-grid"><section class="panel today-weight-card' + (due ? ' due' : '') + '"><div class="dash-card-top"><span class="dash-kicker">' + (due ? (hour < 12 ? 'MORNING WEIGH-IN' : 'NO WEIGH-IN TODAY') : 'BODYWEIGHT') + '</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lwToday ? 'today' + (lwToday.at ? ' at ' + esc(lwToday.at) : '') : lw ? 'last weigh-in ' + esc(fmtDate(lw.date)) : 'no weigh-in yet') + '</span></div>' + (due ? '<p class="weigh-tip">' + (hour < 12 ? 'Best now: after the bathroom, before food or water, same scale each day.' : 'Weigh in first thing tomorrow morning for the most consistent number.') + '</p>' : '') + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
@@ -958,12 +965,40 @@
     }).join('');
     return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
+  /* ---------- Personal records, top sets (see LiftlyResearch.strengthRecords) ----------
+     Worked out from workout history each time; nothing extra is stored, so they follow history through
+     sync, backup and restore. They never change targets, loads or suggestions. */
+  function prRecords() { return R.strengthRecords(logger.history); }
+  function kgTxt(v) { return (Math.round(num(v) * 10) / 10) + ' kg'; }
+  function shortDate(d) { if (d === 'today') return 'today'; var k = R.dateKey(d); return k ? fmtDate(k) : ''; }
+  function prLabel(types) { return types.indexOf('e1rm') >= 0 ? 'NEW e1RM PR' + (types.indexOf('reps') >= 0 ? ' · REP PR' : '') : 'REP PR'; }
+  function prDetail(pr) {
+    var bits = [];
+    if (pr.prev.e1rm) bits.push('previous best e1RM ' + kgTxt(pr.prev.e1rm.e1rm) + ' (' + kgTxt(pr.prev.e1rm.weight) + ' × ' + pr.prev.e1rm.reps + ', ' + shortDate(pr.prev.e1rm.date) + ')');
+    if (pr.prev.reps) bits.push('heaviest for ' + (pr.reps || pr.prev.reps.reps) + '+ reps was ' + kgTxt(pr.prev.reps.weight) + ' (' + shortDate(pr.prev.reps.date) + ')');
+    return bits.join(' · ');
+  }
+  function topSetText(t) { return t ? (t.bodyweight ? 'bodyweight × ' + t.reps : kgTxt(t.weight) + ' × ' + t.reps) + (t.rpe ? ' @' + t.rpe : '') + (t.e1rm ? ' · e1RM ' + kgTxt(t.e1rm) : '') : ''; }
+  function prSetRow(e, x, i, live) {
+    var p = live && live[i]; if (!p) return '';
+    var r = { reps: num(x.reps), prev: p.prev };
+    return '<tr class="hl-pr-row"><td colspan="9"><div class="hl-pr" data-pr="' + esc(e.id) + '-' + i + '"><b class="hl-pr-badge">' + prLabel(p.types) + '</b><span>' + esc(kgTxt(x.weight) + ' × ' + num(x.reps) + (x.rpe ? ' @' + x.rpe : '') + ' · e1RM ' + kgTxt(p.e1rm)) + '</span><small>' + esc(prDetail(r)) + '</small></div></td></tr>';
+  }
+  function exerciseBestLine(e, rows, recs, live) {
+    var st = recs.exercises[R.exerciseKey(e.name)], t = R.topSet(rows), bits = [];
+    if (t) bits.push('<span class="hl-topset-sum"><b class="hl-topset">TOP SET</b> ' + esc(topSetText(t)) + '</span>');
+    var newBest = Object.keys(live || {}).map(function (k) { return live[k]; }).filter(function (p) { return p.types.indexOf('e1rm') >= 0; }).reduce(function (m, p) { return Math.max(m, p.e1rm); }, 0);
+    if (st && st.best && newBest) bits.push('<span class="hl-best-sum">All-time best e1RM <b>' + esc(kgTxt(newBest)) + '</b> <small>(new today · was ' + esc(kgTxt(st.best.e1rm) + ', ' + kgTxt(st.best.weight) + ' × ' + st.best.reps + ', ' + shortDate(st.best.date)) + ')</small></span>');
+    else if (st && st.best) bits.push('<span class="hl-best-sum">All-time best e1RM <b>' + esc(kgTxt(st.best.e1rm)) + '</b> <small>(' + esc(kgTxt(st.best.weight) + ' × ' + st.best.reps + ', ' + shortDate(st.best.date)) + ')</small></span>');
+    else if (rows.some(function (x) { return R.prQualifies(x); })) bits.push('<span class="hl-best-sum">First record for this exercise: it becomes your baseline.</span>');
+    return bits.length ? '<div class="hl-records" data-records="' + esc(e.id) + '">' + bits.join('') + '</div>' : '';
+  }
   function acceptedHere(x) { return !!(x && x.suggestion && x.suggestion.status === 'accepted' && Math.abs(num(x.weight) - num(x.suggestion.weight)) < 0.01); }
   function targetHtml(e, x, i) { return acceptedHere(x) ? '<span class="hl-target adj" title="Adjusted from your last set: ' + esc(x.suggestion.reason) + '">' + x.suggestion.reps + '<i aria-hidden="true">↻</i><span class="sr-only"> reps target, adjusted from your last set</span></span>' : targetCell(setTarget(e, i, x.weight, x.type)); }
-  function setRow(e, x, i) {
-    var prev = previousSet(e.name, i);
+  function setRow(e, x, i, live, top) {
+    var prev = previousSet(e.name, i), isPr = !!(live && live[i]), isTop = !!(top && top.i === i);
     var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
-    return '<tr class="' + (x.done ? 'hl-row-done' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
+    return '<tr class="' + (x.done ? 'hl-row-done' : '') + (isPr ? ' hl-row-pr' : '') + (isTop ? ' hl-row-top' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + (isTop ? '<span class="hl-topset" title="Strongest completed set of this exercise today, by estimated 1RM">TOP SET</span>' : '') + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
       '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetHtml(e, x, i) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
       '<td><input class="hl-input" type="number" inputmode="numeric" min="0" step="1" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' reps" data-set-field="reps" ' + a + ' value="' + esc(x.reps) + '" placeholder="reps"></td>' +
@@ -981,12 +1016,13 @@
     }
     var s = session(w), st = sessionStats(w, s), rest = restLeft(s);
     var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
+    var recs = prRecords();
     var cards = w.exercises.map(function (e, idx) {
-      var rows = s.sets[e.id] || [];
+      var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows);
       return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
         '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
-        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' +
+        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top) + prSetRow(e, x, i, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
@@ -1003,9 +1039,18 @@
     return '<section class="hl-week"><div class="hl-week-main"><span class="hl-eyebrow">This week</span><strong>' + ws.done + (ws.planned ? ' / ' + ws.planned : '') + ' <small>workouts</small></strong><div class="session-progress"><span style="--w:' + (ws.planned ? Math.min(100, Math.round(ws.done / ws.planned * 100)) : 0) + '%"></span></div></div><div class="hl-week-goal"><span class="hl-eyebrow">' + esc(block.type) + ' block · week ' + block.week + ' of 4</span><p>' + esc(block.guidance) + '</p></div><div class="hl-week-action">' + next + '</div></section>';
   }
   function historyHtml(limit) {
-    var list = logger.history.slice(0, limit || logger.history.length);
+    var list = logger.history.slice(0, limit || logger.history.length), recs = prRecords();
+    var prsOf = function (h) { return recs.prs.filter(function (p) { return p.date === h.date; }); };
+    var tops = function (h) {
+      var prs = prsOf(h), lines = (h.exercises || []).map(function (e) {
+        var t = R.topSet(e.sets); if (!t) return '';
+        var mine = prs.filter(function (p) { return p.key === R.exerciseKey(e.name); });
+        return '<li><span>' + esc(e.name) + '</span><b class="hl-topset">TOP SET</b> ' + esc(topSetText(t)) + mine.map(function (p) { return ' <b class="hl-pr-badge" title="' + esc(prDetail(p)) + '">' + prLabel(p.types) + '</b>'; }).join('') + '</li>';
+      }).join('');
+      return lines ? '<details class="hl-hist-top"><summary>Top sets' + (prs.length ? ' · <b class="hl-pr-badge">' + prs.length + ' PR' + (prs.length === 1 ? '' : 's') + '</b>' : '') + '</summary><ul>' + lines + '</ul></details>' : '';
+    };
     var row = function (h, i) {
-      return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + '</div>';
+      return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + tops(h) + '</div>';
     };
     if (!list.length) return '<section class="hl-history"><h4>Recent workouts</h4><div class="hl-history-item">Finished workouts appear here.</div></section>';
     var head = list.slice(0, 10).map(row).join(''), rest = list.slice(10).map(function (h, i) { return row(h, i + 10); }).join('');
@@ -1366,10 +1411,31 @@
   }
   function signed(v, d) { return (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toFixed(d); }
 
+  // Progress: per exercise, the session top set by estimated 1RM over 12 weeks, the all-time best, latest against best,
+  // and the PR history. Exercises with one session show a first record, not a trend.
+  function strengthPanel() {
+    var recs = prRecords(), from = daysAgoKey(83);
+    var list = Object.keys(recs.exercises).map(function (k) { return recs.exercises[k]; }).filter(function (st) { return st.best; }).map(function (st) {
+      var pts = st.sessions.filter(function (x) { return x.qualifies && R.dateKey(x.date) >= from; }).map(function (x) { return { top: x.qTop.e1rm, date: x.date }; });
+      var lastQ = st.sessions.filter(function (x) { return x.qualifies; }).slice(-1)[0];
+      return { st: st, pts: pts, last: lastQ ? lastQ.qTop : null, lastDate: lastQ ? lastQ.date : '', recent: pts.length };
+    }).filter(function (x) { return x.recent > 0; }).sort(function (a, b) { return b.recent - a.recent || b.st.best.e1rm - a.st.best.e1rm; }).slice(0, 6);
+    var rows = list.map(function (x) {
+      var st = x.st, best = st.best, lat = x.last, pct = best.e1rm ? Math.round((lat.e1rm - best.e1rm) / best.e1rm * 1000) / 10 : 0, n = st.sessions.filter(function (q) { return q.qualifies; }).length;
+      var hist = st.prs.slice().reverse().map(function (p) { return '<li><b class="hl-pr-badge">' + prLabel(p.types) + '</b> ' + esc(kgTxt(p.weight) + ' × ' + p.reps + ' · e1RM ' + kgTxt(p.e1rm) + ' · ' + shortDate(p.date)) + '<small>' + esc(prDetail(p)) + '</small></li>'; }).join('');
+      var reps = Object.keys(st.byReps).map(Number).sort(function (a, b) { return a - b; }).map(function (r) { return '<span>' + r + ' rep' + (r === 1 ? '' : 's') + ': <b>' + esc(kgTxt(st.byReps[r].weight)) + '</b></span>'; }).join('');
+      return '<div class="lift-row lift-row-pr" data-lift="' + esc(st.key) + '"><span><b>' + esc(st.name) + '</b><small>' + (n < 2 ? 'First record · ' + esc(shortDate(best.date)) : 'Latest ' + esc(kgTxt(lat.e1rm)) + ' (' + esc(kgTxt(lat.weight) + ' × ' + lat.reps) + ', ' + esc(shortDate(x.lastDate)) + ') · ' + (pct >= 0 ? 'at your best' : signed(pct, 1) + '% vs best')) + '</small></span>' + miniLine(x.pts) +
+        '<strong>' + esc(kgTxt(best.e1rm)) + '<small>all-time best e1RM</small></strong>' +
+        '<details class="lift-more"><summary>Best by reps' + (st.prs.length ? ' · ' + st.prs.length + ' PR' + (st.prs.length === 1 ? '' : 's') : '') + '</summary><div class="rep-bests">' + reps + '</div>' + (hist ? '<ul class="pr-list">' + hist + '</ul>' : '<p class="progress-note small">No PRs yet: the first session is your baseline.</p>') + '</details></div>';
+    }).join('');
+    return '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">STRENGTH · e1RM · PERSONAL RECORDS</span><a class="text-link" href="science.html#loads">Method ↗</a></div>' +
+      (rows || '<p class="empty">Finish workouts with weights (1–10 reps) to see your estimated 1RM, all-time bests and records.</p>') +
+      '<p class="progress-note small">Estimated 1RM from each session’s top set (completed working sets of 1–10 reps, RPE 6+ or no RPE). A PR is a new best e1RM, or more weight than ever for that many reps.</p></section>';
+  }
   /* ---------- Progress ---------- */
   function renderProgress() {
     var host = $('#view-progress'); if (!host) return;
-    var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), lifts = topSetTrends(), sets = weeklyMuscleSets();
+    var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), sets = weeklyMuscleSets();
     var weightRows = app.weights.map(function (w, i) { return { w: w, i: i, k: R.dateKey(w.date) }; }).sort(function (a, b) { return (b.k || '').localeCompare(a.k || ''); }).map(function (x) {
       return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) + (x.w.at ? ' · ' + esc(x.w.at) : '') : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
     }).join('');
@@ -1390,7 +1456,7 @@
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">MAINTENANCE · ESTIMATE</span><a class="text-link" href="science.html#nutrition">Method ↗</a></div><div class="fuel-glance"><div><strong>' + (eb.formula ? eb.formula.toLocaleString() : '—') + '</strong><small>formula estimate (Build)</small></div><div><strong>' + (eb.measured ? eb.measured.toLocaleString() : '—') + '</strong><small>' + (eb.measured ? 'measured from your log' : 'measured · needs data') + '</small></div><div><strong>' + (eb.measured && eb.formula ? signed(eb.measured - eb.formula, 0) : '—') + '</strong><small>measured vs formula</small></div></div>' +
       '<p class="progress-note">' + ebLine + '</p><p class="progress-note">' + (eb.measured ? 'Learned from ' + eb.learning.observations.length + ' two-week window' + (eb.learning.observations.length === 1 ? '' : 's') + '. Food & Fuel targets use it.' : 'Measured maintenance unlocks at 14 confirmed food days and 14 weigh-in days spanning two weeks. You have ' + eb.learning.confirmedCount + ' and ' + eb.learning.weighIns + '.') + ' Bodyweight change can’t tell fat, muscle and water apart.</p></section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">WORKING SETS PER MUSCLE · LAST 7 DAYS</span></div>' + (anySets ? '<div class="muscle-list">' + muscleRows + '</div>' : '<p class="empty">Finish a workout to see weekly sets per muscle group.</p>') + '<p class="progress-note small">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017 ↗</a>). Groups under 6 sets are flagged as low volume. That threshold is a Liftly default, not a rule.</p></section>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">STRENGTH · TOP SETS · 12 WEEKS</span><a class="text-link" href="science.html#loads">Method ↗</a></div>' + (lifts.length ? lifts.map(function (x) { var k = R.kalmanStrength(R.exerciseObservations(logger.history, x.name)); return '<div class="lift-row"><span><b>' + esc(x.name) + '</b><small>' + x.count + ' session' + (x.count === 1 ? '' : 's') + (k ? ' · e1RM ≈ ' + Math.round(k * 2) / 2 + ' kg' : '') + '</small></span>' + miniLine(x.pts) + '<strong>' + x.last + ' kg<small class="' + (x.pct > 0 ? 'up' : x.pct < 0 ? 'down' : '') + '">' + (x.count > 1 ? signed(x.pct, 0) + '%' : 'first') + '</small></strong></div>'; }).join('') : '<p class="empty">Finish workouts with logged weights to see top-set trends.</p>') + '</section>' +
+      strengthPanel() +
       '</div><div>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">CONSISTENCY · 12 WEEKS</span></div><div class="fuel-glance"><div><strong>' + grid.thisWeek + (grid.plannedPerWeek ? '<i>/' + grid.plannedPerWeek + '</i>' : '') + '</strong><small>workouts this week</small></div><div><strong>' + grid.streak + '</strong><small>week streak</small></div><div><strong>' + grid.total + '</strong><small>workouts finished</small></div></div>' +
       '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
@@ -2905,11 +2971,14 @@
     if (t.matches('[data-set-field="rpe"], [data-set-field="weight"], [data-set-field="reps"]')) {
       var wr = activeWorkout(), sr = wr && session(wr), rowsR = sr && sr.sets[t.dataset.eid], xr2 = rowsR && rowsR[Number(t.dataset.si)];
       var exr = wr && wr.exercises.find(function (q) { return q.id === t.dataset.eid; });
-      if (!xr2 || !exr || !xr2.done || !workingForNext(xr2)) return;
+      if (!xr2 || !exr || !xr2.done) return;
+      // a finished set changed: records and the top set may change too
+      if (!workingForNext(xr2)) { setTimeout(renderTraining, 0); return; }
       if (t.dataset.setField === 'rpe') { delete xr2.rpeFromRir; delete xr2.rir; }
       var hadPending = rowsR.some(function (y) { return y.suggestion && y.suggestion.from === Number(t.dataset.si) && y.suggestion.status === 'pending'; });
       // render after this event: a change event can fire while the table is being replaced (focused input removed)
-      if (hadPending || t.dataset.setField === 'rpe') { suggestNext(exr, rowsR, Number(t.dataset.si)); save(); setTimeout(renderTraining, 0); }
+      if (hadPending || t.dataset.setField === 'rpe') { suggestNext(exr, rowsR, Number(t.dataset.si)); save(); }
+      setTimeout(renderTraining, 0);
       return;
     }
     if (t.matches('[data-ex-field]')) { var wa = activeWorkout(), ex = wa && wa.exercises.find(function (x) { return x.id === t.dataset.eid; }); if (ex) { ex.reps = String(t.value).trim().replace('–', '-') || ex.reps; save(); } return; }
