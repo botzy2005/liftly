@@ -428,6 +428,71 @@
     });
     return out;
   }
+  /* ---------- Set verdicts (the workout in progress only; worked out on screen, never stored) ----------
+     Inputs: the set as logged with the target stored when it was ticked {reps, rir}; reps left (your answer, else
+     10 − RPE, else 0 for a Failure set, else null = skipped); the strength estimate BEFORE the readiness adjustment
+     (repPlan().e1rmBase), so a low-energy day eases the aim but never the bar for Stronger.
+     Checked in order, the first match wins, so a set gets exactly one verdict:
+       stronger  the set counts for records (prQualifies: 1–10 reps, RPE 6–10 or none) and its e1RM (setE1rm, the one
+                 shared formula) ≥ estimate + weight ÷ 30, i.e. at least one full rep better; both rounded to 0.1 kg as
+                 PRs are. A PR does not make a set Stronger; PR status and verdict are independent.
+       onplan    reps + reps left ≥ target reps + target reps left − 1 (one rep short still counts).
+                 Reps left skipped: the target's reps left is assumed, so reps ≥ target reps − 1.
+       under     everything else.
+     No verdict (null): warm-ups, drop sets, unticked sets, sets without reps or a stored target, deload weeks.
+     First session of an exercise (no estimate and no earlier sets): 'baseline'. */
+  function setVerdict(o) {
+    o = o || {};
+    var x = o.set;
+    if (!x || !x.done || /warm.?up/i.test(String(x.type || '')) || x.type === 'Drop' || !x.target || o.deload) return null;
+    var w = number(x.weight), reps = number(x.reps);
+    if (!(reps >= 1)) return null;
+    var est = number(o.estimate) > 0 ? number(o.estimate) : null;
+    if (est == null && !o.hasHistory) return { kind: 'baseline' };
+    var T = Math.max(1, number(x.target.reps)), Tq = Math.max(0, number(x.target.rir));
+    var q = o.rir == null || o.rir === '' || !isFinite(Number(o.rir)) ? null : Math.max(0, Math.min(5, Number(o.rir)));
+    var qUse = q == null ? Tq : q, r1 = function (v) { return Math.round(v * 10) / 10; };
+    var eligible = prQualifies(x), e = eligible ? r1(setE1rm(x)) : null;
+    var need = est != null && w > 0 ? r1(est + w / 30) : null;
+    var kind = eligible && need != null && e >= need - 1e-9 ? 'stronger' : reps + qUse >= T + Tq - 1 - 1e-9 ? 'onplan' : 'under';
+    return {
+      kind: kind, weight: w, reps: reps, rir: q, rirPlus: q != null && q >= 5, targetReps: T, targetRir: Tq,
+      eligible: eligible, e1rm: e, estimate: est != null ? r1(est) : null, need: need,
+      // Under today: still within one rep of your usual strength? (null when the set has no e1RM)
+      closeToUsual: e == null || est == null || !(w > 0) ? null : e >= r1(est - w / 30) - 1e-9,
+      onPlanReps: Math.max(1, T - 1)
+    };
+  }
+  // Hints for the latest verdict of an exercise. Both search the fewest reps, at this week's target reps left, within the
+  // rep range and the 1–10 record limit: at today's weight first (only if today's set itself counts for records), then
+  // each heavier weight step (up to 6). Values come from setE1rm on a "what if" set.
+  //   stronger  reach estimate + weight ÷ 30 (the Stronger line); not shown on a Stronger set
+  //   best      beat the personal best by the PR rule (> best + 0.05 kg); best includes today's sets
+  function verdictHints(o) {
+    o = o || {};
+    var v = o.verdict, out = { stronger: null, best: null };
+    if (!v || v.kind === 'baseline' || !(v.weight > 0)) { if (v && v.kind !== 'baseline') out.stronger = { reason: 'bodyweight' }; return out; }
+    var range = Array.isArray(o.range) ? o.range : [1, 10], lo = Math.max(1, Math.round(number(range[0])) || 1), hi = Math.min(10, Math.round(number(range[1])) || 10);
+    var step = number(o.step), Tq = v.targetRir, r1 = function (x) { return Math.round(x * 10) / 10; };
+    var search = function (goal, strict) {
+      if (lo > hi) return { reason: 'range' };
+      for (var k = v.eligible ? 0 : 1; k <= (step > 0 ? 6 : 0); k++) {
+        var W = Math.round((v.weight + k * step) * 100) / 100;
+        for (var n = lo; n <= hi; n++) {
+          var val = r1(setE1rm({ done: true, type: 'Normal', weight: String(W), reps: String(n), rpe: String(10 - Tq) }));
+          if (strict ? val > goal + 0.05 : val >= goal - 1e-9) return { weight: W, reps: n, rir: Tq, e1rm: val, sameWeight: k === 0 };
+        }
+      }
+      return null;
+    };
+    if (v.kind !== 'stronger') {
+      if (v.need == null) out.stronger = { reason: 'noEstimate' };
+      else { out.stronger = search(v.need, false); if (out.stronger && !out.stronger.reason) { out.stronger.overTen = !v.eligible && v.reps > 10; out.stronger.sameMax = r1(setE1rm({ done: true, type: 'Normal', weight: String(v.weight), reps: String(hi), rpe: String(10 - Tq) })); out.stronger.capByTen = hi + Tq >= 10; } }
+    }
+    var best = number(o.best) > 0 ? number(o.best) : null;
+    if (best != null) { var b = search(best, true); out.best = b && !b.reason ? Object.assign({ target: best }, b) : null; }
+    return out;
+  }
   function kalmanStrength(obs) {
     if (!obs.length) return null;
     var mean = obs[0].e1rm, variance = Math.pow(Math.max(4, mean * 0.08), 2);
@@ -499,7 +564,8 @@
       var ex = ((history[i] || {}).exercises || []).find(function (e) { return normName(e.name) === wanted; });
       if (ex) { prev = (ex.sets || []).filter(function (s) { return s.done && !/warm.?up/i.test(String(s.type || '')); }).map(function (s) { return { weight: number(s.weight), reps: number(s.reps), rpe: number(s.rpe) }; }); if (prev.length) break; }
     }
-    var plan = { e1rm: e1rm ? e1rm * f : null, rir: rir, range: range, prev: prev, deload: !!block.deload, lowEnergy: readiness === 'Low energy' };
+    // e1rmBase: the same estimate before the readiness factor (set verdicts measure Stronger against it)
+    var plan = { e1rm: e1rm ? e1rm * f : null, e1rmBase: e1rm || null, rir: rir, range: range, prev: prev, deload: !!block.deload, lowEnergy: readiness === 'Low energy' };
     // Time to add weight? Every working set last time reached the top of the range without grinding.
     if (!block.deload && prev.length) {
       var w0 = prev[0].weight, same = prev.every(function (p) { return Math.abs(p.weight - w0) < 0.25; });
@@ -846,6 +912,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, prQualifies: prQualifies, exerciseKey: exKey
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, setVerdict: setVerdict, verdictHints: verdictHints, prQualifies: prQualifies, exerciseKey: exKey
   };
 })();

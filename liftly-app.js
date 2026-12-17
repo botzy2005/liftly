@@ -574,12 +574,14 @@
     var why = t.basis === 'last' ? 'Last time ' + (t.prev.weight || 'BW') + ' × ' + t.prev.reps + (t.reps > t.prev.reps ? ' · beat it by ' + (t.reps - t.prev.reps) : t.reps < t.prev.reps ? ' · lighter on purpose' : ' · match it') : t.basis === 'model' ? 'From your estimated strength at this weight' : 'Plan rep range (no history yet)';
     var up = t.basis === 'last' && t.reps > t.prev.reps, heavy = t.basis === 'model' && t.reps < t.range[0];
     if (heavy) why += ' · below your ' + t.range[0] + '–' + t.range[1] + ' range, so this weight looks heavy for today';
-    return '<span class="hl-target' + (up ? ' up' : '') + (heavy ? ' heavy' : '') + '" title="' + esc(why) + '">' + t.reps + (up ? '<i aria-hidden="true">▲</i>' : '') + '<span class="sr-only"> reps target. ' + esc(why) + '</span></span>';
+    // a typed weight the model thinks is heavy reads "1 rep · heavy", never a bare "1"
+    var num_ = heavy ? '<b>' + t.reps + ' rep' + (t.reps === 1 ? '' : 's') + '</b><i class="hl-aim-heavy-tag">heavy</i>' : t.reps;
+    return '<span class="hl-target' + (up ? ' up' : '') + (heavy ? ' heavy hl-aim-heavy' : '') + '" title="' + esc(why) + '">' + num_ + (up ? '<i aria-hidden="true">▲</i>' : '') + '<span class="sr-only"> reps target. ' + esc(why) + '</span></span>';
   }
   function exerciseTargetLine(e, rows) {
     var plan = repPlanFor(e), work = rows.map(function (x, i) { return { x: x, i: i }; }).filter(function (o) { return !/warm/i.test(o.x.type || ''); });
     if (!work.length) return '';
-    var ts = work.map(function (o) { var t = setTarget(e, o.i, o.x.weight, o.x.type); return (num(o.x.weight) ? num(o.x.weight) + ' kg × ' : '× ') + (t ? t.reps : '—'); });
+    var ts = work.map(function (o) { var t = setTarget(e, o.i, o.x.weight, o.x.type), heavy = t && t.basis === 'model' && t.reps < t.range[0]; return (num(o.x.weight) ? num(o.x.weight) + ' kg × ' : '× ') + (t ? t.reps + (heavy ? ' rep' + (t.reps === 1 ? '' : 's') + ' (heavy)' : '') : '—'); });
     var last = plan.prev.length ? plan.prev.map(function (p) { return (p.weight ? p.weight + '×' : '') + p.reps; }).join(', ') : '';
     var tip = plan.addWeight ? '<span class="hl-tip">You hit ' + plan.range[1] + '+ reps on every set last time: try <b>' + plan.addWeight.to + ' kg</b> today.</span>' : plan.deload ? '<span class="hl-tip">Deload week: fewer reps, keep it easy.</span>' : '';
     return '<div class="hl-target-line"><span class="dash-kicker">TODAY’S TARGET</span><b>' + esc(ts.join(' · ')) + '</b>' + (last ? '<small>last: ' + esc(last) + '</small>' : '<small>no history yet · plan range ' + esc(e.reps) + '</small>') + tip + '</div>';
@@ -980,10 +982,59 @@
     return bits.join(' · ');
   }
   function topSetText(t) { return t ? (t.bodyweight ? 'bodyweight × ' + t.reps : kgTxt(t.weight) + ' × ' + t.reps) + (t.rpe ? ' @' + t.rpe : '') + (t.e1rm ? ' · e1RM ' + kgTxt(t.e1rm) : '') : ''; }
-  function prSetRow(e, x, i, live) {
+  /* ---------- Set verdicts (see LiftlyResearch.setVerdict / verdictHints) ----------
+     The workout in progress only, worked out on screen each render and never stored, so history, sync and PRs are
+     untouched. A verdict appears once reps left is known (answer, RPE or Failure) or skipped. No verdicts in a deload
+     week. PR status and verdict are independent: a PR keeps its note and badge whatever the verdict. */
+  function exerciseVerdicts(e, rows, recs) {
+    var plan = repPlanFor(e), out = { by: {}, latest: -1, hints: null };
+    if (plan.deload) return out;
+    var st = recs.exercises[R.exerciseKey(e.name)], best = st && st.best ? st.best.e1rm : 0;
+    rows.forEach(function (x) { if (R.prQualifies(x)) best = Math.max(best, Math.round(R.setE1rm(x) * 10) / 10); });
+    var hasHistory = plan.prev.length > 0 || plan.e1rmBase != null;
+    rows.forEach(function (x, i) {
+      if (!x.done || !workingForNext(x) || (rirOf(x) == null && !x.rirSkipped)) return;
+      var v = R.setVerdict({ set: x, rir: rirOf(x), estimate: plan.e1rmBase, hasHistory: hasHistory, deload: plan.deload });
+      if (v) { out.by[i] = v; out.latest = i; }
+    });
+    if (out.latest >= 0) out.hints = R.verdictHints({ verdict: out.by[out.latest], best: best || null, step: stepFor(e), range: R.repRange(e.reps) });
+    return out;
+  }
+  var VERDICT_LABEL = { stronger: '▲ Stronger', onplan: '● On plan', under: '▼ Under today · no penalty', baseline: 'First record' };
+  function verdictInner(v, h, range) {
+    var kg2 = function (x) { return (Math.round(num(x) * 100) / 100) + ' kg'; };
+    var did = (v.weight > 0 ? kg2(v.weight) : 'Bodyweight') + ' × ' + v.reps + (v.rir != null ? ' with ' + (v.rirPlus ? '5+' : v.rir) + ' left' : ' (reps left skipped)');
+    var aim = 'aim ' + v.targetReps + ' with ' + v.targetRir + ' left', lines = [], main;
+    if (v.kind === 'baseline') main = 'This sets your baseline for this exercise. Verdicts start next session.';
+    else if (v.kind === 'stronger') main = 'e1RM ' + kgTxt(v.e1rm) + ' · at least a full rep above your estimate ' + kgTxt(v.estimate) + ' (needed ' + kgTxt(v.need) + ')';
+    else main = did + ' · ' + aim + (v.kind === 'under' ? '. On plan needed ' + v.onPlanReps + '+ reps with ' + v.targetRir + ' left.' : '');
+    if (v.kind === 'under') lines.push(v.closeToUsual == null ? 'Off sets happen (sleep, food, exercise order). No penalty.' : v.closeToUsual ? 'Close to your usual strength: off sets happen (sleep, food, exercise order). Your estimate uses each session’s best set, so this one barely moves it.' : 'Below your usual today. Your estimate uses each session’s best set, so one off set barely moves it.');
+    if (v.kind !== 'baseline' && v.kind !== 'stronger' && v.rirPlus && v.weight > 0 && v.reps <= 10) lines.push('With 5+ reps left the set doesn’t count for strength records (the same rule as PRs).');
+    var sh = h && h.stronger;
+    if (sh) {
+      if (sh.reason === 'bodyweight') lines.push('Bodyweight sets have no load, so they can be On plan but not Stronger.');
+      else if (sh.reason === 'range') lines.push('Your ' + range[0] + '–' + range[1] + ' range is above the 10-rep limit for strength records, so these sets can be On plan but not Stronger.');
+      else if (sh.reason === 'noEstimate') lines.push('No strength estimate for this exercise yet (earlier sets were over 10 reps or had no load), so sets can be On plan but not Stronger.');
+      else {
+        var what = kg2(sh.weight) + ' × ' + sh.reps + ' with ' + sh.rir + ' left (e1RM ' + kgTxt(sh.e1rm) + ')';
+        if (sh.overTen) lines.push('Sets over 10 reps don’t count toward strength records. <b>Stronger:</b> ' + esc(what) + '.');
+        else if (sh.sameWeight) lines.push('<b>Stronger:</b> ' + esc(sh.reps + ' reps at ' + kg2(sh.weight) + ' with ' + sh.rir + ' left (e1RM ' + kgTxt(sh.e1rm) + ')') + '.');
+        else if (sh.capByTen) lines.push('<b>Stronger:</b> ' + esc('at ' + kg2(v.weight) + ' the record formula counts at most 10 reps (e1RM ' + kgTxt(sh.sameMax) + '), so it takes ' + what) + '.');
+        else lines.push('<b>Stronger:</b> ' + esc('at ' + kg2(v.weight) + ' your range tops out at e1RM ' + kgTxt(sh.sameMax) + ', so it takes ' + what) + '.');
+      }
+    }
+    if (h && h.best) lines.push('<b>To beat your best (' + esc(kgTxt(h.best.target)) + '):</b> ' + esc(kg2(h.best.weight) + ' × ' + h.best.reps + ' with ' + h.best.rir + ' left (e1RM ' + kgTxt(h.best.e1rm) + ')') + '.');
+    return '<span class="hl-v-title">' + esc(VERDICT_LABEL[v.kind]) + '</span><span class="hl-v-main">' + esc(main) + '</span>' + lines.map(function (l) { return '<span class="hl-v-line">' + (/<b>/.test(l) ? l : esc(l)) + '</span>'; }).join('');
+  }
+  function verdictRow(e, i, vs, live) {
+    if (vs.latest !== i || (live && live[i])) return '';
+    return '<tr class="hl-verdict-row"><td colspan="9"><div class="hl-verdict hl-v-' + vs.by[i].kind + '" data-verdict="' + esc(e.id) + '-' + i + '" data-verdict-kind="' + vs.by[i].kind + '">' + verdictInner(vs.by[i], vs.hints, R.repRange(e.reps)) + '</div></td></tr>';
+  }
+  function prSetRow(e, x, i, live, vs) {
     var p = live && live[i]; if (!p) return '';
-    var r = { reps: num(x.reps), prev: p.prev };
-    return '<tr class="hl-pr-row"><td colspan="9"><div class="hl-pr" data-pr="' + esc(e.id) + '-' + i + '"><b class="hl-pr-badge">' + prLabel(p.types) + '</b><span>' + esc(kgTxt(x.weight) + ' × ' + num(x.reps) + (x.rpe ? ' @' + x.rpe : '') + ' · e1RM ' + kgTxt(p.e1rm)) + '</span><small>' + esc(prDetail(r)) + '</small></div></td></tr>';
+    var r = { reps: num(x.reps), prev: p.prev }, v = vs && vs.latest === i ? vs.by[i] : null;
+    return '<tr class="hl-pr-row"><td colspan="9"><div class="hl-pr" data-pr="' + esc(e.id) + '-' + i + '"><b class="hl-pr-badge">' + prLabel(p.types) + '</b><span>' + esc(kgTxt(x.weight) + ' × ' + num(x.reps) + (x.rpe ? ' @' + x.rpe : '') + ' · e1RM ' + kgTxt(p.e1rm)) + '</span><small>' + esc(prDetail(r)) + '</small>' +
+      (v ? '<div class="hl-verdict-in hl-v-' + v.kind + '" data-verdict="' + esc(e.id) + '-' + i + '" data-verdict-kind="' + v.kind + '">' + verdictInner(v, vs.hints, R.repRange(e.reps)) + '</div>' : '') + '</div></td></tr>';
   }
   function exerciseBestLine(e, rows, recs, live) {
     var st = recs.exercises[R.exerciseKey(e.name)], t = R.topSet(rows), bits = [];
@@ -996,10 +1047,10 @@
   }
   function acceptedHere(x) { return !!(x && x.suggestion && x.suggestion.status === 'accepted' && Math.abs(num(x.weight) - num(x.suggestion.weight)) < 0.01); }
   function targetHtml(e, x, i) { return acceptedHere(x) ? '<span class="hl-target adj" title="Adjusted from your last set: ' + esc(x.suggestion.reason) + '">' + x.suggestion.reps + '<i aria-hidden="true">↻</i><span class="sr-only"> reps target, adjusted from your last set</span></span>' : targetCell(setTarget(e, i, x.weight, x.type)); }
-  function setRow(e, x, i, live, top) {
-    var prev = previousSet(e.name, i), isPr = !!(live && live[i]), isTop = !!(top && top.i === i);
+  function setRow(e, x, i, live, top, vs) {
+    var prev = previousSet(e.name, i), isPr = !!(live && live[i]), isTop = !!(top && top.i === i), v = vs && vs.by[i];
     var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
-    return '<tr class="' + (x.done ? 'hl-row-done' : '') + (isPr ? ' hl-row-pr' : '') + (isTop ? ' hl-row-top' : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + (isTop ? '<span class="hl-topset" title="Strongest completed set of this exercise today, by estimated 1RM">TOP SET</span>' : '') + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
+    return '<tr class="' + (x.done ? 'hl-row-done' : '') + (isPr ? ' hl-row-pr' : '') + (isTop ? ' hl-row-top' : '') + (v ? ' hl-v-' + v.kind : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + (isTop ? '<span class="hl-topset" title="Strongest completed set of this exercise today, by estimated 1RM">TOP SET</span>' : '') + (v ? '<span class="sr-only"> ' + esc(VERDICT_LABEL[v.kind]) + '</span>' : '') + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
       '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetHtml(e, x, i) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
       '<td><input class="hl-input" type="number" inputmode="numeric" min="0" step="1" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' reps" data-set-field="reps" ' + a + ' value="' + esc(x.reps) + '" placeholder="reps"></td>' +
@@ -1019,11 +1070,11 @@
     var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
     var recs = prRecords();
     var cards = w.exercises.map(function (e, idx) {
-      var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows);
+      var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows), vs = exerciseVerdicts(e, rows, recs);
       return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
         '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
-        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top) + prSetRow(e, x, i, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
+        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
     }).join('');
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
@@ -2171,7 +2222,7 @@
       '<textarea id="sl-text" name="text" rows="2" maxlength="600" placeholder="e.g. 2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"' + (P.busy ? ' disabled' : '') + '>' + esc(P.text) + '</textarea>' +
       '<div class="sl-row"><label class="sl-slot"><span>Meal</span><select name="slot" aria-label="Meal">' + SLOTS.map(function (s) { return '<option value="' + s[0] + '"' + (P.slot === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
       '<button class="button lime" type="submit"' + (P.busy ? ' disabled' : '') + '>' + (P.busy ? 'Estimating…' : has ? 'Estimate again' : 'Estimate') + '</button></div>' +
-      '<p class="sl-status" role="status">' + esc(P.status) + '</p></form>' +
+      '<p class="sl-status">' + esc(P.status) + '</p></form>' +
       (has ? '<div class="sl-review" aria-label="Check before saving">' +
         (P.note ? '<p class="sl-note ' + (P.source === 'offline' ? 'off' : '') + '">' + esc(P.note) + '</p>' : '') +
         (qs ? '<div class="sl-qs"><h5>A few details would make this more accurate</h5>' + qs + '<button type="button" class="button small ghost" data-action="sl-reestimate">Update estimate with my answers</button></div>' : '') +
