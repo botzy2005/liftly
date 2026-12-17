@@ -7,7 +7,7 @@ URL = os.environ['LIVE_URL'].rstrip('/') + '/'
 A = (os.environ['A_EMAIL'], os.environ['A_PASS']); B = (os.environ['B_EMAIL'], os.environ['B_PASS'])
 RES = []
 def chk(name, ok, detail=''):
-    RES.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name + (' — ' + str(detail)[:160] if detail and not ok else ''), flush=True)
+    RES.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name + (' — ' + str(detail)[:600] if detail and not ok else ''), flush=True)
 def dev(b):
     ctx = b.new_context(viewport={'width': 1300, 'height': 950}, accept_downloads=True); pg = ctx.new_page(); errs = []
     pg.on('pageerror', lambda e: errs.append(str(e))); return ctx, pg, errs
@@ -187,7 +187,7 @@ with sync_playwright() as p:
       const cfg = JSON.parse(localStorage.getItem('liftly-cloud-config') || 'null') || window.LIFTLY_CONFIG || {};
       const k = Object.keys(localStorage).find(x => /^sb-.*-auth-token$/.test(x)); const tok = k ? JSON.parse(localStorage.getItem(k)).access_token : '';
       const r = await fetch(cfg.supabaseUrl + '/rest/v1/liftly_docs?select=key,json', { headers: { apikey: cfg.supabaseAnonKey, Authorization: 'Bearer ' + tok } });
-      const rows = r.ok ? await r.json() : []; const all = rows.map(x => x.json || '').join('\n');
+      const rows = r.ok ? await r.json() : []; const all = rows.map(x => x.json || '').join(' ');
       return { ok: r.ok, n: rows.length, verdictData: /verdict|hint/i.test(all), has625: all.indexOf('"62.5"') >= 0 };
     }"""
     VFIT = """() => ({ wraps: [...document.querySelectorAll('#view-training .hl-table-wrap')].every(w => w.scrollWidth <= w.clientWidth + 1),
@@ -225,12 +225,15 @@ with sync_playwright() as p:
         pv.fill(vf('weight', 1), '50'); pv.wait_for_timeout(400)
         t1 = int(''.join(ch for ch in (pv.text_content(f'[data-target="{ve}-1"]') or '0').split(' ')[0] if ch.isdigit()) or 1)
         pv.fill(vf('reps', 1), str(t1)); tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(400)
+        snapA = pv.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{ve}'));const x=L.sessions[w.id].sets['{ve}'][1];return {{done:x.done,w:x.weight,r:x.reps,prompt:document.querySelectorAll('[data-action=set-rir][data-si=\\'1\\']').length}}}})()")
         tap(pv, f'[data-action="set-rir"][data-rir="{tq}"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(600)
-        chk(f'verdicts phone: 50 kg × {t1} (the aim) with {tq} left (this week\'s aim) → ON PLAN; earlier set keeps a purple edge', vk(pv, 1) == 'onplan' and vk(pv, 0) is None and 'hl-v-stronger' in vrow(pv, 0), (vk(pv, 1), vrow(pv, 0)))
+        st1 = pv.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{ve}'));const x=L.sessions[w.id].sets['{ve}'][1];return {{done:x.done,type:x.type,w:x.weight,r:x.reps,rpe:x.rpe,rir:x.rir,sk:x.rirSkipped,t:x.target,sug:x.suggestion&&x.suggestion.status,n:L.sessions[w.id].sets['{ve}'].length}}}})()")
+        chk(f'verdicts phone: 50 kg × {t1} (the aim) with {tq} left (this week\'s aim) → ON PLAN; earlier set keeps a purple edge', vk(pv, 1) == 'onplan' and vk(pv, 0) is None and 'hl-v-stronger' in vrow(pv, 0), (vk(pv, 1), vrow(pv, 0)[-30:], 'after tick:', snapA, 'now:', st1, blocked))
         pv.fill(vf('weight', 2), '50'); pv.fill(vf('reps', 2), '1'); tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(400)
         tap(pv, f'[data-action="set-rir"][data-rir="0"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(600)
         t2 = pv.text_content(f'[data-verdict="{ve}-2"]') if vk(pv, 2) else ''
-        chk('verdicts phone: 50 × 1 with 0 left → UNDER TODAY · NO PENALTY with encouragement', vk(pv, 2) == 'under' and 'no penalty' in t2.lower() and 'On plan needed' in t2 and 'hl-v-onplan' in vrow(pv, 1), t2[:120])
+        chk('verdicts phone: 50 × 1 with 0 left → UNDER TODAY · NO PENALTY with encouragement', vk(pv, 2) == 'under' and 'no penalty' in t2.lower() and 'On plan needed' in t2, t2[:120])
+        chk('verdicts phone: once the next set is logged, the On plan set keeps a green edge', 'hl-v-onplan' in vrow(pv, 1), vrow(pv, 1)[-40:])
         m = pv.evaluate(VFIT)
         chk('verdicts phone: verdict lines and the heavy aim fit, no sideways scrolling', all(m.values()), m)
         lk = pv.evaluate("JSON.stringify(JSON.parse(localStorage.getItem('liftly-hevy-v1')))")
