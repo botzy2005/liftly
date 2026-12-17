@@ -195,6 +195,15 @@ with sync_playwright() as p:
       aim: [...document.querySelectorAll('#view-training .hl-target.hl-aim-heavy')].every(a => { const c = a.closest('td').getBoundingClientRect(), r = a.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1; }),
       doc: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 })"""
     cv = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True); pv = cv.new_page(); verrs = []; pv.on('pageerror', lambda x: verrs.append(str(x)))
+    blocked = []
+    def tap(pg, sel):
+        # a normal tap; if something covers the button, record what (reported below) and press it directly so the run continues
+        try: pg.click(sel, timeout=8000); return
+        except Exception:
+            info = pg.evaluate("""(s)=>{const el=document.querySelector(s);if(!el)return 'missing';el.scrollIntoView({block:'center'});const r=el.getBoundingClientRect();const top=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
+              return top===el||el.contains(top)?'ok after scroll':(top?(top.tagName+'.'+String(top.className).slice(0,60)+' '+(top.textContent||'').trim().slice(0,40)):'nothing')}""", sel)
+            blocked.append((sel.split('"')[1] + ' ' + sel.split('data-si="')[-1][:1], info))
+            if info != 'missing': pg.evaluate("(s)=>document.querySelector(s).click()", sel)
     signin(pv, A); pv.wait_for_timeout(3000); pv.click('.tab[data-view="training"]'); pv.wait_for_timeout(1500)
     ve = pv.evaluate("(()=>{const i=document.querySelector('#view-training [data-set-field=weight]');return i?i.dataset.eid:null})()")
     vf = lambda k, i: f'[data-set-field="{k}"][data-eid="{ve}"][data-si="{i}"]'
@@ -203,23 +212,23 @@ with sync_playwright() as p:
     if ve:
         for _ in range(3):
             if pv.locator(vf('weight', 2)).count(): break
-            pv.click(f'[data-action="add-set"][data-eid="{ve}"]'); pv.wait_for_timeout(400)
+            tap(pv, f'[data-action="add-set"][data-eid="{ve}"]'); pv.wait_for_timeout(400)
         pv.fill(vf('weight', 0), '80'); pv.wait_for_timeout(400)
         aim = pv.text_content(f'[data-target="{ve}-0"]') or ''; tline = pv.text_content(f'[data-target-line="{ve}"]') or ''
         chk('verdicts phone: a heavy typed weight shows the aim as "N rep(s) · heavy", not a bare number', re.match(r'^\d+ reps?heavy', aim) is not None and '80 kg × ' in tline and '(heavy)' in tline, (aim[:30], tline[:80]))
-        pv.fill(vf('weight', 0), '62.5'); pv.fill(vf('reps', 0), '10'); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(500)
+        pv.fill(vf('weight', 0), '62.5'); pv.fill(vf('reps', 0), '10'); tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(500)
         chk('verdicts phone: no verdict until "Reps left?" is answered', vk(pv, 0) is None)
-        pv.click(f'[data-action="set-rir"][data-rir="2"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(600)
+        tap(pv, f'[data-action="set-rir"][data-rir="2"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(600)
         t0 = pv.text_content(f'[data-verdict="{ve}-0"]') if vk(pv, 0) else ''
         chk('verdicts phone: 62.5 × 10 with 2 left → STRONGER (e1RM 83.3 kg), inside the PR note', vk(pv, 0) == 'stronger' and 'e1RM 83.3 kg' in t0 and pv.locator(f'[data-pr="{ve}-0"] [data-verdict]').count() == 1, t0[:120])
         tq = pv.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{ve}'));return L.sessions[w.id].sets['{ve}'][0].target.rir}})()")
         pv.fill(vf('weight', 1), '50'); pv.wait_for_timeout(400)
         t1 = int(''.join(ch for ch in (pv.text_content(f'[data-target="{ve}-1"]') or '0').split(' ')[0] if ch.isdigit()) or 1)
-        pv.fill(vf('reps', 1), str(t1)); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(400)
-        pv.click(f'[data-action="set-rir"][data-rir="{tq}"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(600)
+        pv.fill(vf('reps', 1), str(t1)); tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(400)
+        tap(pv, f'[data-action="set-rir"][data-rir="{tq}"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(600)
         chk(f'verdicts phone: 50 kg × {t1} (the aim) with {tq} left (this week\'s aim) → ON PLAN; earlier set keeps a purple edge', vk(pv, 1) == 'onplan' and vk(pv, 0) is None and 'hl-v-stronger' in vrow(pv, 0), (vk(pv, 1), vrow(pv, 0)))
-        pv.fill(vf('weight', 2), '50'); pv.fill(vf('reps', 2), '1'); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(400)
-        pv.click(f'[data-action="set-rir"][data-rir="0"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(600)
+        pv.fill(vf('weight', 2), '50'); pv.fill(vf('reps', 2), '1'); tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(400)
+        tap(pv, f'[data-action="set-rir"][data-rir="0"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(600)
         t2 = pv.text_content(f'[data-verdict="{ve}-2"]') if vk(pv, 2) else ''
         chk('verdicts phone: 50 × 1 with 0 left → UNDER TODAY · NO PENALTY with encouragement', vk(pv, 2) == 'under' and 'no penalty' in t2.lower() and 'On plan needed' in t2 and 'hl-v-onplan' in vrow(pv, 1), t2[:120])
         m = pv.evaluate(VFIT)
@@ -250,6 +259,7 @@ with sync_playwright() as p:
         chk('records after verdicts: Today shows the new PR 62.5 kg × 10 (e1RM 83.3)', '62.5 kg × 10' in (d1.text_content('.today-prs') or '') and '83.3' in (d1.text_content('.today-prs') or ''), d1.text_content('.today-prs') if d1.locator('.today-prs').count() else '')
     else:
         chk('verdicts: training screen has sets to log', False)
+    chk('verdicts phone: no button was covered by anything when tapped', not blocked, blocked)
     chk('verdicts: no page errors on the phone', not verrs, verrs[:2])
     cv.close()
     # account switching
