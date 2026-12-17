@@ -16,13 +16,21 @@ chk('went to failure for 10 (same capacity): back to 8 at target RIR', r.weight 
 
 // easier than expected, within range: reps first
 r = N({ weight: 60, reps: 8, rir: 3, targetReps: 8 });
-chk('1 rep headroom → 9 reps, same weight', r.weight === 60 && r.reps === 9 && r.change === 'reps-up' && /1 rep of headroom/.test(r.reason), r);
+chk('1 more rep left than planned → 9 reps, same weight', r.weight === 60 && r.reps === 9 && r.change === 'reps-up' && /You did 8 with 3 reps left\. At this week's 2 reps left, 60 kg is about 9 reps, inside your 8–10 range/.test(r.reason), r);
 r = N({ weight: 60, reps: 8, rir: 4, targetReps: 8 });
 chk('2 reps headroom → 10 reps (top of range), same weight', r.weight === 60 && r.reps === 10, r);
 
+// Phase 1 regression: the reason describes what decided the suggestion (reported: "8 reps of headroom" + "drop")
+r = N({ weight: 57.5, reps: 10, rir: 2, targetReps: 1, targetRir: 3, range: [10, 14], step: 5 });
+chk('reported case: numbers unchanged (52.5 kg × 13, weight-down, headroom field 8)', r.weight === 52.5 && r.reps === 13 && r.change === 'weight-down' && r.headroom === 8, r);
+chk('reported case: reason explains it (about 9 reps at 3 left, just below 10–14, ease to 52.5 × 13)', r.reason === "You did 10 with 2 reps left. At this week's 3 reps left, 57.5 kg is about 9 reps, just below your 10–14 range, so ease to 52.5 kg × 13.", r.reason);
+['headroom', 'Harder than planned'].forEach(function (w) { chk('no reason says "' + w + '" any more', [[57.5,10,2,1,3],[60,8,3,8,2],[60,9,1,9,2],[60,9,4,8,2],[0,10,5,10,2]].every(function (a) { var q = N({ weight: a[0], reps: a[1], rir: a[2], rirPlus: a[2] >= 5, targetReps: a[3], targetRir: a[4], range: [8, 12], step: a[0] > 0 ? 2.5 : 0 }); return q && q.reason.indexOf(w) < 0; })); });
+r = N({ weight: 60, reps: 9, rir: 4, targetReps: 8 });
+chk('going up says why: about 11 reps, just above the range', /60 kg is about 11 reps, just above your 8–10 range, so go up to 62\.5 kg × 9/.test(r.reason), r.reason);
+
 // harder than expected, within range
 r = N({ weight: 60, reps: 9, rir: 1, targetReps: 9 });
-chk('1 rep harder → 8 reps, same weight', r.weight === 60 && r.reps === 8 && r.change === 'reps-down' && /Harder than planned by 1 rep/.test(r.reason), r);
+chk('1 fewer rep left than planned → 8 reps, same weight', r.weight === 60 && r.reps === 8 && r.change === 'reps-down' && /You did 9 with 1 rep left\. At this week's 2 reps left, 60 kg is about 8 reps/.test(r.reason), r);
 
 // top of the range → weight up
 r = N({ weight: 60, reps: 10, rir: 4, targetReps: 10 });

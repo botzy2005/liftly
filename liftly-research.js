@@ -355,18 +355,20 @@
     return true;
   }
   function recSet(set, i) { return { i: i, weight: number(set.weight), reps: number(set.reps), rpe: String(set.rpe == null ? '' : set.rpe).trim(), e1rm: Math.round(setE1rm(set) * 10) / 10 }; }
-  // Strongest completed working set by estimated 1RM (Epley with reps in reserve). Sets that meet the record rules are
-  // preferred; otherwise any rep count is ranked and e1RM is only shown for 1–10 reps. Bodyweight sets rank by reps.
+  // Strongest completed working set. When some sets meet the record rules, the top set is chosen among them by the same
+  // e1RM as PRs and Progress (setE1rm, ties to the heavier, then the earlier set), so TOP SET, the PR note and Progress
+  // always show the same e1RM for the same set. Otherwise (only sets over 10 reps, RPE under 6 or bodyweight) any rep
+  // count is ranked by weight × (1 + reps in reserve-adjusted reps / 30), and e1RM is shown only for sets that have one.
   function topSet(sets) {
     var best = null, anyQ = (sets || []).some(prQualifies);
     (sets || []).forEach(function (s, i) {
       if (!s || !s.done || /warm.?up/i.test(String(s.type || ''))) return;
-      // when some sets meet the record rules, the top set is chosen among them, so TOP SET and PRs agree
       if (anyQ && !prQualifies(s)) return;
       var w = number(s.weight), reps = number(s.reps); if (!(reps >= 1)) return;
-      var rpe = number(s.rpe), rir = rpe >= 6 && rpe <= 10 ? 10 - rpe : 0;
-      var score = w > 0 ? w * (1 + Math.min(30, reps + rir) / 30) : reps / 1000;
-      if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && w > best.weight)) best = { i: i, weight: w, reps: reps, rpe: String(s.rpe == null ? '' : s.rpe).trim(), score: score, e1rm: w > 0 && reps <= 10 ? Math.round(score * 10) / 10 : null, bodyweight: !(w > 0) };
+      var rec = setE1rm(s), shown = rec > 0 ? Math.round(rec * 10) / 10 : null, score;
+      if (anyQ) score = shown;
+      else { var rpe = number(s.rpe), rir = rpe >= 6 && rpe <= 10 ? 10 - rpe : 0; score = w > 0 ? w * (1 + Math.min(30, reps + rir) / 30) : reps / 1000; }
+      if (!best || score > best.score + 1e-9 || (Math.abs(score - best.score) < 1e-9 && w > best.weight)) best = { i: i, weight: w, reps: reps, rpe: String(s.rpe == null ? '' : s.rpe).trim(), score: score, e1rm: w > 0 ? shown : null, bodyweight: !(w > 0) };
     });
     return best;
   }
@@ -564,19 +566,25 @@
     var rPrime = Math.max(1, Math.round(reps + rir - tRir));
     var out = { weight: w, reps: rPrime, change: 'none', headroom: fr, lowerBound: plus, band: [lo, hi], reason: '' };
     var kg = function (v) { return (Math.round(v * 100) / 100) + ' kg'; };
-    var head = fr > 0 ? fr + ' rep' + (fr === 1 ? '' : 's') + ' of headroom' : fr < 0 ? 'Harder than planned by ' + (-fr) + ' rep' + (fr === -1 ? '' : 's') : 'On target';
+    // The reason says what decided the suggestion: the reps left you reported, this week's target reps left, the reps
+    // that gives at today's weight (rPrime) and where that sits against the range. Target reps only feed "headroom".
+    var left = function (v, p) { var n = Math.round(v * 10) / 10; return (p ? '5+' : n) + ' rep' + (n === 1 && !p ? '' : 's') + ' left'; };
+    var did = 'You did ' + reps + ' with ' + left(rir, plus);
+    var at = did + '. At this week\'s ' + left(tRir) + ', ' + kg(w) + ' is ' + (plus ? 'at least ' : 'about ') + rPrime + ' rep' + (rPrime === 1 ? '' : 's');
+    var where = rPrime > hi ? (rPrime === hi + 1 ? 'just above' : 'above') + ' your ' + lo + '–' + hi + ' range' : rPrime < lo ? (rPrime === lo - 1 ? 'just below' : 'below') + ' your ' + lo + '–' + hi + ' range' : 'inside your ' + lo + '–' + hi + ' range';
     // 1. Bodyweight
     if (!(w > 0) || !(step > 0)) {
       var d = Math.max(-2, Math.min(2, Math.round(rir - tRir)));
       out.weight = w > 0 ? w : 0; out.reps = Math.max(1, reps + d);
       out.change = d > 0 ? 'reps-up' : d < 0 ? 'reps-down' : 'none';
-      out.reason = d === 0 ? 'On target: repeat ' + out.reps + ' reps.' : head + ': ' + (d > 0 ? 'aim for ' : 'ease to ') + out.reps + ' reps' + (plus && d > 0 ? ' or more' : '') + '.' + (out.reps > hi ? ' You are past the top of the ' + lo + '–' + hi + ' range; add load next session if you can.' : '');
+      var dRaw = Math.round(rir - tRir);
+      out.reason = d === 0 ? 'On target: repeat ' + out.reps + ' reps.' : did + ' and this week aims for ' + left(tRir) + ', so ' + (d > 0 ? 'aim for ' : 'ease to ') + out.reps + ' reps' + (plus && d > 0 ? ' or more' : '') + (Math.abs(dRaw) > 2 ? ' (at most 2 reps of change per set)' : '') + '.' + (out.reps > hi ? ' You are past the top of the ' + lo + '–' + hi + ' range; add load next session if you can.' : '');
       return out;
     }
     // 2. Reps inside the range at the same weight
     if (rPrime >= lo && rPrime <= hi) {
       out.change = rPrime > reps ? 'reps-up' : rPrime < reps ? 'reps-down' : 'none';
-      out.reason = fr === 0 ? 'On target: keep ' + kg(w) + ' × ' + rPrime + '.' : head + ': keep ' + kg(w) + ', aim for ' + rPrime + ' reps' + (plus && fr > 0 ? ' or more' : '') + '.';
+      out.reason = rPrime === reps ? 'On target: ' + left(rir, plus) + ' matches this week\'s aim, so keep ' + kg(w) + ' × ' + rPrime + (plus ? ' or more' : '') + '.' : at + ', ' + where + ': keep ' + kg(w) + ' and aim for ' + rPrime + ' reps' + (plus && rPrime > reps ? ' or more' : '') + '.';
       return out;
     }
     // 3. Outside the range: whole steps from today's weight, within ±15%
@@ -585,7 +593,7 @@
     var solve = function (load) { return Math.max(1, Math.round(30 * (e1 / load - 1)) - Math.round(tRir)); };
     if (maxSteps < 1) {
       out.reps = rPrime; out.change = up ? 'reps-up' : 'reps-down';
-      out.reason = head + ': ' + (up ? 'the next weight (' + kg(w + step) + ') is more than 15% heavier' : 'the next lighter weight (' + kg(w - step) + ') is more than 15% lighter') + ', so keep ' + kg(w) + ' and aim for ' + rPrime + ' reps.';
+      out.reason = at + ', ' + where + ', but ' + (up ? 'the next weight (' + kg(w + step) + ') is more than 15% heavier' : 'the next lighter weight (' + kg(w - step) + ') is more than 15% lighter') + ', so keep ' + kg(w) + ' and aim for ' + rPrime + ' reps.';
       return out;
     }
     var pick = null, n;
@@ -594,10 +602,10 @@
       var r = solve(load); pick = { load: load, reps: r, n: n };
       if (up ? r <= hi : r >= lo) break;
     }
-    if (!pick) { out.reps = Math.max(1, Math.min(hi, rPrime)); out.change = out.reps > reps ? 'reps-up' : out.reps < reps ? 'reps-down' : 'none'; out.reason = head + ': there is no lighter step above zero, so keep ' + kg(w) + ' and aim for ' + out.reps + ' reps.'; return out; }
+    if (!pick) { out.reps = Math.max(1, Math.min(hi, rPrime)); out.change = out.reps > reps ? 'reps-up' : out.reps < reps ? 'reps-down' : 'none'; out.reason = at + ', ' + where + ', but there is no lighter step above zero, so keep ' + kg(w) + ' and aim for ' + out.reps + ' reps.'; return out; }
     // going up, one step can overshoot below the range: then stay and do the top of the range
     if (up && pick.reps < lo) {
-      if (pick.n === 1) { out.reps = hi; out.change = hi > reps ? 'reps-up' : hi < reps ? 'reps-down' : 'none'; out.reason = head + ': ' + kg(w + step) + ' would drop you below ' + lo + ' reps, so keep ' + kg(w) + ' and do ' + hi + ' (the top of your range).' + (plus ? ' With 5+ reps left, try the heavier weight if it feels right.' : ''); return out; }
+      if (pick.n === 1) { out.reps = hi; out.change = hi > reps ? 'reps-up' : hi < reps ? 'reps-down' : 'none'; out.reason = at + ', ' + where + ', but ' + kg(w + step) + ' would drop you below ' + lo + ' reps, so keep ' + kg(w) + ' and do ' + hi + ' (the top of your range).' + (plus ? ' With 5+ reps left, try the heavier weight if it feels right.' : ''); return out; }
       pick = { load: w + (pick.n - 1) * step, reps: hi, n: pick.n - 1 };
     }
     var capped = up ? pick.reps > hi : pick.reps < lo;
@@ -605,7 +613,7 @@
     out.reps = up ? Math.min(hi, pick.reps) : Math.max(1, Math.min(hi, pick.reps));
     out.change = up ? 'weight-up' : 'weight-down';
     out.steps = pick.n;
-    out.reason = (up ? head + ' and above your ' + lo + '–' + hi + ' range' : head + ' and below your ' + lo + '–' + hi + ' range') + ': ' + (up ? 'go up to ' : 'drop to ') + kg(out.weight) + ' × ' + out.reps + (capped ? ' (limited to a 15% change)' : '') + '.' + (plus && up ? ' With 5+ reps left this is a minimum; choose a weight that feels right.' : '');
+    out.reason = at + ', ' + where + ', so ' + (up ? 'go up to ' : 'ease to ') + kg(out.weight) + ' × ' + out.reps + (capped ? ' (limited to a 15% change)' : '') + '.' + (plus && up ? ' With 5+ reps left this is a minimum; choose a weight that feels right.' : '');
     return out;
   }
 
