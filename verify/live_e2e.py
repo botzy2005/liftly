@@ -177,7 +177,7 @@ with sync_playwright() as p:
         if 'active' not in (ph.get_attribute('.tab[data-view="training"]', 'class') or ''): ph.click('.tab[data-view="training"]'); ph.wait_for_timeout(1500)
         m2 = ph.evaluate(PM_MEASURE)
         chk('phone 390 px: after reload the set still shows 102.5 × 12 and fits', fitok(m2) and ph.input_value(f'[data-set-field="weight"][data-eid="{pe}"][data-si="1"]') == '102.5', ph.input_value(f'[data-set-field="weight"][data-eid="{pe}"][data-si="1"]'))
-        ph.click(f'[data-action="toggle-set"][data-eid="{pe}"][data-si="1"]'); ph.wait_for_timeout(600)
+        ph.click(f'[data-action="toggle-set"][data-eid="{pe}"][data-si="1"]'); ph.wait_for_timeout(5000)   # let the untick sync before this browser closes
     else:
         chk('phone 390 px: training screen has sets to log', False)
     cp.close()
@@ -213,6 +213,9 @@ with sync_playwright() as p:
         for _ in range(3):
             if pv.locator(vf('weight', 2)).count(): break
             tap(pv, f'[data-action="add-set"][data-eid="{ve}"]'); pv.wait_for_timeout(400)
+        for i in range(3):   # start from unticked sets, whatever earlier checks left behind
+            if pv.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{ve}'));return !!L.sessions[w.id].sets['{ve}'][{i}].done}})()"):
+                tap(pv, f'[data-action="toggle-set"][data-eid="{ve}"][data-si="{i}"]'); pv.wait_for_timeout(500)
         pv.fill(vf('weight', 0), '80'); pv.wait_for_timeout(400)
         aim = pv.text_content(f'[data-target="{ve}-0"]') or ''; tline = pv.text_content(f'[data-target-line="{ve}"]') or ''
         chk('verdicts phone: a heavy typed weight shows the aim as "N rep(s) · heavy", not a bare number', re.match(r'^\d+ reps?heavy', aim) is not None and '80 kg × ' in tline and '(heavy)' in tline, (aim[:30], tline[:80]))
