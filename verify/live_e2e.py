@@ -146,6 +146,36 @@ with sync_playwright() as p:
     chk('bodyweight: offline weigh-ins reach the other device', ok)
     d2.click('.tab[data-view="progress"]'); d2.wait_for_timeout(600)
     chk('bodyweight: both devices show the same analysis', d1.evaluate(BWA) == d2.evaluate(BWA) and d2.locator('.bw-panel').count() == 1, (d1.evaluate(BWA), d2.evaluate(BWA)))
+    # phone layout: a 390 px phone logs a set; weight and reps stay fully visible, before and after reload
+    PM_MEASURE = """() => {
+      const c = document.createElement('canvas').getContext('2d'), out = [];
+      document.querySelectorAll('#view-training .hl-table input.hl-input').forEach(i => {
+        const r = i.getBoundingClientRect(); if (!r.width) return;
+        const cs = getComputedStyle(i); c.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+        const txt = i.value || i.placeholder || '', need = c.measureText(txt).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + parseFloat(cs.borderLeftWidth) + parseFloat(cs.borderRightWidth);
+        out.push({f: i.dataset.setField, e: i.dataset.eid, s: +i.dataset.si, v: i.value, txt, w: Math.round(r.width * 10) / 10, need: Math.round(need * 10) / 10, fits: need <= r.width + 0.5, right: Math.round(r.right)});
+      });
+      const wraps = [...document.querySelectorAll('#view-training .hl-table-wrap')].map(w => ({sw: w.scrollWidth, cw: w.clientWidth}));
+      const ctrls = [...document.querySelectorAll('#view-training [data-action="toggle-set"], #view-training .hl-row-remove')].map(b => { const r = b.getBoundingClientRect(); return {w: r.width, right: r.right}; }).filter(x => x.w);
+      return {inputs: out, wraps, ctrls, vw: document.documentElement.clientWidth, docSW: document.documentElement.scrollWidth};
+    }"""
+    cp = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True); ph = cp.new_page(); signin(ph, A); ph.wait_for_timeout(3000)
+    ph.click('.tab[data-view="training"]'); ph.wait_for_timeout(1500)
+    pe = ph.evaluate("(()=>{const i=document.querySelector('#view-training [data-set-field=weight]');return i?i.dataset.eid:null})()")
+    fitok = lambda m: all(x['fits'] and x['w'] >= 40 for x in m['inputs'] if x['f'] in ('weight', 'reps')) and m['docSW'] <= m['vw'] + 1
+    if pe:
+        ph.fill(f'[data-set-field="weight"][data-eid="{pe}"][data-si="1"]', '102.5'); ph.fill(f'[data-set-field="reps"][data-eid="{pe}"][data-si="1"]', '12')
+        ph.click(f'[data-action="toggle-set"][data-eid="{pe}"][data-si="1"]'); ph.wait_for_timeout(800)
+        m1 = ph.evaluate(PM_MEASURE)
+        chk('phone 390 px: a ticked set keeps 102.5 kg × 12 fully visible, no sideways scrolling', fitok(m1), [x for x in m1['inputs'] if not x['fits']][:2])
+        ph.reload(); ph.wait_for_timeout(4000)
+        if 'active' not in (ph.get_attribute('.tab[data-view="training"]', 'class') or ''): ph.click('.tab[data-view="training"]'); ph.wait_for_timeout(1500)
+        m2 = ph.evaluate(PM_MEASURE)
+        chk('phone 390 px: after reload the set still shows 102.5 × 12 and fits', fitok(m2) and ph.input_value(f'[data-set-field="weight"][data-eid="{pe}"][data-si="1"]') == '102.5', ph.input_value(f'[data-set-field="weight"][data-eid="{pe}"][data-si="1"]'))
+        ph.click(f'[data-action="toggle-set"][data-eid="{pe}"][data-si="1"]'); ph.wait_for_timeout(600)
+    else:
+        chk('phone 390 px: training screen has sets to log', False)
+    cp.close()
     # account switching
     sign_out(d1); signin(d1, B); onboard(d1, 'Verify B'); d1.wait_for_timeout(3000)
     sb = state(d1)

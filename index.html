@@ -1338,6 +1338,23 @@
     #view-training .th-long{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}#view-training .th-short{display:inline}
   }
   @media(min-width:651px){#view-training .th-short{display:none}}
+  /* Phone set table. It uses a fixed layout and used to hide Previous (col 2) and Type (col 7) with display:none.
+     A ticked set adds full-width rows (Reps left?, PR note) that span those columns, which then came back with
+     auto width and took ~60 px from kg and reps. They now stay in the layout at zero width, invisible. */
+  @media(max-width:650px){
+    #view-training .hl-table th:nth-child(1),#view-training .hl-table td:nth-child(1){width:26px}
+    #view-training .hl-table th:nth-child(3),#view-training .hl-table td:nth-child(3){width:34px}
+    #view-training .hl-table th:nth-child(6),#view-training .hl-table td:nth-child(6){width:38px}
+    #view-training .hl-table th:nth-child(8),#view-training .hl-table td:nth-child(8){width:58px}
+    #view-training .hl-table th:nth-child(9),#view-training .hl-table td:nth-child(9){width:22px}
+    #view-training .hl-table th:nth-child(2),#view-training .hl-table td:nth-child(2),#view-training .hl-table th:nth-child(7),#view-training .hl-table td:nth-child(7){display:table-cell;width:0;max-width:0;padding:0!important;border:0!important;overflow:hidden;visibility:hidden;font-size:0}
+    html body #view-training .hl-table .hl-input{padding-left:2px;padding-right:2px}
+    html body #view-training .hl-table .hl-target{width:auto!important;max-width:100%;padding:2px 3px!important;justify-content:center}
+    #view-training .hl-table td:first-child .hl-topset{display:block;margin:3px 0 0;padding:1px 0;font-size:7px;letter-spacing:.02em;line-height:1.15;white-space:normal;text-align:center}
+    #view-training .hl-rest{flex-wrap:wrap}
+    #view-training .hl-rest-controls{flex-wrap:wrap}
+  }
+  @media(max-width:380px){html body #view-training .hl-table .hl-input{font-size:15px!important}#view-training .hl-table td:nth-child(4),#view-training .hl-table td:nth-child(5){padding-left:1px;padding-right:1px}}
 
   /* ==== App mode: "Your space" as its own full-screen app (html.in-app, routes #/today …) ==== */
   .tab .ts{display:none}
