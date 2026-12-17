@@ -1,7 +1,7 @@
 """Live end-to-end check of the deployed Liftly against the real Supabase project.
 Runs only in GitHub Actions (verify-live.yml) with two throwaway accounts that the workflow creates and deletes.
 Prints PASS/FAIL lines only: no emails, passwords or personal data."""
-import os, json, time
+import os, json, time, re
 from playwright.sync_api import sync_playwright
 URL = os.environ['LIVE_URL'].rstrip('/') + '/'
 A = (os.environ['A_EMAIL'], os.environ['A_PASS']); B = (os.environ['B_EMAIL'], os.environ['B_PASS'])
@@ -181,6 +181,77 @@ with sync_playwright() as p:
     else:
         chk('phone 390 px: training screen has sets to log', False)
     cp.close()
+    # set verdicts (Phase 2): the "1 rep · heavy" aim and all three verdicts on a 390 px phone, the same in-progress
+    # verdicts on desktop after sync, none in finished history, and no verdict data on the device or on the server
+    SERVER_DOCS = """async () => {
+      const cfg = JSON.parse(localStorage.getItem('liftly-cloud-config') || 'null') || window.LIFTLY_CONFIG || {};
+      const k = Object.keys(localStorage).find(x => /^sb-.*-auth-token$/.test(x)); const tok = k ? JSON.parse(localStorage.getItem(k)).access_token : '';
+      const r = await fetch(cfg.supabaseUrl + '/rest/v1/liftly_docs?select=key,json', { headers: { apikey: cfg.supabaseAnonKey, Authorization: 'Bearer ' + tok } });
+      const rows = r.ok ? await r.json() : []; const all = rows.map(x => x.json || '').join('\n');
+      return { ok: r.ok, n: rows.length, verdictData: /verdict|hint/i.test(all), has625: all.indexOf('"62.5"') >= 0 };
+    }"""
+    VFIT = """() => ({ wraps: [...document.querySelectorAll('#view-training .hl-table-wrap')].every(w => w.scrollWidth <= w.clientWidth + 1),
+      boxes: [...document.querySelectorAll('#view-training .hl-verdict, #view-training .hl-verdict-in')].every(v => v.scrollWidth <= v.clientWidth + 1),
+      aim: [...document.querySelectorAll('#view-training .hl-target.hl-aim-heavy')].every(a => { const c = a.closest('td').getBoundingClientRect(), r = a.getBoundingClientRect(); return r.left >= c.left - 1 && r.right <= c.right + 1; }),
+      doc: document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1 })"""
+    cv = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True); pv = cv.new_page(); verrs = []; pv.on('pageerror', lambda x: verrs.append(str(x)))
+    signin(pv, A); pv.wait_for_timeout(3000); pv.click('.tab[data-view="training"]'); pv.wait_for_timeout(1500)
+    ve = pv.evaluate("(()=>{const i=document.querySelector('#view-training [data-set-field=weight]');return i?i.dataset.eid:null})()")
+    vf = lambda k, i: f'[data-set-field="{k}"][data-eid="{ve}"][data-si="{i}"]'
+    vk = lambda pg, i: pg.locator(f'[data-verdict="{ve}-{i}"]').get_attribute('data-verdict-kind') if pg.locator(f'[data-verdict="{ve}-{i}"]').count() else None
+    vrow = lambda pg, i: pg.evaluate(f"document.querySelector('[data-action=\"toggle-set\"][data-eid=\"{ve}\"][data-si=\"{i}\"]').closest('tr').className")
+    if ve:
+        for _ in range(3):
+            if pv.locator(vf('weight', 2)).count(): break
+            pv.click(f'[data-action="add-set"][data-eid="{ve}"]'); pv.wait_for_timeout(400)
+        pv.fill(vf('weight', 0), '80'); pv.wait_for_timeout(400)
+        aim = pv.text_content(f'[data-target="{ve}-0"]') or ''; tline = pv.text_content(f'[data-target-line="{ve}"]') or ''
+        chk('verdicts phone: a heavy typed weight shows the aim as "N rep(s) · heavy", not a bare number', re.match(r'^\d+ reps?heavy', aim) is not None and '80 kg × ' in tline and '(heavy)' in tline, (aim[:30], tline[:80]))
+        pv.fill(vf('weight', 0), '62.5'); pv.fill(vf('reps', 0), '10'); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(500)
+        chk('verdicts phone: no verdict until "Reps left?" is answered', vk(pv, 0) is None)
+        pv.click(f'[data-action="set-rir"][data-rir="2"][data-eid="{ve}"][data-si="0"]'); pv.wait_for_timeout(600)
+        t0 = pv.text_content(f'[data-verdict="{ve}-0"]') if vk(pv, 0) else ''
+        chk('verdicts phone: 62.5 × 10 with 2 left → STRONGER (e1RM 83.3 kg), inside the PR note', vk(pv, 0) == 'stronger' and 'e1RM 83.3 kg' in t0 and pv.locator(f'[data-pr="{ve}-0"] [data-verdict]').count() == 1, t0[:120])
+        tq = pv.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{ve}'));return L.sessions[w.id].sets['{ve}'][0].target.rir}})()")
+        pv.fill(vf('weight', 1), '50'); pv.wait_for_timeout(400)
+        t1 = int(''.join(ch for ch in (pv.text_content(f'[data-target="{ve}-1"]') or '0').split(' ')[0] if ch.isdigit()) or 1)
+        pv.fill(vf('reps', 1), str(t1)); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(400)
+        pv.click(f'[data-action="set-rir"][data-rir="{tq}"][data-eid="{ve}"][data-si="1"]'); pv.wait_for_timeout(600)
+        chk(f'verdicts phone: 50 kg × {t1} (the aim) with {tq} left (this week\'s aim) → ON PLAN; earlier set keeps a purple edge', vk(pv, 1) == 'onplan' and vk(pv, 0) is None and 'hl-v-stronger' in vrow(pv, 0), (vk(pv, 1), vrow(pv, 0)))
+        pv.fill(vf('weight', 2), '50'); pv.fill(vf('reps', 2), '1'); pv.click(f'[data-action="toggle-set"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(400)
+        pv.click(f'[data-action="set-rir"][data-rir="0"][data-eid="{ve}"][data-si="2"]'); pv.wait_for_timeout(600)
+        t2 = pv.text_content(f'[data-verdict="{ve}-2"]') if vk(pv, 2) else ''
+        chk('verdicts phone: 50 × 1 with 0 left → UNDER TODAY · NO PENALTY with encouragement', vk(pv, 2) == 'under' and 'no penalty' in t2.lower() and 'On plan needed' in t2 and 'hl-v-onplan' in vrow(pv, 1), t2[:120])
+        m = pv.evaluate(VFIT)
+        chk('verdicts phone: verdict lines and the heavy aim fit, no sideways scrolling', all(m.values()), m)
+        lk = pv.evaluate("JSON.stringify(JSON.parse(localStorage.getItem('liftly-hevy-v1')))")
+        chk('verdicts phone: nothing verdict-related saved on the device', re.search(r'verdict|hint', lk, re.I) is None)
+        pv.wait_for_timeout(6000)
+        sd = pv.evaluate(SERVER_DOCS)
+        chk('verdicts: the in-progress workout synced to the server with no verdict data', sd['ok'] and sd['has625'] and not sd['verdictData'], sd)
+        # desktop: same in-progress workout, same verdicts (worked out again from synced sets, not synced themselves)
+        d1.reload(); d1.wait_for_timeout(5000)
+        wait_for(d1, "JSON.stringify(JSON.parse(localStorage.getItem('liftly-hevy-v1')).sessions).indexOf('62.5')>=0", 30000)
+        d1.reload(); d1.wait_for_timeout(3000); d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1500)
+        chk('verdicts desktop: the synced workout shows STRONGER, ON PLAN and UNDER the same way', 'hl-v-stronger' in vrow(d1, 0) and 'hl-v-onplan' in vrow(d1, 1) and vk(d1, 2) == 'under', (vrow(d1, 0), vrow(d1, 1), vk(d1, 2)))
+        m = d1.evaluate(VFIT)
+        chk('verdicts desktop: layout fits', all(m.values()), m)
+        if d1.locator('[data-action="sug-dismiss"]').count(): d1.click('[data-action="sug-dismiss"] >> nth=0'); d1.wait_for_timeout(300)
+        d1.click('[data-action="finish"]'); d1.wait_for_timeout(2000)
+        chk('verdicts: after finishing, none in Training history', d1.locator('#view-training [data-verdict], #view-training .hl-verdict').count() == 0)
+        d1.click('.tab[data-view="progress"]'); d1.wait_for_timeout(600)
+        chk('verdicts: none in Progress', d1.locator('[data-verdict], .hl-verdict, .hl-verdict-in').count() == 0)
+        d1.wait_for_timeout(6000)
+        sd = d1.evaluate(SERVER_DOCS)
+        chk('verdicts: finished history on the server has no verdict data', sd['ok'] and sd['has625'] and not sd['verdictData'], sd)
+        hs = [x for w in state(d1)['l'].get('history', []) for x in w['exercises'] for st in x['sets'] if st.get('weight') == '62.5']
+        chk('verdicts: the finished sets are kept exactly (62.5 × 10 with 2 left)', any(st.get('weight') == '62.5' and st.get('reps') == '10' and st.get('rir') == 2 for x in hs for st in x['sets']))
+        d1.click('.tab[data-view="today"]'); d1.wait_for_timeout(500)
+        chk('records after verdicts: Today shows the new PR 62.5 kg × 10 (e1RM 83.3)', '62.5 kg × 10' in (d1.text_content('.today-prs') or '') and '83.3' in (d1.text_content('.today-prs') or ''), d1.text_content('.today-prs') if d1.locator('.today-prs').count() else '')
+    else:
+        chk('verdicts: training screen has sets to log', False)
+    chk('verdicts: no page errors on the phone', not verrs, verrs[:2])
+    cv.close()
     # account switching
     sign_out(d1); signin(d1, B); onboard(d1, 'Verify B'); d1.wait_for_timeout(3000)
     sb = state(d1)

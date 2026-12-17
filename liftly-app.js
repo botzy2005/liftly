@@ -1018,6 +1018,7 @@
       else {
         var what = kg2(sh.weight) + ' × ' + sh.reps + ' with ' + sh.rir + ' left (e1RM ' + kgTxt(sh.e1rm) + ')';
         if (sh.overTen) lines.push('Sets over 10 reps don’t count toward strength records. <b>Stronger:</b> ' + esc(what) + '.');
+        else if (sh.sameWeight && v.rir != null && sh.rir > v.rir && sh.reps <= v.reps) lines.push('<b>Stronger:</b> ' + esc((sh.reps === v.reps ? 'the same ' + sh.reps + ' reps' : sh.reps + ' reps') + ' at ' + kg2(sh.weight) + ', but finished with ' + sh.rir + ' reps left in reserve instead of ' + v.rir + ' (e1RM ' + kgTxt(sh.e1rm) + '). The same work feeling easier means you have got stronger.'));
         else if (sh.sameWeight) lines.push('<b>Stronger:</b> ' + esc(sh.reps + ' reps at ' + kg2(sh.weight) + ' with ' + sh.rir + ' left (e1RM ' + kgTxt(sh.e1rm) + ')') + '.');
         else if (sh.capByTen) lines.push('<b>Stronger:</b> ' + esc('at ' + kg2(v.weight) + ' the record formula counts at most 10 reps (e1RM ' + kgTxt(sh.sameMax) + '), so it takes ' + what) + '.');
         else lines.push('<b>Stronger:</b> ' + esc('at ' + kg2(v.weight) + ' your range tops out at e1RM ' + kgTxt(sh.sameMax) + ', so it takes ' + what) + '.');
