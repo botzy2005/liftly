@@ -588,6 +588,117 @@
     var tip = plan.addWeight ? '<span class="hl-tip">You hit ' + plan.range[1] + '+ reps on every set last time: try <b>' + plan.addWeight.to + ' kg</b> today.</span>' : plan.deload ? '<span class="hl-tip">Deload week: fewer reps, keep it easy.</span>' : '';
     return '<div class="hl-target-line"><span class="dash-kicker">TODAY’S TARGET</span><b>' + esc(ts.join(' · ')) + '</b>' + (last ? '<small>last: ' + esc(last) + '</small>' : '<small>' + esc(firstTimeText(e, plan)) + '</small>') + tip + '</div>';
   }
+  /* ---------- Focus view (Phase 4): one set at a time, phone first ----------
+     A second way to look at and act on the SAME session and set records as the Table. Every change goes through the
+     Table's own actions and handlers (inputs, tick, reps left, skip, suggestions, rest, add set, finish); Focus stores
+     nothing in the workout. Only the view choice and the current-set pointer are kept, on this device only. */
+  var VIEW_KEY = 'liftly-view-v1';
+  function viewPrefs() { try { var v = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (_) { return {}; } }
+  function saveViewPrefs(v) { try { localStorage.setItem(VIEW_KEY, JSON.stringify(v)); } catch (_) {} }
+  function focusMode() { return viewPrefs().mode === 'focus'; }
+  function viewSwitch(mode) {
+    return '<div class="fx-switch" role="radiogroup" aria-label="How to log this workout">' + [['focus', 'Focus'], ['table', 'Table']].map(function (m) {
+      var on = m[0] === mode; return '<button type="button" role="radio" aria-checked="' + on + '" class="' + (on ? 'on' : '') + '" data-action="view-mode" data-mode="' + m[0] + '">' + m[1] + '</button>';
+    }).join('') + '</div>';
+  }
+  function focusList(w, s) { var out = []; w.exercises.forEach(function (e, ei) { (s.sets[e.id] || []).forEach(function (x, si) { out.push({ e: e, ei: ei, si: si, x: x }); }); }); return out; }
+  function focusAt(w, s) {
+    var list = focusList(w, s); if (!list.length) return null;
+    var p = (viewPrefs().ptr || {})[w.id], k = p ? list.findIndex(function (o) { return o.e.id === p.eid && o.si === p.si; }) : -1;
+    if (k < 0) { k = list.findIndex(function (o) { return !o.x.done; }); if (k < 0) k = list.length - 1; }
+    return { list: list, k: k, cur: list[k] };
+  }
+  function focusKey(o) { return o.e.id + '|' + o.si; }
+  function setFocus(w, o) {
+    var v = viewPrefs(); v.ptr = v.ptr || {}; v.ptr[w.id] = { eid: o.e.id, si: o.si }; saveViewPrefs(v);
+    ui.focusStarted = null; ui.focusMore = false; ui.focusFx = 'move';
+  }
+  function clearFocus(w) { var v = viewPrefs(); if (v.ptr && w) { delete v.ptr[w.id]; saveViewPrefs(v); } ui.focusStarted = null; }
+  function focusStateOf(o) {
+    var x = o.x;
+    if (!x.done) return ui.focusStarted === focusKey(o) ? 'inset' : 'ready';
+    if (workingForNext(x) && rirOf(x) == null && !x.rirSkipped) return 'rir';
+    return 'result';
+  }
+  function unwrapRow(html) { return String(html || '').replace(/^<tr[^>]*><td[^>]*>/, '').replace(/<\/td><\/tr>$/, ''); }
+  function focusLoadShort(e) {
+    var L = loadSetting(e);
+    return !L.type ? 'load not set' : L.type === 'barbell' ? (L.bar > 0 ? kgShort(L.bar) + ' bar' : 'bar') : L.type === 'smith-plates' ? 'Smith, plates' : L.type === 'smith-total' ? 'Smith, incl. bar' : L.type === 'dumbbell' ? 'per dumbbell' : L.type === 'dumbbell-pair' ? 'both dumbbells' : L.type === 'kettlebell' ? 'per kettlebell' : L.type === 'stack' ? 'stack number' : L.type === 'plate' ? 'plates added' : L.type === 'bodyweight' ? 'added kg' : 'no label';
+  }
+  function renderFocus(host, w, s) {
+    var at = focusAt(w, s);
+    document.body.classList.add('fx-on');
+    if (!at) { host.innerHTML = '<div class="fx" data-focus><div class="fx-top">' + viewSwitch('focus') + '</div><div class="hl-empty">This workout has no sets yet. Switch to Table to add exercises.</div></div>'; return; }
+    var o = at.cur, e = o.e, si = o.si, x = o.x, rows = s.sets[e.id] || [], state = focusStateOf(o);
+    var recs = prRecords(), live = R.liveRecords(recs, e.name, rows), vs = exerciseVerdicts(e, rows, recs);
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + si + '"', nEx = w.exercises.length, last = at.k === at.list.length - 1;
+    var block = R.blockInfo(app.goal, research.blockStart), plan = repPlanFor(e), rest = restLeft(s);
+    var exDone = function (q) { var r = s.sets[q.id] || []; return r.length && r.every(function (y) { return y.done; }); };
+    var setsLeft = at.list.filter(function (q) { return !q.x.done; }).length;
+    var typeTag = /warm/i.test(x.type || '') ? ' · WARM-UP' : x.type === 'Drop' ? ' · DROP' : x.type === 'Failure' ? ' · FAILURE' : '';
+    var top = '<div class="fx-top">' + viewSwitch('focus') + '<span class="fx-pos"><span class="fx-long">EXERCISE</span><span class="fx-short" aria-hidden="true">EX</span> <b>' + (o.ei + 1) + '</b>/' + nEx + ' · SET <b>' + (si + 1) + '</b>/' + rows.length + '</span></div>' +
+      '<div class="fx-prog" aria-hidden="true">' + w.exercises.map(function (q) { return '<i class="' + (q.id === e.id ? 'cur' : exDone(q) ? 'done' : '') + '"></i>'; }).join('') + '</div>' +
+      '<div class="fx-head"><h3 class="fx-name">' + esc(e.name) + '</h3><label class="fx-jump"><span class="sr-only">Jump to another exercise or workout</span><select class="fx-jump-sel" data-action-change="focus-jump" aria-label="Jump to another exercise or workout">' +
+      w.exercises.map(function (q, qi) { var r = s.sets[q.id] || []; return '<option value="e:' + esc(q.id) + '"' + (q.id === e.id ? ' selected' : '') + '>' + (qi + 1) + '. ' + esc(q.name) + ' · ' + r.filter(function (y) { return y.done; }).length + '/' + r.length + '</option>'; }).join('') +
+      (logger.workouts.length > 1 ? '<optgroup label="Other workouts">' + logger.workouts.filter(function (q) { return q.id !== w.id; }).map(function (q) { return '<option value="w:' + esc(q.id) + '">' + esc((q.day ? q.day.slice(0, 3) + ' · ' : '') + q.name) + '</option>'; }).join('') + '</optgroup>' : '') +
+      '</select><span aria-hidden="true">' + (o.ei + 1) + '/' + nEx + ' ▾</span></label></div>';
+    var mini = 'WK ' + block.week + '/4 · LEAVE <b>' + plan.rir + '</b><span class="fx-long"> (RPE ' + (10 - plan.rir) + ')</span> · REST <b>' + fmtRest(restFor(e.name)) + '</b> · ' + esc(focusLoadShort(e));
+    var guide = '<div class="fx-guide' + (ui.focusGuide || ui.loadOpen === e.id ? ' open' : '') + (loadSetting(e).type ? '' : ' ask') + '"><button type="button" class="fx-mini" data-action="focus-guide" aria-expanded="' + !!ui.focusGuide + '"><span>' + mini + '</span><span aria-hidden="true">' + (ui.focusGuide ? '▴' : 'ⓘ') + '</span><span class="sr-only"> Show effort and load details</span></button>' +
+      effortLine(e) + '<div class="hl-load' + (loadSetting(e).type ? '' : ' ask') + '" data-load-line="' + esc(e.id) + '">' + loadLineInner(e, rows) + '</div>' + (ui.loadOpen === e.id ? loadChooser(e) : '') + '</div>';
+    var restHtml = rest || s.pausedRest ? '<div class="fx-rest" role="timer" aria-label="Rest timer"><span class="k">REST</span><strong class="hl-rest-countdown t" aria-live="off">' + fmtTime(rest || s.pausedRest / 1000) + '</strong><button type="button" data-action="rest-add" aria-label="Add 15 seconds of rest">+15</button><button type="button" data-action="rest-toggle" data-icon="1" aria-label="' + (s.restUntil ? 'Pause rest' : 'Resume rest') + '">' + (s.restUntil ? '❚❚' : '▶') + '</button><button type="button" data-action="rest-skip" aria-label="Skip rest">⏭</button></div>' : '';
+    var dots = '<div class="fx-row"><div class="fx-dots" role="group" aria-label="Sets of ' + esc(e.name) + '">' + rows.map(function (y, i) {
+      var v = vs.by[i], kind = v ? v.kind : '', lab = /warm/i.test(y.type || '') ? 'W' : y.type === 'Drop' ? 'D' : String(i + 1);
+      var mark = y.done ? (kind === 'stronger' ? '▲' : kind === 'under' ? '▼' : '✓') : '';
+      var said = 'Set ' + (i + 1) + (lab === 'W' ? ', warm-up' : lab === 'D' ? ', drop set' : '') + (y.done ? ', done' + (v ? ', ' + VERDICT_LABEL[kind] : '') : ', not done');
+      return '<button type="button" class="fx-dot' + (y.done ? ' done' : '') + (kind ? ' v-' + kind : '') + (i === si ? ' cur' : '') + '" data-action="focus-go" data-eid="' + esc(e.id) + '" data-si="' + i + '" aria-label="' + said + '"' + (i === si ? ' aria-current="step"' : '') + '>' + lab + mark + '</button>';
+    }).join('') + '</div>' + restHtml + '</div>';
+    var card, main;
+    if (state === 'ready' || state === 'inset') {
+      var t = setTarget(e, si, x.weight, x.type), prev = previousSet(e.name, si), step = stepFor(e);
+      var field = function (f, label, mode, say, dec, inc) {
+        return '<div class="fx-field"><label for="fx-' + f + '">' + label + '</label><input id="fx-' + f + '" class="hl-input fx-in" type="text" inputmode="' + mode + '" autocomplete="off" data-set-field="' + f + '" ' + a + ' value="' + esc(x[f]) + '" placeholder="' + (f === 'weight' ? 'kg' : '0') + '" aria-label="' + esc(say) + '">' +
+          '<div class="fx-step"><button type="button" data-action="focus-step" data-field="' + f + '" data-dir="-1" ' + a + ' aria-label="' + esc(dec) + '">−</button><button type="button" data-action="focus-step" data-field="' + f + '" data-dir="1" ' + a + ' aria-label="' + esc(inc) + '">+</button></div></div>';
+      };
+      card = '<div class="fx-card" data-fx-state="' + state + '"><h4 class="sr-only" id="fx-state" tabindex="-1">Set ' + (si + 1) + ' of ' + esc(e.name) + (state === 'inset' ? ', in progress' : ', ready') + '</h4>' +
+        '<div class="fx-setk"><span>SET ' + (si + 1) + typeTag + (t ? ' · AIM <span class="fx-aim" data-target="' + esc(e.id) + '-' + si + '">' + targetHtml(e, x, si) + '</span>' : '') + '</span><select class="hl-select fx-type" data-set-field="type" ' + a + ' aria-label="Set type for set ' + (si + 1) + '">' + ['Normal', 'Warm-up', 'Drop', 'Failure'].map(function (tp) { return '<option' + (x.type === tp ? ' selected' : '') + '>' + tp + '</option>'; }).join('') + '</select></div>' +
+        '<div class="fx-big">' + field('weight', 'KG', 'decimal', 'Weight in kg for set ' + (si + 1) + ' of ' + e.name, 'Minus ' + step + ' kg', 'Plus ' + step + ' kg') + field('reps', 'REPS', 'numeric', 'Reps for set ' + (si + 1) + ' of ' + e.name, 'One rep fewer', 'One rep more') + '</div>' +
+        '<div class="fx-meta">' + (prev ? 'Last time set ' + (si + 1) + ': <b>' + esc(fmtKg(prev.weight) + ' × ' + prev.reps + (prev.rpe ? ' @' + prev.rpe : '')) + '</b>' : esc(firstTimeText(e, plan))) + '</div>' +
+        unwrapRow(suggestionRow(e, rows, si)) +
+        (state === 'inset' ? '<div class="fx-clock">SET CLOCK <b class="fx-setclock" data-since="' + (ui.focusStartAt || Date.now()) + '">' + fmtTime(ui.focusStartAt ? (Date.now() - ui.focusStartAt) / 1000 : 0) + '</b></div>' : '<button type="button" class="fx-sec" data-action="toggle-set" data-fx="1" ' + a + '>Already done? Log it ✓</button>') + '</div>';
+      main = state === 'inset' ? '<button type="button" class="fx-btn ok" data-action="toggle-set" data-fx="1" ' + a + '>Done ✓</button>' : '<button type="button" class="fx-btn red" data-action="focus-start" ' + a + '>Start set</button>';
+    } else {
+      var rq = rirOf(x), logged = '✓ SET ' + (si + 1) + typeTag + ' · ' + esc(fmtKg(x.weight) + ' × ' + num(x.reps)) + (state === 'result' ? (rq != null ? ' · ' + (Number(x.rir) >= 5 ? '5+' : rq) + ' left' : x.rirSkipped ? ' · reps left skipped' : '') : '');
+      var undo = '<button type="button" class="fx-link" data-action="toggle-set" data-fx="1" ' + a + ' aria-label="Undo: mark set ' + (si + 1) + ' as not done">Undo</button>';
+      if (state === 'rir') {
+        var aim = x.target && x.target.rir != null ? x.target.rir : plan.rir, pick = ui.focusPick && ui.focusPick.key === focusKey(o) ? ui.focusPick.v : null;
+        card = '<div class="fx-card" data-fx-state="rir"><div class="fx-logged"><span>' + logged + '</span>' + undo + '</div><h4 class="fx-q" id="fx-q" tabindex="-1">How many more reps could you have done?</h4><p class="fx-qhelp">This week aims for <b>' + aim + ' left</b> (RPE ' + (10 - aim) + '), ringed in green.</p>' +
+          '<div class="fx-rir" role="radiogroup" aria-labelledby="fx-q">' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<button type="button" role="radio" aria-checked="' + (pick === n) + '" class="' + (n === aim ? 'aim' : '') + '" data-action="focus-pick" data-rir="' + n + '" ' + a + ' aria-label="' + (n === 5 ? '5 or more' : n) + ' reps left' + (n === aim ? ', this week\u2019s aim' : '') + '">' + (n === 5 ? '5+' : n) + '</button>'; }).join('') + '</div>' +
+          '<button type="button" class="fx-skip" data-action="skip-rir" data-fx="1" ' + a + '>Skip: keep the set without a rating</button></div>';
+        main = '<button type="button" class="fx-btn ok" data-action="set-rir" data-fx="1" data-rir="' + (pick == null ? '' : pick) + '" ' + a + (pick == null ? ' disabled' : '') + '>' + (pick == null ? 'Pick reps left' : 'Submit set') + '</button>';
+      } else {
+        var pr = live && live[si] ? unwrapRow(prSetRow(e, x, si, live, vs)) : '', vrow = !pr ? unwrapRow(verdictRow(e, si, vs, live)) : '';
+        if (!pr && !vrow && vs.by[si]) vrow = '<div class="hl-verdict hl-v-' + vs.by[si].kind + '" data-verdict="' + esc(e.id) + '-' + si + '" data-verdict-kind="' + vs.by[si].kind + '"><span class="hl-v-title">' + esc(VERDICT_LABEL[vs.by[si].kind]) + '</span></div>';
+        var j = rows.findIndex(function (y) { return y.suggestion && y.suggestion.from === si && y.suggestion.status === 'pending' && !y.done; });
+        var sug = j >= 0 ? unwrapRow(suggestionRow(e, rows, j)) : '', hasMore = /hl-v-line|<small>/.test(pr + vrow + sug);
+        card = '<div class="fx-card fx-result' + (ui.focusMore ? ' more' : '') + '" data-fx-state="result"><h4 class="sr-only" id="fx-state" tabindex="-1">Set ' + (si + 1) + ' of ' + esc(e.name) + ' saved</h4><div class="fx-logged"><span>' + logged + '</span>' + undo + '</div>' + pr + vrow + sug +
+          (hasMore ? '<button type="button" class="fx-more" data-action="focus-more" aria-expanded="' + !!ui.focusMore + '">' + (ui.focusMore ? 'Fewer details ▴' : 'More details ▾') + '</button>' : '') + '</div>';
+        main = last ? '<button type="button" class="fx-btn red" data-action="finish">Finish workout</button>' : '<button type="button" class="fx-btn red" data-action="focus-next">Next set ›</button>';
+      }
+    }
+    var lastEx = o.ei === nEx - 1;
+    var bar = '<div class="fx-bar" role="toolbar" aria-label="Set actions"><div class="fx-main"><button type="button" class="fx-nav" data-action="focus-prev" aria-label="Previous set"' + (at.k === 0 ? ' disabled' : '') + '>‹</button>' + main + '<button type="button" class="fx-nav" data-action="focus-next" aria-label="Next set"' + (last ? ' disabled' : '') + '>›</button></div>' +
+      '<div class="fx-sub"><button type="button" data-action="focus-next-ex"' + (lastEx ? ' disabled' : '') + ' aria-label="Next exercise"><span class="fx-long">Next exercise</span><span class="fx-short">Next ex.</span> »</button><span class="fx-left">' + setsLeft + '<span class="fx-long"> of ' + at.list.length + ' sets</span><span class="fx-short">/' + at.list.length + '</span> left</span><button type="button" data-action="finish" aria-label="Finish workout"><span class="fx-long">Finish workout</span><span class="fx-short">Finish</span></button></div></div>';
+    var say = ui.focusFx && state === 'result' && /^(set-rir|skip-rir|toggle-set)$/.test(ui.focusFx) ? focusSayFor(w, s, e.id, si) : '';
+    host.innerHTML = '<div class="fx" data-focus data-state="' + state + '">' + top + guide + dots + card + '<p class="sr-only" aria-live="polite" id="fx-live"></p>' + bar + '</div>';
+    if (say) setTimeout(function () { var lv = $('#fx-live'); if (lv) lv.textContent = say; }, 60);
+    var nav = $('.app-sidebar'); if (nav && innerWidth <= 760) document.documentElement.style.setProperty('--fx-nav', nav.getBoundingClientRect().height + 'px');
+    if (ui.focusFx) { var tgt = $('#fx-q') || $('#fx-state'); if (tgt && ui.focusFx !== 'move') try { tgt.focus({ preventScroll: true }); } catch (_) {} ui.focusFx = null; }
+  }
+  function focusSayFor(w, s, eid, si) {   // one short announcement after a set is saved
+    var e = w.exercises.find(function (q) { return q.id === eid; }), rows = e && s.sets[eid]; if (!rows || !rows[si]) return '';
+    var recs = prRecords(), live = R.liveRecords(recs, e.name, rows), vs = exerciseVerdicts(e, rows, recs), v = vs.by[si];
+    return 'Set ' + (si + 1) + ' saved.' + (v ? ' ' + VERDICT_LABEL[v.kind].replace(' · no penalty', '') + '.' : '') + (live && live[si] ? ' ' + prLabel(live[si].types) + '.' : '');
+  }
   /* ---------- Exercise guidance (Phase 3): effort and rest line, load label, equipment chooser ----------
      Display only. Week, block, reps-in-reserve and rest come from the functions that set aims and the rest timer, so
      they cannot disagree. Load labels never change weights, steps, targets, suggestions, verdicts or records, and
@@ -792,6 +903,7 @@
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
     settleVacation();
+    if (ui.view !== 'training') document.body.classList.remove('fx-on');
     if (refreshProposals()) save();
     if (ui.view === 'today') renderToday();
     else if (ui.view === 'build') renderBuild();
@@ -1165,7 +1277,10 @@
       host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training</div><h3 class="hl-title">No workouts yet</h3></div></div><div class="hl-empty">Save a <button class="hl-link" type="button" data-go="build">Build setup</button> to generate a weekly split, or <button class="hl-link" type="button" data-action="new-workout">create a workout</button>.</div>' + historyHtml() + '</div>' + treadmillPanel() + vacationControl();
       return;
     }
-    var s = session(w), st = sessionStats(w, s), rest = restLeft(s);
+    var s = session(w);
+    if (focusMode()) { renderFocus(host, w, s); return; }
+    document.body.classList.remove('fx-on');
+    var st = sessionStats(w, s), rest = restLeft(s);
     var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
     var recs = prRecords();
     var cards = w.exercises.map(function (e, idx) {
@@ -1177,7 +1292,7 @@
         '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
     }).join('');
-    host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
+    host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions">' + viewSwitch('table') + '<select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
       '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
       weekCard(w) + treadmillPanel() + vacationControl() +
       '<div class="hl-summary"><div class="hl-stat"><small>Workout time</small><strong class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</strong></div><div class="hl-stat"><small>Completed sets</small><strong data-stat="sets">' + st.sets + '</strong></div><div class="hl-stat"><small>Volume (working sets)</small><strong data-stat="volume">' + st.volume.toLocaleString() + ' kg</strong></div><div class="hl-stat"><small>Rest target</small><strong>' + logger.restSeconds + 's</strong></div></div>' +
@@ -1221,6 +1336,7 @@
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
     logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
     delete logger.sessions[w.id];
+    clearFocus(w);
     save(); renderTraining();
     toast('Workout saved to your history.');
   }
@@ -3032,7 +3148,31 @@
     if (!el || el.disabled) return;
     var act = el.dataset.action, w = activeWorkout(), s = w ? session(w) : null, eid = el.dataset.eid;
     var exIdx = w && eid ? w.exercises.findIndex(function (x) { return x.id === eid; }) : -1;
+    if (el.dataset.fx) ui.focusFx = act;   // Focus: move keyboard focus / announce after the shared action re-renders
+    if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si) }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
+    if (act === 'toggle-set' || act === 'set-rir' || act === 'skip-rir') { ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; }
     switch (act) {
+      case 'view-mode': { var vp = viewPrefs(); vp.mode = el.dataset.mode === 'focus' ? 'focus' : 'table'; saveViewPrefs(vp); ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; renderTraining(); var vt = $('#view-training'); if (vt && vt.scrollIntoView) try { vt.scrollIntoView({ block: 'start' }); } catch (_) {} break; }
+      case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si) }); renderTraining(); } break;
+      case 'focus-prev': case 'focus-next': if (w) { var fa = focusAt(w, s); if (fa) { var nk = fa.k + (act === 'focus-next' ? 1 : -1); if (fa.list[nk]) setFocus(w, fa.list[nk]); } renderTraining(); } break;
+      case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = nr.findIndex(function (y) { return !y.done; }); setFocus(w, { e: ne, si: ni < 0 ? 0 : ni }); } renderTraining(); } break;
+      case 'focus-start': if (w && exIdx >= 0) { ui.focusStarted = eid + '|' + Number(el.dataset.si); ui.focusStartAt = Date.now(); if (!s.startedAt) { s.startedAt = Date.now(); save(); } ui.focusFx = 'start'; renderTraining(); } break;
+      case 'focus-pick': {
+        ui.focusPick = { key: eid + '|' + Number(el.dataset.si), v: Number(el.dataset.rir) };
+        $$('[data-action="focus-pick"]').forEach(function (b) { b.setAttribute('aria-checked', String(b === el)); });
+        var sb = $('.fx-bar [data-action="set-rir"]'); if (sb) { sb.dataset.rir = el.dataset.rir; sb.disabled = false; sb.textContent = 'Submit set'; }
+        break;
+      }
+      case 'focus-step': {
+        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-si="' + el.dataset.si + '"]'); if (!fin || exIdx < 0) break;
+        var fcur = num(fin.value), fd = Number(el.dataset.dir);
+        var fnv = el.dataset.field === 'weight' ? Math.max(0, Math.round((fcur + fd * stepFor(w.exercises[exIdx])) * 100) / 100) : Math.max(0, Math.round(fcur) + fd);
+        fin.value = fnv ? String(fnv) : (el.dataset.field === 'weight' ? '' : '0');
+        fin.dispatchEvent(new Event('input', { bubbles: true }));   // the Table's own input handler saves it
+        break;
+      }
+      case 'focus-guide': ui.focusGuide = !ui.focusGuide; renderTraining(); break;
+      case 'focus-more': ui.focusMore = !ui.focusMore; renderTraining(); break;
       case 'readiness': setReadiness(el.dataset.value); break;
       case 'open-workout': logger.activeId = el.dataset.id; save(); setView('training'); scrollToApp(); break;
       case 'new-workout': openWorkoutModal(); break;
@@ -3092,8 +3232,13 @@
       case 'picker-group': ui.pickerGroup = el.dataset.group || ''; renderPickerList(); break;
       case 'pick-exercise': pickExercise(el.dataset.name); break;
       case 'cue': openCue(el.dataset.name || 'Exercise'); break;
-      case 'finish': finishWorkout(); break;
-      case 'discard-session': if (w) askConfirm('Discard all sets logged in this session? Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; save(); renderTraining(); } }); break;
+      case 'finish': {   // Focus puts Finish in the thumb zone, so ask once when sets are still unticked (Table unchanged)
+        var fl = w && focusMode() ? focusList(w, s).filter(function (q) { return !q.x.done; }).length : 0;
+        if (fl && sessionStats(w, s).sets) askConfirm('Finish ' + w.name + ' with ' + fl + ' set' + (fl === 1 ? '' : 's') + ' not ticked? Ticked sets count toward your history and progress; the unticked ones are kept as not done.', 'Finish workout').then(function (ok) { if (ok) finishWorkout(); });
+        else finishWorkout();
+        break;
+      }
+      case 'discard-session': if (w) askConfirm('Discard all sets logged in this session? Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; clearFocus(w); save(); renderTraining(); } }); break;
       case 'delete-workout': if (w) askConfirm('Delete the workout “' + w.name + '”? Finished sessions stay in your history.', 'Delete workout').then(function (ok) { if (!ok) return; logger.workouts = logger.workouts.filter(function (x) { return x.id !== w.id; }); delete logger.sessions[w.id]; logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null; save(); renderTraining(); toast('Workout deleted.'); }); break;
       case 'delete-history': { var hi = Number(el.dataset.index), h = logger.history[hi]; if (h) askConfirm('Delete “' + h.name + '” from ' + fmtDate(R.dateKey(h.date)) + ' from your history? This also removes it from strength estimates.', 'Delete').then(function (ok) { var j = logger.history.indexOf(h); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
       case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;
@@ -3211,6 +3356,12 @@
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
     if (t.matches('[data-load-opt]')) { var lfm = t.closest('[data-load-form]'), lsb = lfm && lfm.querySelector('[data-action="load-save"]'); if (lfm) lfm.querySelectorAll('.hl-opt').forEach(function (l) { l.classList.toggle('on', l.contains(t)); }); if (lsb) { lsb.disabled = false; lsb.textContent = 'Save'; } var le0 = lfm && lfm.querySelector('[data-load-err]'); if (le0) le0.textContent = ''; return; }
     if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-action-change="focus-jump"]')) {
+      var wj = activeWorkout(), jv = String(t.value);
+      if (jv.indexOf('w:') === 0) { logger.activeId = jv.slice(2); save(); }
+      else if (wj) { var ej = wj.exercises.find(function (q) { return q.id === jv.slice(2); }), rj = ej ? session(wj).sets[ej.id] || [] : [], ij = rj.findIndex(function (y) { return !y.done; }); if (ej) setFocus(wj, { e: ej, si: ij < 0 ? 0 : ij }); }
+      renderTraining(); return;
+    }
     if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
     if (t.matches('[data-step-for]')) {
       var wsx = activeWorkout(), ssx = wsx && session(wsx), exs = wsx && wsx.exercises.find(function (q) { return q.id === t.dataset.stepFor; });
@@ -3349,8 +3500,9 @@
       var left = restLeft(s), r = $('.hl-rest-countdown', host), lab = $('.hl-rest-label', host);
       if (r) r.textContent = fmtTime(left);
       if (lab) lab.textContent = left ? 'Rest timer running' : 'Rest complete';
-      if (!left) { s.restUntil = null; save(); var b = $('[data-action="rest-toggle"]', host); if (b) b.textContent = 'Start'; }
+      if (!left) { s.restUntil = null; save(); var b = $('[data-action="rest-toggle"]', host); if (b) { if (b.dataset.icon) { b.textContent = '▶'; b.setAttribute('aria-label', 'Rest complete'); } else b.textContent = 'Start'; } }
     }
+    var sc = $('.fx-setclock', host); if (sc) sc.textContent = fmtTime((Date.now() - Number(sc.dataset.since)) / 1000);
   }, 1000);
   document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-estimate]')) ui.estimateOpen = e.target.open; }, true);
 

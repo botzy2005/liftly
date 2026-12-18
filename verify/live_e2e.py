@@ -348,6 +348,42 @@ with sync_playwright() as p:
         chk(f'guidance {GW} px: weight-step settings unchanged', json.dumps(st2.get('steps', {}), sort_keys=True) == steps0)
         chk(f'guidance {GW} px: no page errors', not gerrs, gerrs[:2])
         cg.close()
+    # Focus view (Phase 4), phone first: Table stays the default; Focus logs into the same set records; the view choice
+    # stays on the device; the main action sits above the bottom navigation; nothing scrolls sideways
+    FIT = """()=>{const bar=document.querySelector('.fx-bar'),nav=document.querySelector('.app-sidebar'),m=bar&&bar.querySelector('.fx-main > :not(.fx-nav)');if(!m)return {ok:false};
+      const r=m.getBoundingClientRect(),n=nav.getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=n.top+0.5&&r.height>=48,h:document.documentElement.scrollWidth>innerWidth}}"""
+    for FW, FH in ((390, 664), (320, 568)):
+        cf = b.new_context(viewport={'width': FW, 'height': FH}, is_mobile=True, has_touch=True); fp = cf.new_page(); ferrs = []; fp.on('pageerror', lambda x: ferrs.append(str(x)))
+        signin(fp, A); fp.wait_for_timeout(3000); fp.click('.tab[data-view="training"]'); fp.wait_for_timeout(1500)
+        FL = lambda: json.loads(fp.evaluate("localStorage.getItem('liftly-hevy-v1')"))
+        chk(f'focus {FW}×{FH}: Table is the default on a new device', fp.locator('#view-training .fx').count() == 0 and fp.locator('#view-training [data-action="view-mode"][data-mode="focus"]').count() == 1)
+        f0 = FL(); tap(fp, '#view-training [data-action="view-mode"][data-mode="focus"]'); fp.wait_for_timeout(600)
+        chk(f'focus {FW}×{FH}: switching to Focus changes no workout data', FL() == f0)
+        fs = fp.evaluate(FIT); chk(f'focus {FW}×{FH}: main action visible above the bottom navigation, no sideways scrolling', fs.get('ok') and not fs.get('h'), fs)
+        fe, fi = fp.get_attribute('.fx-card [data-set-field="weight"]', 'data-eid'), int(fp.get_attribute('.fx-card [data-set-field="weight"]', 'data-si'))
+        fp.fill('#fx-weight', '40'); fp.fill('#fx-reps', '8'); fp.wait_for_timeout(500)
+        fw = next(w for w in FL()['workouts'] if any(e['id'] == fe for e in w['exercises'])); pre = ((FL()['sessions'].get(fw['id']) or {}).get('sets', {}).get(fe) or [{}] * (fi + 1))[fi]
+        answered = pre.get('rir') not in (None, '') or pre.get('rpe') not in (None, '') or bool(pre.get('rirSkipped'))   # a set already answered is never asked twice
+        tap(fp, '.fx-bar [data-action="focus-start"]'); fp.wait_for_timeout(300); tap(fp, '.fx-bar [data-action="toggle-set"]'); fp.wait_for_timeout(500)
+        asked = fp.get_attribute('#view-training .fx', 'data-state') == 'rir'
+        fs = fp.evaluate(FIT); chk(f'focus {FW}×{FH}: reps-left question shown only if the set has no answer yet, main action still visible', asked == (not answered) and fs.get('ok') and not fs.get('h'), (asked, answered, fs))
+        if asked: tap(fp, '.fx-rir [data-rir="2"]'); fp.wait_for_timeout(150); tap(fp, '.fx-bar [data-action="set-rir"]'); fp.wait_for_timeout(600)
+        fx_ = FL()['sessions'][fw['id']]['sets'][fe][fi]
+        chk(f'focus {FW}×{FH}: the set is saved in the same record (40 × 8, done, reps left kept)', fx_.get('weight') == '40' and fx_.get('reps') == '8' and fx_.get('done') and (fx_.get('rir') == 2 or answered), fx_)
+        fp.wait_for_timeout(1500); fs = fp.evaluate(FIT)
+        chk(f'focus {FW}×{FH}: result stays on screen until NEXT SET', fp.get_attribute('#view-training .fx', 'data-state') == 'result' and fs.get('ok') and not fs.get('h'), fs)
+        if FW == 390:
+            d1.reload(); d1.wait_for_timeout(4000)
+            wait_for(d1, f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const s=(L.sessions['{fw['id']}']||{{sets:{{}}}}).sets['{fe}']||[];return !!(s[{fi}]&&s[{fi}].done&&s[{fi}].weight==='40'&&JSON.stringify(s[{fi}].rir??null)===JSON.stringify({json.dumps(fx_.get('rir'))}))}})()", 30000)
+            d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
+            chk('focus: the desktop receives the set logged in Focus and stays in Table', d1.locator('#view-training .fx').count() == 0 and d1.evaluate("localStorage.getItem('liftly-view-v1')") is None)
+        tap(fp, '#view-training [data-action="view-mode"][data-mode="table"]'); fp.wait_for_timeout(500)
+        chk(f'focus {FW}×{FH}: Table shows the same set as done with the same values', fp.input_value(f'[data-set-field="weight"][data-eid="{fe}"][data-si="{fi}"]') == '40' and fp.locator(f'#view-training [data-action="toggle-set"][data-eid="{fe}"][data-si="{fi}"]').count() == 1)
+        tap(fp, f'[data-action="toggle-set"][data-eid="{fe}"][data-si="{fi}"]'); fp.wait_for_timeout(400)   # untick: leave the session as it was
+        fp.wait_for_timeout(4000); fp.reload(); fp.wait_for_timeout(3000); fp.click('.tab[data-view="training"]'); fp.wait_for_timeout(1000)
+        chk(f'focus {FW}×{FH}: the view choice is kept on this device after a refresh (Table again)', fp.locator('#view-training .fx').count() == 0)
+        chk(f'focus {FW}×{FH}: no page errors', not ferrs, ferrs[:2])
+        cf.close()
     d1.reload(); d1.wait_for_timeout(4000)
     wait_for(d1, "Object.values(JSON.parse(localStorage.getItem('liftly-hevy-v1')).loads||{}).some(x=>x.type==='dumbbell-pair')", 30000)
     d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
