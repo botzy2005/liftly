@@ -1,7 +1,7 @@
 """Live end-to-end check of the deployed Liftly against the real Supabase project.
 Runs only in GitHub Actions (verify-live.yml) with two throwaway accounts that the workflow creates and deletes.
 Prints PASS/FAIL lines only: no emails, passwords or personal data."""
-import os, json, time, re
+import os, json, time, re, datetime
 from playwright.sync_api import sync_playwright
 URL = os.environ['LIVE_URL'].rstrip('/') + '/'
 A = (os.environ['A_EMAIL'], os.environ['A_PASS']); B = (os.environ['B_EMAIL'], os.environ['B_PASS'])
@@ -287,6 +287,71 @@ with sync_playwright() as p:
         wait_for(d2, f"((JSON.parse(localStorage.getItem('liftly-hevy-v1')).loads||{{}})['{gname}']||{{}}).type==='plate'", 30000)
         d2.click('.tab[data-view="training"]'); d2.wait_for_timeout(1200)
         chk('guidance: the other device shows the same equipment label', 'plates you add, not counting the sled or arm' in (d2.text_content(f'[data-load-line="{gid}"]') or ''))
+    # exercise guidance on phones (320 and 390 px): layout, effort vs targets and the timer, plates, labels, refresh,
+    # and proof that history, logged weights and weight steps are unchanged by any equipment setting
+    for GW in (320, 390):
+        cg = b.new_context(viewport={'width': GW, 'height': 844}, is_mobile=True, has_touch=True); pg_ = cg.new_page(); gerrs = []; pg_.on('pageerror', lambda x: gerrs.append(str(x)))
+        signin(pg_, A); pg_.wait_for_timeout(3000); pg_.click('.tab[data-view="training"]'); pg_.wait_for_timeout(1500)
+        ids = pg_.evaluate("[...document.querySelectorAll('#view-training [data-load-line]')].map(x=>x.dataset.loadLine)")
+        if len(ids) < 4:
+            chk(f'guidance {GW} px: the workout has at least 4 exercises to check', False, len(ids)); cg.close(); continue
+        LS = lambda: json.loads(pg_.evaluate("localStorage.getItem('liftly-hevy-v1')"))
+        lod_ = lambda e: (pg_.text_content(f'[data-load-line="{e}"]') or '').replace('✎', '').strip()
+        snap0 = LS(); hist0 = json.dumps(snap0.get('history', []), sort_keys=True); steps0 = json.dumps(snap0.get('steps', {}), sort_keys=True)
+        wk = re.search(r'wk (\d)/4', pg_.text_content('#app-sub') or '')
+        effs = pg_.evaluate("[...document.querySelectorAll('#view-training [data-effort]')].map(x=>x.textContent)")
+        chk(f'guidance {GW} px: effort lines show the same week as the app header', wk and all(t.startswith(f'WEEK {wk.group(1)} OF 4') for t in effs), (wk.group(0) if wk else None, effs[:2]))
+        def setload(e, typ, bar=None):
+            tap(pg_, f'[data-action="load-open"][data-eid="{e}"]'); pg_.wait_for_timeout(300)
+            pg_.locator(f'[data-load-form="{e}"] input[value="{typ}"]').check(); pg_.wait_for_timeout(100)
+            if bar is not None: pg_.fill(f'[data-load-form="{e}"] [data-load-bar="{typ}"]', str(bar))
+            tap(pg_, f'[data-action="load-save"][data-eid="{e}"]'); pg_.wait_for_timeout(500)
+        e0, e1, e2, e3 = ids[:4]
+        nxt = pg_.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{e0}'));const r=(L.sessions[w.id]||{{sets:{{}}}}).sets['{e0}']||[];return r.findIndex(x=>!x.done)}})()")
+        nxt = nxt if isinstance(nxt, int) and nxt >= 0 else 0
+        setload(e0, 'barbell', 20)
+        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '62.5'); pg_.wait_for_timeout(300)
+        chk(f'guidance {GW} px: barbell 62.5 kg on a 20 kg bar → per side 20 + 1.25', 'including the 20 kg bar · next set 62.5 kg: per side 20 + 1.25' in lod_(e0), lod_(e0))
+        setload(e0, 'barbell', 15)
+        chk(f'guidance {GW} px: different bar (15 kg) → per side 20 + 2.5 + 1.25', 'including the 15 kg bar · next set 62.5 kg: per side 20 + 2.5 + 1.25' in lod_(e0), lod_(e0))
+        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '101'); pg_.wait_for_timeout(300)
+        chk(f'guidance {GW} px: 101 kg on a 15 kg bar → 43 kg per side (no exact plate match)', 'per side 43 kg (no exact plate match)' in lod_(e0), lod_(e0))
+        setload(e1, 'dumbbell'); chk(f'guidance {GW} px: dumbbells → kg per dumbbell', lod_(e1) == 'LOADkg per dumbbell', lod_(e1))
+        setload(e1, 'dumbbell-pair'); chk(f'guidance {GW} px: dumbbells both together', lod_(e1) == 'LOADkg = both dumbbells together', lod_(e1))
+        setload(e2, 'stack'); chk(f'guidance {GW} px: machine/cable → the number on the weight stack', 'kg = the number on the weight stack' in lod_(e2), lod_(e2))
+        setload(e3, 'bodyweight')
+        lw = pg_.evaluate("(()=>{const a=JSON.parse(localStorage.getItem('liftly-functional-v1')||'{}');const w=(a.weights||[]).filter(x=>x&&x.kg>0).sort((x,y)=>String(x.date).localeCompare(String(y.date)));return w.length?w[w.length-1]:null})()")
+        bwt = lod_(e3)
+        if lw and (datetime.date.today() - datetime.date.fromisoformat(str(lw['date'])[:10])).days <= 30:
+            chk(f'guidance {GW} px: bodyweight shows added weight and the recent weigh-in ({lw["kg"]} kg)', f'kg = added weight only (0 = just you; latest weigh-in {round(float(lw["kg"]) * 100) / 100:g} kg' in bwt, bwt)
+        else:
+            chk(f'guidance {GW} px: bodyweight with no recent weigh-in shows no weight', bwt == 'LOADbodyweight · kg = added weight only (0 = just you)', bwt)
+        m = pg_.evaluate("""()=>({doc:document.documentElement.scrollWidth<=innerWidth+1,
+          guides:[...document.querySelectorAll('#view-training .hl-guide')].every(g=>g.scrollWidth<=g.clientWidth+1&&g.getBoundingClientRect().right<=innerWidth+1),
+          wraps:[...document.querySelectorAll('#view-training .hl-table-wrap')].every(w=>w.scrollWidth<=w.clientWidth+1)})""")
+        chk(f'guidance {GW} px: layout fits, no sideways scrolling', all(m.values()), m)
+        # effort line vs the stored target and the real rest timer, on a ticked set
+        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '40'); pg_.fill(f'[data-set-field="reps"][data-eid="{e0}"][data-si="{nxt}"]', '8')
+        tap(pg_, f'[data-action="toggle-set"][data-eid="{e0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(600)
+        ef0 = pg_.text_content(f'[data-effort="{e0}"]') or ''
+        st = LS(); w_ = next(w for w in st['workouts'] if any(e['id'] == e0 for e in w['exercises'])); x_ = st['sessions'][w_['id']]['sets'][e0][nxt]
+        rir_s, rest_s = re.search(r'LEAVE (\d)', ef0), re.search(r'REST (\d):(\d\d)', ef0)
+        chk(f'guidance {GW} px: effort line LEAVE n = the target stored on the ticked set', rir_s and x_.get('target') and int(rir_s.group(1)) == x_['target']['rir'], (ef0, x_.get('target')))
+        chk(f'guidance {GW} px: effort line REST = the timer the tick started', rest_s and int(rest_s.group(1)) * 60 + int(rest_s.group(2)) == st.get('restSeconds'), (ef0, st.get('restSeconds')))
+        chk(f'guidance {GW} px: the ticked set keeps exactly 40 × 8', x_.get('weight') == '40' and x_.get('reps') == '8')
+        tap(pg_, f'[data-action="toggle-set"][data-eid="{e0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(400)   # untick: leave the session as it was
+        # refresh: everything persists; history and weight steps unchanged
+        pg_.wait_for_timeout(5000); pg_.reload(); pg_.wait_for_timeout(3000); pg_.click('.tab[data-view="training"]'); pg_.wait_for_timeout(1200)
+        chk(f'guidance {GW} px: after refresh all four labels persist', 'including the 15 kg bar' in lod_(e0) and lod_(e1) == 'LOADkg = both dumbbells together' and 'number on the weight stack' in lod_(e2) and 'added weight only' in lod_(e3), [lod_(e)[:40] for e in (e0, e1, e2, e3)])
+        st2 = LS()
+        chk(f'guidance {GW} px: workout history unchanged by equipment settings', json.dumps(st2.get('history', []), sort_keys=True) == hist0)
+        chk(f'guidance {GW} px: weight-step settings unchanged', json.dumps(st2.get('steps', {}), sort_keys=True) == steps0)
+        chk(f'guidance {GW} px: no page errors', not gerrs, gerrs[:2])
+        cg.close()
+    d1.reload(); d1.wait_for_timeout(4000)
+    wait_for(d1, "Object.values(JSON.parse(localStorage.getItem('liftly-hevy-v1')).loads||{}).some(x=>x.type==='dumbbell-pair')", 30000)
+    d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
+    chk('guidance: the desktop receives the phone\'s settings (both dumbbells together, 15 kg bar)', d1.locator('[data-load-line]').filter(has_text='both dumbbells together').count() >= 1 and d1.locator('[data-load-line]').filter(has_text='15 kg bar').count() >= 1)
     # account switching
     sign_out(d1); signin(d1, B); onboard(d1, 'Verify B'); d1.wait_for_timeout(3000)
     sb = state(d1)
