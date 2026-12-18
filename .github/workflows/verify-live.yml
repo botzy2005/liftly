@@ -25,7 +25,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - name: Unit tests (next-set recommendation maths)
-        run: node verify/nextset_unit_test.js && node verify/pr_unit_test.js && node verify/bw_unit_test.js && node verify/nextset_numbers_test.js && node verify/e1rm_consistency_test.js && node verify/verdict_unit_test.js
+        run: node verify/nextset_unit_test.js && node verify/pr_unit_test.js && node verify/bw_unit_test.js && node verify/nextset_numbers_test.js && node verify/e1rm_consistency_test.js && node verify/verdict_unit_test.js && node verify/guidance_unit_test.js
       - name: Live files match this commit
         env:
           SUPABASE_URL: ${{ vars.SUPABASE_URL }}

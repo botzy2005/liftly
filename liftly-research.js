@@ -603,6 +603,43 @@
     return 2.5;
   }
 
+  /* ---------- Load labels (display only) ----------
+     What "kg" means for an exercise. Only an explicit equipment word in the name decides; any other name returns
+     ask: true so the person chooses once. Nothing here changes weight steps (equipmentStep), targets or records. */
+  var LOAD_RULES = [
+    ['ask', /\bassist(ed)?\b/i],
+    ['smith', /\bsmith\b/i],
+    ['ezbar', /\bez[- ]?bar\b/i],
+    ['trapbar', /\b(trap|hex)[- ]?bar\b/i],
+    ['barbell', /\bbarbell\b/i],
+    ['dumbbell', /\bdumbb?ells?\b|\bdb\b|\(db\)/i],
+    ['kettlebell', /\bkettlebells?\b/i],
+    ['stack', /\bcables?\b|\bpull[- ]?downs?\b|\bpush[- ]?downs?\b|\bface[- ]?pulls?\b/i],
+    ['bodyweight', /\bsliders?\b|\bstability[- ]?ball\b/i],
+    ['ask', /\bmachines?\b|\bpec[- ]?deck\b|\bleg (extensions?|curls?|press)\b|\bhack squat\b|\bchest press\b|\b(ab|ad)ductors?\b/i],
+    ['bodyweight', /\bbodyweight\b|\bpush[- ]?ups?\b|\bpull[- ]?ups?\b|\bchin[- ]?ups?\b|\bdips?\b|\bplanks?\b|\binverted rows?\b|\bhanging (knee|leg) raises?\b|\bpike\b|\bwall sit\b|\bglute bridge\b|\bdead bug\b|\bhollow\b|\bsit[- ]?ups?\b|\bcrunch(es)?\b/i]
+  ];
+  // -> { type: 'barbell'|'ezbar'|'trapbar'|'smith'|'dumbbell'|'kettlebell'|'stack'|'bodyweight'|null, ask: bool }
+  function loadClass(name) {
+    var n = String(name || '');
+    for (var i = 0; i < LOAD_RULES.length; i++) if (LOAD_RULES[i][1].test(n)) {
+      var t = LOAD_RULES[i][0];
+      return t === 'ask' ? { type: null, ask: true } : { type: t, ask: t === 'smith' };   // Smith: does kg include the bar? asked once
+    }
+    return { type: null, ask: true };
+  }
+  // Plates per side for a barbell total (kg) on a bar of `bar` kg, from standard 25/20/15/10/5/2.5/1.25 kg plates.
+  var PLATES = [25, 20, 15, 10, 5, 2.5, 1.25];
+  function platesPerSide(kg, bar) {
+    var w = number(kg), b = number(bar);
+    if (!(w > 0) || !(b > 0)) return null;
+    if (w < b - 1e-9) return { kind: 'below', bar: b };
+    if (Math.abs(w - b) < 1e-9) return { kind: 'empty', bar: b };
+    var side = (w - b) / 2, left = side, used = [];
+    PLATES.forEach(function (p) { while (left >= p - 1e-9) { used.push(p); left -= p; } });
+    return left > 1e-6 ? { kind: 'nomatch', bar: b, perSide: Math.round(side * 1000) / 1000 } : { kind: 'plates', bar: b, perSide: side, plates: used };
+  }
+
   /* ---------- Next-set recommendation (in-session autoregulation) ----------
      After a working set: headroom f = (reps done + reps left) − (target reps + target reps-in-reserve).
      The reps you could do next at the same weight while leaving the target RIR is r' = reps + RIR − targetRIR.
@@ -912,6 +949,6 @@
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, setVerdict: setVerdict, verdictHints: verdictHints, prQualifies: prQualifies, exerciseKey: exKey
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, setVerdict: setVerdict, verdictHints: verdictHints, loadClass: loadClass, platesPerSide: platesPerSide, prQualifies: prQualifies, exerciseKey: exKey
   };
 })();

@@ -271,6 +271,8 @@
     if (!Array.isArray(logger.customExercises)) logger.customExercises = [];
     if (!logger.restSeconds) logger.restSeconds = 90;
     if (!logger.steps || typeof logger.steps !== 'object' || Array.isArray(logger.steps)) logger.steps = {};
+    // how each exercise is loaded (labels only), per exercise name, synced with the training log like the steps
+    if (!logger.loads || typeof logger.loads !== 'object' || Array.isArray(logger.loads)) logger.loads = {};
     if (!logger.workouts.length) {
       var src = Array.isArray(app.plan) && app.plan.length ? app.plan : (Array.isArray(app.workouts) ? app.workouts : []);
       logger.workouts = src.map(function (w, i) { return { id: 'w-' + i + '-' + Date.now().toString(36), name: w.name || 'Workout ' + (i + 1), day: w.day || '', type: w.type || 'Strength', minutes: num(w.minutes || w.duration) || 45, exercises: w.exercises || [] }; });
@@ -584,10 +586,100 @@
     var ts = work.map(function (o) { var t = setTarget(e, o.i, o.x.weight, o.x.type), heavy = t && t.basis === 'model' && t.reps < t.range[0]; return (num(o.x.weight) ? num(o.x.weight) + ' kg × ' : '× ') + (t ? t.reps + (heavy ? ' rep' + (t.reps === 1 ? '' : 's') + ' (heavy)' : '') : '—'); });
     var last = plan.prev.length ? plan.prev.map(function (p) { return (p.weight ? p.weight + '×' : '') + p.reps; }).join(', ') : '';
     var tip = plan.addWeight ? '<span class="hl-tip">You hit ' + plan.range[1] + '+ reps on every set last time: try <b>' + plan.addWeight.to + ' kg</b> today.</span>' : plan.deload ? '<span class="hl-tip">Deload week: fewer reps, keep it easy.</span>' : '';
-    return '<div class="hl-target-line"><span class="dash-kicker">TODAY’S TARGET</span><b>' + esc(ts.join(' · ')) + '</b>' + (last ? '<small>last: ' + esc(last) + '</small>' : '<small>no history yet · plan range ' + esc(e.reps) + '</small>') + tip + '</div>';
+    return '<div class="hl-target-line"><span class="dash-kicker">TODAY’S TARGET</span><b>' + esc(ts.join(' · ')) + '</b>' + (last ? '<small>last: ' + esc(last) + '</small>' : '<small>' + esc(firstTimeText(e, plan)) + '</small>') + tip + '</div>';
+  }
+  /* ---------- Exercise guidance (Phase 3): effort and rest line, load label, equipment chooser ----------
+     Display only. Week, block, reps-in-reserve and rest come from the functions that set aims and the rest timer, so
+     they cannot disagree. Load labels never change weights, steps, targets, suggestions, verdicts or records, and
+     completed sets and history are never reinterpreted: plates are shown for the next unticked set only. */
+  function fmtRest(sec) { return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); }
+  function effortLine(e) {
+    var block = R.blockInfo(app.goal, research.blockStart), plan = repPlanFor(e), rir = plan.rir, rest = restFor(e.name);
+    var txt = 'WEEK ' + block.week + ' OF 4 · ' + block.type.toUpperCase() + (block.deload ? ' · DELOAD' : '') + ' · LEAVE ' + rir + ' IN RESERVE (RPE ' + (10 - rir) + ') · REST ' + fmtRest(rest);
+    var spoken = 'Week ' + block.week + ' of 4, ' + block.type.toLowerCase() + ' block' + (block.deload ? ', deload week' : '') + '. Aim to leave ' + rir + ' reps in reserve, about RPE ' + (10 - rir) + '. Rest ' + fmtRest(rest) + ' between working sets.';
+    return '<div class="hl-effort" data-effort="' + esc(e.id) + '" role="note" aria-label="' + esc(spoken) + '">' + esc(txt).replace(/LEAVE (\d+)/, 'LEAVE <b>$1</b>').replace(/REST ([\d:]+)/, 'REST <b>$1</b>') + '</div>';
+  }
+  function loadKey(e) { return String(e.name).toLowerCase(); }
+  // The load setting in force: your saved choice, else what the name says explicitly, else none (ask once)
+  function loadSetting(e) {
+    var saved = logger.loads && logger.loads[loadKey(e)];
+    if (saved && LOAD_TYPES.indexOf(saved.type) >= 0 && ((saved.type !== 'barbell' && saved.type !== 'smith-total') || num(saved.bar) > 0)) return Object.assign({ source: 'saved' }, saved);
+    var c = R.loadClass(e.name);
+    if (c.ask || !c.type) return { type: null, source: 'ask' };
+    if (c.type === 'barbell') return { type: 'barbell', bar: 20, source: 'auto' };
+    if (c.type === 'ezbar' || c.type === 'trapbar') return { type: 'barbell', bar: null, kind: c.type, source: 'auto' };
+    return { type: c.type, source: 'auto' };
+  }
+  function recentWeighIn() {   // a weigh-in from the last 30 days, else nothing
+    var lw = latestWeight(), k = lw && R.dateKey(lw.date);
+    var age = k ? R.dayCount(today(), k) : Infinity;
+    return lw && num(lw.kg) > 0 && age >= 0 && age <= 30 ? { kg: num(lw.kg), date: k } : null;
+  }
+  function kgShort(v) { return (Math.round(num(v) * 100) / 100) + ' kg'; }
+  function platesText(p) {
+    if (!p) return '';
+    if (p.kind === 'below') return 'below the ' + kgShort(p.bar) + ' bar';
+    if (p.kind === 'empty') return 'empty ' + kgShort(p.bar) + ' bar';
+    if (p.kind === 'nomatch') return 'per side ' + kgShort(p.perSide) + ' (no exact plate match)';
+    return 'per side ' + p.plates.join(' + ');
+  }
+  function loadLineInner(e, rows) {
+    var L = loadSetting(e), txt, plates = '';
+    if (L.type === 'barbell') {
+      if (L.bar > 0) {
+        txt = 'kg = total, including the ' + kgShort(L.bar) + ' bar';
+        var next = (rows || []).find(function (x) { return !x.done && num(x.weight) > 0; });
+        if (next) plates = 'next set ' + kgShort(next.weight) + ': ' + platesText(R.platesPerSide(num(next.weight), L.bar));
+      } else txt = 'kg = total, including the bar · set the bar weight to see plates';
+    }
+    else if (L.type === 'smith-plates') txt = 'Smith machine · kg = plates you add (bar not counted)';
+    else if (L.type === 'smith-total') txt = 'Smith machine · kg = total, including the ' + kgShort(L.bar) + ' bar';
+    else if (L.type === 'dumbbell') txt = 'kg per dumbbell';
+    else if (L.type === 'dumbbell-pair') txt = 'kg = both dumbbells together';
+    else if (L.type === 'kettlebell') txt = 'kg per kettlebell';
+    else if (L.type === 'stack') txt = 'kg = the number on the weight stack (stacks differ between machines)';
+    else if (L.type === 'plate') txt = 'kg = plates you add, not counting the sled or arm';
+    else if (L.type === 'bodyweight') { var bw = recentWeighIn(); txt = 'bodyweight · kg = added weight only (0 = just you' + (bw ? '; latest weigh-in ' + kgShort(bw.kg) + ', ' + fmtDate(bw.date) : '') + ')'; }
+    else if (L.type === 'none') txt = 'no load label (you chose “not sure”)';
+    var edit = '<button type="button" class="hl-load-edit" data-action="load-open" data-eid="' + esc(e.id) + '" aria-label="' + (L.type === 'barbell' ? 'Change the bar weight or equipment for ' : 'Change equipment for ') + esc(e.name) + '">✎</button>';
+    if (!L.type) return '<span class="hl-load-k">LOAD</span><span class="hl-load-txt">not set · how is this exercise loaded?</span><button type="button" class="hl-load-set" data-action="load-open" data-eid="' + esc(e.id) + '" aria-label="Set how ' + esc(e.name) + ' is loaded">SET</button>';
+    return '<span class="hl-load-k">LOAD</span><span class="hl-load-txt">' + esc(txt) + (plates ? ' · <b>' + esc(plates) + '</b>' : '') + (L.type === 'barbell' && L.bar > 0 ? '<small class="hl-load-hint"> · different bar? ✎</small>' : '') + '</span>' + edit;
+  }
+  var LOAD_TYPES = ['stack', 'plate', 'barbell', 'smith-plates', 'smith-total', 'dumbbell', 'dumbbell-pair', 'kettlebell', 'bodyweight', 'none'];
+  var LOAD_OPTS = [
+    ['stack', 'Weight-stack machine or cable', 'kg = the number on the stack'],
+    ['plate', 'Plate-loaded machine', 'kg = plates you add, not the sled or arm'],
+    ['barbell', 'Barbell, EZ bar or trap bar', 'kg = total including the bar'],
+    ['smith-plates', 'Smith machine, plates only', 'kg = plates you add (bar not counted)'],
+    ['smith-total', 'Smith machine, including the bar', 'kg = total including the bar'],
+    ['dumbbell', 'Dumbbells, kg per dumbbell', 'one dumbbell’s weight'],
+    ['dumbbell-pair', 'Dumbbells, both together', 'the two dumbbells added up'],
+    ['kettlebell', 'Kettlebell', 'kg per kettlebell'],
+    ['bodyweight', 'Bodyweight', 'kg = added weight only (belt, vest, plate)'],
+    ['none', 'Not sure', 'show no load label']
+  ];
+  function loadChooser(e) {
+    var L = loadSetting(e), cur = L.type || '', bar = L.bar > 0 ? L.bar : (L.type ? '' : '');
+    var barVal = cur === 'barbell' || cur === 'smith-total' ? (L.bar > 0 ? L.bar : '') : 20;
+    return '<form class="hl-chooser" data-load-form="' + esc(e.id) + '" onsubmit="return false"><fieldset><legend>How is <b>' + esc(e.name) + '</b> loaded?</legend>' +
+      LOAD_OPTS.map(function (o) {
+        var barField = o[0] === 'barbell' || o[0] === 'smith-total' ? '<span class="hl-bar-field">bar weight <input class="hl-input hl-bar-input" type="number" inputmode="decimal" min="1" max="60" step="0.5" data-load-bar="' + o[0] + '" value="' + esc(cur === o[0] ? barVal : (o[0] === 'barbell' ? 20 : '')) + '" aria-label="Bar weight in kg"> kg' + (o[0] === 'barbell' ? ' <small>(20 kg is a standard bar; change it for a different bar)</small>' : '') + '</span>' : '';
+        return '<label class="hl-opt' + (cur === o[0] ? ' on' : '') + '"><input type="radio" name="load-' + esc(e.id) + '" value="' + o[0] + '" data-load-opt' + (cur === o[0] ? ' checked' : '') + '><span><b>' + esc(o[1]) + '</b><small>' + esc(o[2]) + '</small>' + barField + '</span></label>';
+      }).join('') +
+      '<p class="hl-chooser-note">Only changes how kg is labelled. Weight steps, targets, suggestions, verdicts and records stay exactly the same, and no logged numbers are converted.</p><p class="hl-chooser-err" data-load-err="' + esc(e.id) + '" role="alert"></p>' +
+      '<div class="hl-chooser-btns"><button type="button" class="hl-btn primary" data-action="load-save" data-eid="' + esc(e.id) + '"' + (cur ? '' : ' disabled') + '>' + (cur ? 'Save' : 'Save · pick one') + '</button><button type="button" class="hl-btn" data-action="load-cancel" data-eid="' + esc(e.id) + '">Cancel</button></div></fieldset></form>';
+  }
+  function guideBlock(e, rows) {
+    return '<div class="hl-guide">' + effortLine(e) + '<div class="hl-load' + (loadSetting(e).type ? '' : ' ask') + '" data-load-line="' + esc(e.id) + '">' + loadLineInner(e, rows) + '</div>' + (ui.loadOpen === e.id ? loadChooser(e) : '') + '</div>';
+  }
+  function firstTimeText(e, plan) {
+    var r = R.repRange(e.reps), L = loadSetting(e);
+    if (L.type === 'bodyweight') return 'first time · plan range ' + e.reps + ' · this session sets your baseline';
+    return 'first time · plan range ' + e.reps + ' · pick a starting weight you could lift for ' + r[1] + ' with ' + plan.rir + ' left; this session sets your baseline';
   }
   function restLeft(s) { return s && s.restUntil ? Math.max(0, Math.ceil((s.restUntil - Date.now()) / 1000)) : 0; }
   function isCompound(name) { return /squat|deadlift|bench|press|row|pull.?up|chin.?up|lunge|thrust|dip|clean|snatch|jerk/i.test(name); }
+  function restFor(name) { return isCompound(name) ? 180 : 90; }   // the rest timer after a working set; shown in the effort line
 
   /* ---------- Next-set recommendations (see LiftlyResearch.nextSetRecommendation) ----------
      A completed working set keeps what you actually did in weight / reps / rpe. Alongside it:
@@ -964,7 +1056,13 @@
     var block = R.blockInfo(app.goal, research.blockStart);
     var rows = w.exercises.map(function (e) {
       var est = R.estimateFor(e, logger.history, app.readiness, block);
-      return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(est.detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' + (function () { var t = setTarget(e, 0, est.load, 'Normal'); return t ? ' × ' + t.reps : ''; })() : '—') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : 'needs history') + '</small></div></div>';
+      var L = loadSetting(e), plan = repPlanFor(e), rr = R.repRange(e.reps), detail, unit = '';
+      if (est.count) detail = 'Estimate from ' + est.count + ' session' + (est.count === 1 ? '' : 's') + ': smoothed e1RM ' + est.e1rm + ' kg. Not a tested max.';
+      else if (est.load) detail = 'Estimate: the starting load in your plan. Not learned from your log yet.';
+      else if (L.type === 'bodyweight') detail = 'Bodyweight: no load to estimate. When you pass the top of the range, Liftly suggests adding weight.';
+      else detail = 'No estimate yet. Pick a weight you could lift for ' + rr[1] + ' reps with ' + plan.rir + ' left; your first session sets the baseline.';
+      if (est.load) unit = L.type === 'dumbbell' ? 'per dumbbell' : L.type === 'dumbbell-pair' ? 'both dumbbells together' : L.type === 'kettlebell' ? 'per kettlebell' : L.type === 'stack' ? 'on the stack' : L.type === 'plate' ? 'plates added' : L.type === 'barbell' && L.bar > 0 ? platesText(R.platesPerSide(est.load, L.bar)) : '';
+      return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' + (function () { var t = setTarget(e, 0, est.load, 'Normal'); return t ? ' × ' + t.reps : ''; })() : '—') + (unit ? '<small class="fuel-unit">' + esc(unit) + '</small>' : '') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : L.type === 'bodyweight' ? 'no load' : 'needs history') + '</small>' + (est.load ? '<span class="fuel-est-tag">Estimate</span>' : '') + '</div></div>';
     }).join('');
     return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
@@ -1074,6 +1172,7 @@
       var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows), vs = exerciseVerdicts(e, rows, recs);
       return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done · target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps · ' + esc(group(e.name)) + '</div></div>' +
         '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">▶</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>↑</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>↓</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">↻</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">×</button></div></div>' +
+        guideBlock(e, rows) +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
         '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
         '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
@@ -2951,7 +3050,7 @@
         var tex = w.exercises[exIdx], si = Number(el.dataset.si), rowsT = s.sets[eid];
         if (x.done) {
           if (!s.startedAt) s.startedAt = Date.now();
-          if (x.type !== 'Warm-up') { logger.restSeconds = isCompound(tex ? tex.name : '') ? 180 : 90; s.restUntil = Date.now() + logger.restSeconds * 1000; s.pausedRest = 0; }
+          if (x.type !== 'Warm-up') { logger.restSeconds = restFor(tex ? tex.name : ''); s.restUntil = Date.now() + logger.restSeconds * 1000; s.pausedRest = 0; }
           if (tex && workingForNext(x)) {
             // what this set was meant to be, kept apart from what you did
             var tgt = acceptedHere(x) ? x.suggestion.reps : (setTarget(tex, si, x.weight, x.type) || {}).reps;
@@ -3000,6 +3099,24 @@
       case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;
       case 'rest-toggle': if (s) { if (s.restUntil) { s.pausedRest = Math.max(0, s.restUntil - Date.now()); s.restUntil = null; } else { s.restUntil = Date.now() + (s.pausedRest || logger.restSeconds * 1000); s.pausedRest = 0; } save(); renderTraining(); } break;
       case 'rest-skip': if (s) { s.restUntil = null; s.pausedRest = 0; save(); renderTraining(); } break;
+      case 'load-open': ui.loadOpen = ui.loadOpen === el.dataset.eid ? null : el.dataset.eid; renderTraining(); { var lf = $('[data-load-form="' + el.dataset.eid + '"] input[type=radio]:checked') || $('[data-load-form="' + el.dataset.eid + '"] input[type=radio]'); if (lf) lf.focus(); } break;
+      case 'load-cancel': ui.loadOpen = null; renderTraining(); break;
+      case 'load-save': {
+        var le = w && w.exercises.find(function (q) { return q.id === el.dataset.eid; }), lform = $('[data-load-form="' + el.dataset.eid + '"]');
+        if (!le || !lform) break;
+        var lpick = lform.querySelector('input[type=radio]:checked'), lerr = lform.querySelector('[data-load-err]');
+        if (!lpick) { if (lerr) lerr.textContent = 'Pick one first.'; break; }
+        var lval = { type: lpick.value };
+        if (lpick.value === 'barbell' || lpick.value === 'smith-total') {
+          var lb = Number((lform.querySelector('[data-load-bar="' + lpick.value + '"]') || {}).value);
+          if (!(lb >= 1 && lb <= 60)) { if (lerr) lerr.textContent = 'Enter the bar weight in kg (1–60).'; break; }
+          lval.bar = Math.round(lb * 2) / 2;
+        }
+        lval.at = new Date().toISOString();
+        if (!logger.loads || typeof logger.loads !== 'object') logger.loads = {};
+        logger.loads[loadKey(le)] = lval;   // labels only: nothing else is read from or written to sets, steps or history
+        ui.loadOpen = null; save(); renderTraining(); break;
+      }
       case 'edit-meal': resetFoodForm(); ui.food.editIndex = Number(el.dataset.index); renderFuel(); var ff = foodForm(); if (ff) { ff.scrollIntoView({ block: 'center', behavior: 'smooth' }); ff.elements.amount.focus({ preventScroll: true }); } break;
       case 'food-cancel': resetFoodForm(); renderFuel(); break;
       case 'remove-meal': { var mi = Number(el.dataset.index), meal = app.meals[mi]; if (!meal) break; app.meals.splice(mi, 1); if (ui.food.editIndex === mi) resetFoodForm(); else if (ui.food.editIndex != null && ui.food.editIndex > mi) ui.food.editIndex--; save(); renderFuel(); toast('Removed ' + meal.name + '.'); break; }
@@ -3063,6 +3180,7 @@
         if (we) {
           var cell = $('[data-target="' + t.dataset.eid + '-' + t.dataset.si + '"]'); if (cell) cell.innerHTML = targetHtml(we, x, Number(t.dataset.si));
           var line = $('[data-target-line="' + t.dataset.eid + '"]'); if (line) line.innerHTML = exerciseTargetLine(we, s.sets[t.dataset.eid]);
+          var ll = $('[data-load-line="' + t.dataset.eid + '"]'); if (ll) ll.innerHTML = loadLineInner(we, s.sets[t.dataset.eid]);
         }
       }
       refreshTrainingStats(); saveSoon(); return;
@@ -3091,6 +3209,7 @@
     if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
     if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
+    if (t.matches('[data-load-opt]')) { var lfm = t.closest('[data-load-form]'), lsb = lfm && lfm.querySelector('[data-action="load-save"]'); if (lfm) lfm.querySelectorAll('.hl-opt').forEach(function (l) { l.classList.toggle('on', l.contains(t)); }); if (lsb) { lsb.disabled = false; lsb.textContent = 'Save'; } var le0 = lfm && lfm.querySelector('[data-load-err]'); if (le0) le0.textContent = ''; return; }
     if (t.matches('[data-action-change="select-workout"]')) { logger.activeId = t.value; save(); renderTraining(); return; }
     if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
     if (t.matches('[data-step-for]')) {
