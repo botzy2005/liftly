@@ -306,22 +306,22 @@ with sync_playwright() as p:
             pg_.locator(f'[data-load-form="{e}"] input[value="{typ}"]').check(); pg_.wait_for_timeout(100)
             if bar is not None: pg_.fill(f'[data-load-form="{e}"] [data-load-bar="{typ}"]', str(bar))
             tap(pg_, f'[data-action="load-save"][data-eid="{e}"]'); pg_.wait_for_timeout(500)
-        e0, e1, e2, e3 = ids[:4]
-        nxt = pg_.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{e0}'));const r=(L.sessions[w.id]||{{sets:{{}}}}).sets['{e0}']||[];return r.findIndex(x=>!x.done)}})()")
+        g0, g1, g2, g3 = ids[:4]
+        nxt = pg_.evaluate(f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const w=L.workouts.find(x=>x.exercises.some(e=>e.id==='{g0}'));const r=(L.sessions[w.id]||{{sets:{{}}}}).sets['{g0}']||[];return r.findIndex(x=>!x.done)}})()")
         nxt = nxt if isinstance(nxt, int) and nxt >= 0 else 0
-        setload(e0, 'barbell', 20)
-        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '62.5'); pg_.wait_for_timeout(300)
-        chk(f'guidance {GW} px: barbell 62.5 kg on a 20 kg bar → per side 20 + 1.25', 'including the 20 kg bar · next set 62.5 kg: per side 20 + 1.25' in lod_(e0), lod_(e0))
-        setload(e0, 'barbell', 15)
-        chk(f'guidance {GW} px: different bar (15 kg) → per side 20 + 2.5 + 1.25', 'including the 15 kg bar · next set 62.5 kg: per side 20 + 2.5 + 1.25' in lod_(e0), lod_(e0))
-        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '101'); pg_.wait_for_timeout(300)
-        chk(f'guidance {GW} px: 101 kg on a 15 kg bar → 43 kg per side (no exact plate match)', 'per side 43 kg (no exact plate match)' in lod_(e0), lod_(e0))
-        setload(e1, 'dumbbell'); chk(f'guidance {GW} px: dumbbells → kg per dumbbell', lod_(e1) == 'LOADkg per dumbbell', lod_(e1))
-        setload(e1, 'dumbbell-pair'); chk(f'guidance {GW} px: dumbbells both together', lod_(e1) == 'LOADkg = both dumbbells together', lod_(e1))
-        setload(e2, 'stack'); chk(f'guidance {GW} px: machine/cable → the number on the weight stack', 'kg = the number on the weight stack' in lod_(e2), lod_(e2))
-        setload(e3, 'bodyweight')
+        setload(g0, 'barbell', 20)
+        pg_.fill(f'[data-set-field="weight"][data-eid="{g0}"][data-si="{nxt}"]', '62.5'); pg_.wait_for_timeout(300)
+        chk(f'guidance {GW} px: barbell 62.5 kg on a 20 kg bar → per side 20 + 1.25', 'including the 20 kg bar · next set 62.5 kg: per side 20 + 1.25' in lod_(g0), lod_(g0))
+        setload(g0, 'barbell', 15)
+        chk(f'guidance {GW} px: different bar (15 kg) → per side 20 + 2.5 + 1.25', 'including the 15 kg bar · next set 62.5 kg: per side 20 + 2.5 + 1.25' in lod_(g0), lod_(g0))
+        pg_.fill(f'[data-set-field="weight"][data-eid="{g0}"][data-si="{nxt}"]', '101'); pg_.wait_for_timeout(300)
+        chk(f'guidance {GW} px: 101 kg on a 15 kg bar → 43 kg per side (no exact plate match)', 'per side 43 kg (no exact plate match)' in lod_(g0), lod_(g0))
+        setload(g1, 'dumbbell'); chk(f'guidance {GW} px: dumbbells → kg per dumbbell', lod_(g1) == 'LOADkg per dumbbell', lod_(g1))
+        setload(g1, 'dumbbell-pair'); chk(f'guidance {GW} px: dumbbells both together', lod_(g1) == 'LOADkg = both dumbbells together', lod_(g1))
+        setload(g2, 'stack'); chk(f'guidance {GW} px: machine/cable → the number on the weight stack', 'kg = the number on the weight stack' in lod_(g2), lod_(g2))
+        setload(g3, 'bodyweight')
         lw = pg_.evaluate("(()=>{const a=JSON.parse(localStorage.getItem('liftly-functional-v1')||'{}');const w=(a.weights||[]).filter(x=>x&&x.kg>0).sort((x,y)=>String(x.date).localeCompare(String(y.date)));return w.length?w[w.length-1]:null})()")
-        bwt = lod_(e3)
+        bwt = lod_(g3)
         if lw and (datetime.date.today() - datetime.date.fromisoformat(str(lw['date'])[:10])).days <= 30:
             chk(f'guidance {GW} px: bodyweight shows added weight and the recent weigh-in ({lw["kg"]} kg)', f'kg = added weight only (0 = just you; latest weigh-in {round(float(lw["kg"]) * 100) / 100:g} kg' in bwt, bwt)
         else:
@@ -331,18 +331,18 @@ with sync_playwright() as p:
           wraps:[...document.querySelectorAll('#view-training .hl-table-wrap')].every(w=>w.scrollWidth<=w.clientWidth+1)})""")
         chk(f'guidance {GW} px: layout fits, no sideways scrolling', all(m.values()), m)
         # effort line vs the stored target and the real rest timer, on a ticked set
-        pg_.fill(f'[data-set-field="weight"][data-eid="{e0}"][data-si="{nxt}"]', '40'); pg_.fill(f'[data-set-field="reps"][data-eid="{e0}"][data-si="{nxt}"]', '8')
-        tap(pg_, f'[data-action="toggle-set"][data-eid="{e0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(600)
-        ef0 = pg_.text_content(f'[data-effort="{e0}"]') or ''
-        st = LS(); w_ = next(w for w in st['workouts'] if any(e['id'] == e0 for e in w['exercises'])); x_ = st['sessions'][w_['id']]['sets'][e0][nxt]
+        pg_.fill(f'[data-set-field="weight"][data-eid="{g0}"][data-si="{nxt}"]', '40'); pg_.fill(f'[data-set-field="reps"][data-eid="{g0}"][data-si="{nxt}"]', '8')
+        tap(pg_, f'[data-action="toggle-set"][data-eid="{g0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(600)
+        ef0 = pg_.text_content(f'[data-effort="{g0}"]') or ''
+        st = LS(); w_ = next(w for w in st['workouts'] if any(e['id'] == g0 for e in w['exercises'])); x_ = st['sessions'][w_['id']]['sets'][g0][nxt]
         rir_s, rest_s = re.search(r'LEAVE (\d)', ef0), re.search(r'REST (\d):(\d\d)', ef0)
         chk(f'guidance {GW} px: effort line LEAVE n = the target stored on the ticked set', rir_s and x_.get('target') and int(rir_s.group(1)) == x_['target']['rir'], (ef0, x_.get('target')))
         chk(f'guidance {GW} px: effort line REST = the timer the tick started', rest_s and int(rest_s.group(1)) * 60 + int(rest_s.group(2)) == st.get('restSeconds'), (ef0, st.get('restSeconds')))
         chk(f'guidance {GW} px: the ticked set keeps exactly 40 × 8', x_.get('weight') == '40' and x_.get('reps') == '8')
-        tap(pg_, f'[data-action="toggle-set"][data-eid="{e0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(400)   # untick: leave the session as it was
+        tap(pg_, f'[data-action="toggle-set"][data-eid="{g0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(400)   # untick: leave the session as it was
         # refresh: everything persists; history and weight steps unchanged
         pg_.wait_for_timeout(5000); pg_.reload(); pg_.wait_for_timeout(3000); pg_.click('.tab[data-view="training"]'); pg_.wait_for_timeout(1200)
-        chk(f'guidance {GW} px: after refresh all four labels persist', 'including the 15 kg bar' in lod_(e0) and lod_(e1) == 'LOADkg = both dumbbells together' and 'number on the weight stack' in lod_(e2) and 'added weight only' in lod_(e3), [lod_(e)[:40] for e in (e0, e1, e2, e3)])
+        chk(f'guidance {GW} px: after refresh all four labels persist', 'including the 15 kg bar' in lod_(g0) and lod_(g1) == 'LOADkg = both dumbbells together' and 'number on the weight stack' in lod_(g2) and 'added weight only' in lod_(g3), [lod_(e)[:40] for e in (g0, g1, g2, g3)])
         st2 = LS()
         chk(f'guidance {GW} px: workout history unchanged by equipment settings', json.dumps(st2.get('history', []), sort_keys=True) == hist0)
         chk(f'guidance {GW} px: weight-step settings unchanged', json.dumps(st2.get('steps', {}), sort_keys=True) == steps0)
