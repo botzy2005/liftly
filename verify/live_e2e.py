@@ -352,7 +352,7 @@ with sync_playwright() as p:
     # stays on the device; the main action sits above the bottom navigation; nothing scrolls sideways
     FIT = """()=>{const bar=document.querySelector('.fx-bar'),nav=document.querySelector('.app-sidebar'),m=bar&&bar.querySelector('.fx-main > :not(.fx-nav)');if(!m)return {ok:false};
       const r=m.getBoundingClientRect(),n=nav.getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=n.top+0.5&&r.height>=48,h:document.documentElement.scrollWidth>innerWidth}}"""
-    for FW, FH in ((390, 664), (320, 568)):
+    for FW, FH in ((390, 664), (320, 568), (360, 640), (430, 740)):
         cf = b.new_context(viewport={'width': FW, 'height': FH}, is_mobile=True, has_touch=True); fp = cf.new_page(); ferrs = []; fp.on('pageerror', lambda x: ferrs.append(str(x)))
         signin(fp, A); fp.wait_for_timeout(3000); fp.click('.tab[data-view="training"]'); fp.wait_for_timeout(1500)
         FL = lambda: json.loads(fp.evaluate("localStorage.getItem('liftly-hevy-v1')"))
@@ -384,6 +384,64 @@ with sync_playwright() as p:
         chk(f'focus {FW}×{FH}: the view choice is kept on this device after a refresh (Table again)', fp.locator('#view-training .fx').count() == 0)
         chk(f'focus {FW}×{FH}: no page errors', not ferrs, ferrs[:2])
         cf.close()
+    # Focus during a real in-progress session (Phase 4): unfinished values survive view switches, refresh, switching
+    # workouts and going offline; no set is duplicated or lost; finishing with unticked sets asks once, then works
+    cs = b.new_context(viewport={'width': 390, 'height': 664}, is_mobile=True, has_touch=True); sp = cs.new_page(); serrs = []; sp.on('pageerror', lambda x: serrs.append(str(x)))
+    signin(sp, A); sp.wait_for_timeout(3000); sp.click('.tab[data-view="training"]'); sp.wait_for_timeout(1500)
+    SL = lambda: json.loads(sp.evaluate("localStorage.getItem('liftly-hevy-v1')"))
+    tap(sp, '#view-training [data-action="view-mode"][data-mode="focus"]'); sp.wait_for_timeout(600)
+    swid = SL()['activeId']; shape = lambda L: {k: len(v) for k, v in ((L['sessions'].get(swid) or {}).get('sets') or {}).items()}
+    shape0 = shape(SL()); hist_n0 = len(SL().get('history', []))
+    se, si_ = sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-eid'), int(sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-si'))
+    sp.fill('#fx-weight', '41'); sp.fill('#fx-reps', '7'); sp.wait_for_timeout(700)
+    tap(sp, '#view-training [data-action="view-mode"][data-mode="table"]'); sp.wait_for_timeout(400)
+    sf = lambda k, i=None: f'#view-training [data-set-field="{k}"][data-eid="{se}"][data-si="{si_ if i is None else i}"]'
+    chk('session: unticked values typed in Focus appear in the Table', sp.input_value(sf('weight')) == '41' and sp.input_value(sf('reps')) == '7')
+    tap(sp, '#view-training [data-action="view-mode"][data-mode="focus"]'); sp.wait_for_timeout(400)
+    chk('session: …and back in Focus on the same set', sp.input_value('#fx-weight') == '41' and sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-si') == str(si_))
+    sp.wait_for_timeout(2500); sp.reload(); sp.wait_for_timeout(3000); sp.click('.tab[data-view="training"]'); sp.wait_for_timeout(1000)
+    chk('session: after a refresh Focus reopens on the same unfinished set with the typed values', sp.locator('#view-training .fx').count() == 1 and sp.input_value('#fx-weight') == '41' and sp.input_value('#fx-reps') == '7')
+    other = sp.evaluate("[...document.querySelectorAll('.fx-jump-sel option')].map(o=>o.value).filter(v=>v.indexOf('w:')===0)")
+    if other:
+        sp.select_option('.fx-jump-sel', other[0]); sp.wait_for_timeout(600)
+        back = sp.evaluate(f"[...document.querySelectorAll('.fx-jump-sel option')].map(o=>o.value).filter(v=>v==='w:{swid}')")
+        sp.select_option('.fx-jump-sel', back[0] if back else f'w:{swid}'); sp.wait_for_timeout(600)
+        chk('session: switching to another workout and back keeps the unfinished values', SL()['activeId'] == swid and sp.input_value('#fx-weight') == '41' and sp.input_value('#fx-reps') == '7')
+    else:
+        chk('session: the account has a second workout to switch to', False, other)
+    cs.set_offline(True); sp.evaluate("window.dispatchEvent(new Event('offline'))")
+    tap(sp, '.fx-card [data-action="toggle-set"]'); sp.wait_for_timeout(500)
+    if sp.get_attribute('#view-training .fx', 'data-state') == 'rir': tap(sp, '.fx-rir [data-rir="2"]'); sp.wait_for_timeout(150); tap(sp, '.fx-bar [data-action="set-rir"]'); sp.wait_for_timeout(500)
+    tap(sp, '.fx-bar [data-action="focus-next"]'); sp.wait_for_timeout(400)
+    ne, ni = sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-eid'), int(sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-si'))
+    sp.fill('#fx-weight', '42'); sp.fill('#fx-reps', '6'); sp.wait_for_timeout(700)
+    off = SL()['sessions'][swid]['sets']
+    chk('session offline: the set is ticked and the next one typed on the phone', off[se][si_].get('done') and off[se][si_].get('weight') == '41' and off[ne][ni].get('weight') == '42' and not off[ne][ni].get('done'))
+    cs.set_offline(False); sp.evaluate("window.dispatchEvent(new Event('online'))"); sp.wait_for_timeout(4000)
+    got = False
+    for _ in range(5):
+        d1.reload(); d1.wait_for_timeout(4000)
+        got = wait_for(d1, f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const s=((L.sessions['{swid}']||{{}}).sets)||{{}};const a=(s['{se}']||[])[{si_}],n=(s['{ne}']||[])[{ni}];return !!(a&&a.done&&a.weight==='41'&&n&&!n.done&&n.weight==='42'&&n.reps==='6')}})()", 10000)
+        if got: break
+    chk('session: after reconnecting, the desktop has the ticked set and the unfinished typed set', got)
+    chk('session: no set added, duplicated or lost on the phone', shape(SL()) == shape0, (shape(SL()), shape0))
+    dl = json.loads(d1.evaluate("localStorage.getItem('liftly-hevy-v1')")); chk('session: …nor on the desktop', {k: len(v) for k, v in ((dl['sessions'].get(swid) or {}).get('sets') or {}).items()} == shape0)
+    tap(sp, '.fx-sub [data-action="finish"]'); sp.wait_for_timeout(400)
+    left = sum(1 for v in SL()['sessions'][swid]['sets'].values() for y in v if not y.get('done'))
+    chk('finish: Focus asks once, naming the unticked sets', sp.locator('.lc-dialog').count() == 1 and f' {left} set' in (sp.text_content('#lc-msg') or ''), sp.text_content('#lc-msg') if sp.locator('#lc-msg').count() else None)
+    tap(sp, '[data-lc="no"]'); sp.wait_for_timeout(400)
+    chk('finish: “Cancel” returns to the workout with nothing saved to history', sp.locator('.lc-dialog').count() == 0 and len(SL().get('history', [])) == hist_n0 and SL()['sessions'][swid]['sets'][se][si_].get('done'))
+    tap(sp, '.fx-sub [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500)
+    h0 = SL().get('history', [])
+    chk('finish anyway: one history entry with the ticked and unticked sets; session closed', len(h0) == hist_n0 + 1 and h0[0].get('workoutId') == swid and any(y.get('done') for e in h0[0]['exercises'] for y in e['sets']) and not any(y.get('done') for v in ((SL()['sessions'].get(swid) or {}).get('sets') or {}).values() for y in v))
+    hok = False
+    for _ in range(5):
+        sp.wait_for_timeout(3000); d1.reload(); d1.wait_for_timeout(4000)
+        hok = wait_for(d1, f"JSON.parse(localStorage.getItem('liftly-hevy-v1')).history.length==={hist_n0 + 1}", 10000)
+        if hok: break
+    chk('finish: the desktop receives exactly one new history entry', hok and d1.evaluate(f"JSON.parse(localStorage.getItem('liftly-hevy-v1')).history.length") == hist_n0 + 1)
+    chk('session: no page errors', not serrs, serrs[:2])
+    cs.close()
     d1.reload(); d1.wait_for_timeout(4000)
     wait_for(d1, "Object.values(JSON.parse(localStorage.getItem('liftly-hevy-v1')).loads||{}).some(x=>x.type==='dumbbell-pair')", 30000)
     d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
