@@ -7,7 +7,7 @@ This file is public. Never put names, email addresses, keys or personal records 
 
 ## Release 2: clearer screens, past-day food, offline sign-in (not live yet)
 
-Status: waiting for approval on a pull request from `claude/dreamy-mccarthy-cd1o31`. No Supabase table, policy or setting changes.
+Status: waiting for approval on pull request #2 (commit `8bd04f9`, plus this log). No Supabase table, policy or setting changes.
 
 ### Your data is safer
 
@@ -35,7 +35,10 @@ Status: waiting for approval on a pull request from `claude/dreamy-mccarthy-cd1o
 
 ### Tests
 
-See the pull request for the final results. New: `verify/screens_browser_test.js`, and note merging in `verify/finish_unit_test.js`.
+- 609 of 609 checks, 87 of them new (`verify/screens_browser_test.js`, and note merging in `verify/finish_unit_test.js`). They also pass on GitHub.
+- 154 of 154 in the end-to-end test on a local copy of the server.
+- Updating from release 1, opening offline and going back to release 1 all kept every record and note.
+
 `.github/workflows/tests.yml` now runs on every pull request, and publishing stops if a test fails.
 
 ### Undo
