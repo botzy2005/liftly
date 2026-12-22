@@ -243,6 +243,8 @@
     }
     return ex !== ey ? (ex > ey ? x : y) : js(x) > js(y) ? x : y;
   }
+  // Notes written on both devices are both kept, in the same order on every device.
+  function joinNotes(a, b) { a = String(a || ''); b = String(b || ''); return a.indexOf(b) >= 0 ? a : b.indexOf(a) >= 0 ? b : a < b ? a + '\n' + b : b + '\n' + a; }
   // Both entries as one, holding every completed set of either; null if that could lose or misplace one.
   // stats(exercises) is the app's own count of sets and volume.
   function combineFinished(x, y, stats) {
@@ -257,7 +259,8 @@
         if (!s) ok = false; else if (as[k] || s.done) rows[k] = s;
         if (s && s.done && when(s) > last) last = when(s);
       });
-      if (a || ticked(b.sets)) keep[id] = Object.assign({}, a || b, { sets: mergeOrder(ids(a ? a.sets : []), ids(b ? b.sets : []), [], rows, 'l').map(function (k) { return rows[k]; }) });
+      var note = a && b ? joinNotes(a.note, b.note) : (a || b).note;
+      if (a || ticked(b.sets)) keep[id] = Object.assign({}, a || b, note ? { note: note } : null, { sets: mergeOrder(ids(a ? a.sets : []), ids(b ? b.sets : []), [], rows, 'l').map(function (k) { return rows[k]; }) });
     });
     if (!ok) return null;
     // It ended at the first Finish pressed after its last set.

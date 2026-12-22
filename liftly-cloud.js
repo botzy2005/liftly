@@ -63,12 +63,16 @@
         if (event === 'PASSWORD_RECOVERY') { session = s; showGate('reset'); return; }
         if (event === 'SIGNED_OUT') { session = null; return; }
         if (s) session = s;
+        if (s && waiting) { backOnline(s); return; }
         if (event === 'SIGNED_IN' && s && gateOpen()) onSignedIn(s);
       });
+      // Checking an expired sign-in without a connection can take half a minute; say "offline" in the meantime.
+      if (keptSignIn() && navigator.onLine === false) waitForConnection();
       return client.auth.getSession().then(function (r) { return r && r.data ? r.data.session : null; });
     });
   }).then(function (s) {
-    if (s) { session = s; onSignedIn(s); }
+    if (s) { if (waiting) backOnline(s); else { session = s; onSignedIn(s); } }
+    else if (keptSignIn()) waitForConnection();
     else if (lsGet(SKIP) === '1') resolveAuth(null);
     else whenReady(function () { showGate('signin'); });
   }).catch(function (err) {
@@ -76,6 +80,32 @@
     resolveAuth(null);
     if (!lsGet(CONFIG_CACHE)) whenReady(function () { notice('Accounts aren’t available right now. Liftly is saving on this device.'); });
   });
+
+  // You are signed in on this device, but the sign-in could not be renewed because there is no connection. Liftly stays
+  // open and keeps saving here (no sign-in screen over it), and picks up syncing by itself once the renewal succeeds.
+  // Supabase removes the kept sign-in only when the server really refuses it; then the sign-in screen is right.
+  var waiting = 0;
+  function keptSignIn() {
+    if (!lsGet(OWNER)) return false;
+    try { for (var i = 0; i < localStorage.length; i++) if (/^sb-.+-auth-token$/.test(localStorage.key(i)) && localStorage.getItem(localStorage.key(i))) return true; } catch (_) {}
+    return false;
+  }
+  function waitForConnection() {
+    if (waiting) return;
+    waiting = setInterval(renew, 10000); window.addEventListener('online', renew);
+    if (window.LiftlyApp) window.LiftlyApp.refreshAccount();
+  }
+  function stopWaiting() { clearInterval(waiting); waiting = 0; window.removeEventListener('online', renew); }
+  function backOnline(s) { if (!waiting) return; stopWaiting(); session = s; onSignedIn(s); }
+  var renewing = false;
+  function renew() {
+    if (!waiting || renewing || navigator.onLine === false) return;
+    renewing = true;
+    client.auth.getSession().then(function (r) {
+      var s = r && r.data ? r.data.session : null;
+      if (s) backOnline(s); else if (!keptSignIn()) { stopWaiting(); showGate('signin'); }
+    }, function () {}).then(function () { renewing = false; });
+  }
 
   // Supabase reports a password sign-in twice (the SIGNED_IN event, then the signIn promise). If the first call has
   // already set this page's data aside and asked for a reload, the second must do nothing: otherwise it would start
@@ -256,6 +286,7 @@
   window.LiftlyCloud = {
     email: function () { return session && session.user ? session.user.email || '' : ''; },
     signedIn: function () { return !!session; },
+    waiting: function () { return !!waiting; },
     signOut: function () {
       if (!client) return Promise.resolve();
       var owner = lsGet(OWNER);

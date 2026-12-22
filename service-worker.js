@@ -1,6 +1,6 @@
 'use strict';
 // v3: app files are network-first so updates show up immediately; the cache keeps Liftly working offline.
-const SHELL_CACHE = 'liftly-shell-v6';
+const SHELL_CACHE = 'liftly-shell-v7';
 const AI_RUNTIME_CACHE = 'liftly-ai-runtime-v1';
 const APP_SHELL = ['./', './science.html', './liftly-app.js', './liftly-research.js', './liftly-food.js', './liftly-sync.js', './liftly-cloud.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];

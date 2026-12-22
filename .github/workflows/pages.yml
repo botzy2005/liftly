@@ -1,4 +1,4 @@
-# Publishes Liftly to GitHub Pages every time the main branch changes.
+# Publishes Liftly to GitHub Pages every time the main branch changes, once the tests pass.
 # Settings -> Pages -> Source must be "GitHub Actions".
 # Settings -> Secrets and variables -> Actions -> Variables: SUPABASE_URL and SUPABASE_ANON_KEY (both public by design).
 name: Publish Liftly
@@ -18,7 +18,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    uses: ./.github/workflows/tests.yml
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment:
       name: github-pages
