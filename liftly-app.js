@@ -2780,7 +2780,7 @@
           // A write whose reply was lost did reach the account: what is there is ours, so it is the common ground for this merge.
           if (base) Object.keys(sync.maybe).forEach(function (k) { if (remote[k] != null && sync.maybe[k].indexOf(remote[k]) >= 0) { base = Object.assign({}, base); base[k] = remote[k]; } });
           // This device already had data when it first met this account: keep a safety copy of it before combining the two.
-          if (!base && Object.keys(remote).length && hasMeaningfulData()) makeSafetyCopy('before joining this account').catch(function () {});
+          if (!base && Object.keys(remote).length && hasMeaningfulData()) copyBeforeJoining();
           var local = chunkState(), merged = S.mergeDocs(local, remote, base, mergeRecipesDoc);
           merged = keepAgainstMassLoss(merged, remote);
           sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.maybe = {}; sync.needPull = false; sync.gen++; sync.ready = true; saveBase();
@@ -2851,8 +2851,8 @@
     }); });
   }
   // Save a copy, read it back and confirm it matches before reporting success.
-  function makeSafetyCopy(reason) {
-    var b = makeBackup(), json = JSON.stringify(b), id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  function makeSafetyCopy(reason, backup) {
+    var b = backup || makeBackup(), json = JSON.stringify(b), id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     var rec = { id: id, owner: ownerTag(), at: b.exportedAt, reason: reason, counts: b.counts, checksum: b.checksum, json: json };
     return idbDo('readwrite', function (st) { st.put(rec); }).then(function () {
       return idbDo('readonly', function (st) { return st.get(id); });
@@ -2861,6 +2861,13 @@
       if (!v.ok) throw new Error('safety copy did not verify');
       return pruneSafety().then(function () { return { id: id, at: rec.at, counts: rec.counts, reason: reason }; });
     });
+  }
+  // Taken from the data as it is now, before the merge. At most one a day, so repeats can't push older copies out.
+  function copyBeforeJoining() {
+    var why = 'before joining this account', b = JSON.parse(backupJson());
+    listSafety().then(function (list) {
+      if (!list.some(function (c) { return c.reason === why && Date.now() - Date.parse(c.at) < 864e5; })) return makeSafetyCopy(why, b);
+    }).catch(function () {});
   }
   function listSafety() {
     return idbDo('readonly', function (st) { return st.getAll(); }).then(function (all) {

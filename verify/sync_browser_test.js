@@ -122,6 +122,9 @@ const S = {
     const B = await device(b, u, c, { local: data({ meals: [...shared, meal('c', 3)], workouts: [routine('g', 'Guest routine', ['Row'])], foodDays: { [today]: { state: 'incomplete', at: 'x' } } }) }); await B.go(); await B.settled(); const s = await B.st();
     eq(t + 'matching meals are not doubled', [await B.meals(), cloudMeals(c)], Array(2).fill(['a 1', 'b 2', 'c 3']));
     eq(t + 'routines and food-day marks from both are kept', [s.l.workouts.map((w) => w.name).sort(), (s.r.foodDays[today] || {}).state], [['Guest routine', 'Push'], 'incomplete']);
+    const copies = () => B.pg.evaluate(() => new Promise((ok) => { const r = indexedDB.open('liftly-safety'); r.onsuccess = () => { const q = r.result.transaction('copies').objectStore('copies').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result.filter((x) => /joining/.test(x.reason)).map((x) => x.counts.meals)); }; }; }));
+    const first = await copies(); await B.pg.evaluate(() => Object.keys(localStorage).filter((k) => /^liftly-sync-base/.test(k)).forEach((k) => localStorage.removeItem(k))); await B.pg.reload(); await sleep(1200); await B.settled();
+    eq(t + 'one safety copy of this device’s own data is kept, not one per launch', [first, await copies()], [[3], [3]]);
     eq(t + 'old entries are not rewritten', s.a.meals.filter((m) => m.name !== 'c').every((m) => !m.id && !m.updatedAt), true);
   },
   async 'storage-full'(b, u, t) { // 8
