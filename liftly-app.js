@@ -968,7 +968,7 @@
     ui.day = today();
     var a = $('#user-avatar'); if (a) a.textContent = String(app.name || 'A').trim().slice(0, 1).toUpperCase() || 'A';
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
-    var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
+    var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness + readinessNote(); }
     settleVacation();
     if (ui.view !== 'training') document.body.classList.remove('fx-on');
     if (refreshProposals()) save();
@@ -1026,6 +1026,7 @@
 
   var READY_TEXT = { 'Low energy': 'Rep targets are set about 2.5% lighter.', 'Ready': 'Rep targets use your normal strength.', 'Feeling great': 'Rep targets are set about 2.5% heavier.' };
   // The choice stays in force until you change it, so say so when it was not made today.
+  function readinessNote() { var d = readinessDay(); return d === today() ? '' : d ? ' (from ' + fmtDate(d) + ')' : ' (not set today)'; } // shown beside the value; never changes it
   function readinessBlock() {
     var day = readinessDay(), fresh = day === today(), v = app.readiness || 'Ready';
     var note = fresh ? READY_TEXT[v] || '' : v === 'Ready' ? 'Not checked in today. ' + READY_TEXT.Ready : 'Still using “' + v + '”' + (day ? ' from ' + fmtDate(day) : '') + '. Tap to update it for today.';
@@ -1116,16 +1117,24 @@
       '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" inputmode="decimal" min="30" max="300" step="0.1" placeholder="' + (mine ? 'Weigh in again' : 'Weight in kg') + '" aria-label="Bodyweight in kilograms" required><button class="button ghost" type="submit">Log</button></form>' +
       (due ? '<p class="weigh-tip">' + (early ? 'Best after the bathroom, before food or water.' : 'Mornings before food give the steadiest number.') + '</p>' : '') + '</section>';
   }
+  /* Steps are the day's running total from a phone or watch: a new reading replaces the day's steps. One record per day with
+     a fixed id, so readings from two devices become one (the later). Days logged before this keep their entries, summed. */
+  function isSteps(a) { return a.kind === 'steps'; }
+  function stepsOn(day) { return app.activities.reduce(function (n, a) { return n + (isSteps(a) && a.date === day ? num(a.value) : 0); }, 0); }
+  function setSteps(day, value) {
+    app.activities = app.activities.filter(function (a) { return !(isSteps(a) && a.date === day); });
+    app.activities.push({ id: 'steps-' + day, kind: 'steps', value: Math.round(value), date: day, updatedAt: new Date().toISOString() });
+  }
   function activityCard() {
     var acts = app.activities.filter(function (a) { return a.date === today(); }), sum = function (list, key) { return list.reduce(function (n, a) { return n + num(a[key]); }, 0); };
-    var isSteps = function (a) { return a.kind === 'steps'; }, cardio = acts.filter(function (a) { return !isSteps(a); }), steps = sum(acts.filter(isSteps), 'value'), mins = sum(cardio, 'value'), kcal = sum(cardio, 'kcal');
+    var cardio = acts.filter(function (a) { return !isSteps(a); }), steps = stepsOn(today()), mins = sum(cardio, 'value'), kcal = sum(cardio, 'kcal');
     var by = {}; app.activities.forEach(function (a) { if (isSteps(a) && a.date >= daysAgoKey(7) && a.date < today()) by[a.date] = (by[a.date] || 0) + num(a.value); });
     var days = Object.keys(by), avg = days.length ? Math.round(days.reduce(function (n, k) { return n + by[k]; }, 0) / days.length) : 0;
     return '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">Activity</span><button class="text-link" type="button" data-go="progress">History ↗</button></div>' +
       '<div class="weight-current"><strong>' + (steps ? steps.toLocaleString() : '—') + '</strong><span>steps today</span></div>' +
-      '<p class="td-sub">' + (mins ? '<b>' + mins + ' min</b> cardio' + (kcal ? ', ' + kcal + ' kcal' : '') + (avg ? ' · ' : '') : '') + (avg ? 'Usual day <b>' + avg.toLocaleString() + '</b> steps' : mins ? '' : 'Add steps from your phone or watch.') + '</p>' +
-      '<form class="quick-activity-form" data-form="activity"><select name="kind" aria-label="Activity"><option value="steps">Steps</option><option value="cardio">Cardio min</option></select><input name="value" type="number" inputmode="numeric" min="1" max="200000" step="1" placeholder="Amount" aria-label="Amount: steps, or minutes of cardio" required><button class="button ghost" type="submit">Add</button></form>' +
-      (steps ? '<p class="weigh-tip">New steps are added to today’s total.</p>' : '') + '</section>';
+      '<p class="td-sub">' + (mins ? '<b>' + mins + ' min</b> cardio' + (kcal ? ', ' + kcal + ' kcal' : '') + (avg ? ' · ' : '') : '') + (avg ? 'Usual day <b>' + avg.toLocaleString() + '</b> steps' : mins ? '' : 'Enter the total your phone or watch shows.') + '</p>' +
+      '<form class="quick-activity-form" data-form="activity"><select name="kind" aria-label="Activity"><option value="steps">Steps</option><option value="cardio">Cardio min</option></select><input name="value" type="number" inputmode="numeric" min="1" max="200000" step="1" placeholder="Amount" aria-label="Amount: steps, or minutes of cardio" required><button class="button ghost" type="submit">Log</button></form>' +
+      (steps ? '<p class="weigh-tip">A new steps total replaces this one. Cardio minutes are added.</p>' : '') + '</section>';
   }
   function weekRow() {
     var ws = weekStatus(), doneDays = {}, mon = mondayKey(0), away = vacationState().active;
@@ -1293,7 +1302,7 @@
       if (est.load) unit = L.type === 'dumbbell' ? 'per dumbbell' : L.type === 'dumbbell-pair' ? 'both dumbbells together' : L.type === 'kettlebell' ? 'per kettlebell' : L.type === 'stack' ? 'on the stack' : L.type === 'plate' ? 'plates added' : L.type === 'barbell' && L.bar > 0 ? platesText(R.platesPerSide(est.load, L.bar)) : '';
       return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' + (function () { var t = setTarget(e, 0, est.load, 'Normal'); return t ? ' × ' + t.reps : ''; })() : '—') + (unit ? '<small class="fuel-unit">' + esc(unit) + '</small>' : '') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : L.type === 'bodyweight' ? 'no load' : 'needs history') + '</small>' + (est.load ? '<span class="fuel-est-tag">Estimate</span>' : '') + '</div></div>';
     }).join('');
-    return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessBlock() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
+    return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness + readinessNote()) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessBlock() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
   /* ---------- Personal records, top sets (see LiftlyResearch.strengthRecords) ----------
      Worked out from workout history each time; nothing extra is stored, so they follow history through
@@ -2199,7 +2208,7 @@
     if (lw) lines.push({ k: 'WEIGHT', text: num(lw.kg).toFixed(1) + ' kg' + (trend != null ? ' · 4-week trend ' + signed(trend, 2) + ' kg/week' : '') + (lw.date && lw.date < daysAgoKey(6) ? ' · last weigh-in ' + fmtDate(lw.date) + ', weigh in today for a fresher trend' : '') + '.' });
     var watch = vac.active ? null : insights().find(function (i) { return i.level === 'warn'; });
     if (watch) lines.push({ k: 'WATCH', text: watch.text });
-    if (app.readiness && app.readiness !== 'Ready') lines.push({ k: 'READINESS', text: 'You marked “' + app.readiness + '”. Adjust load by feel; the logger already scales suggestions.' });
+    if (app.readiness && app.readiness !== 'Ready') lines.push({ k: 'READINESS', text: 'You marked “' + app.readiness + '”' + (readinessDay() && readinessDay() !== today() ? ' on ' + fmtDate(readinessDay()) + ', not updated today' : '') + '. Adjust load by feel; the logger already scales suggestions.' });
     return { title: now.getHours() < 12 ? 'MORNING BRIEF' : now.getHours() < 18 ? 'AFTERNOON BRIEF' : 'EVENING BRIEF', lines: lines };
   }
   // The day's most useful sentence; open it for the rest. Training, food and weight are left out: they have their own cards.
@@ -2441,7 +2450,7 @@
   function weighedToday() { return app.weights.some(function (w) { return R.dateKey(w.date) === today(); }); }
   function yesterdayGaps() {
     var y = daysAgoKey(1), meals = app.meals.filter(function (m) { return m.date === y; });
-    var steps = app.activities.filter(function (a) { return a.date === y && a.kind === 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
+    var steps = stepsOn(y);
     return { day: y, kcal: Math.round(mealTotals(meals).kcal), entries: meals.length, steps: steps, missingFood: !meals.length, missingSteps: !steps };
   }
   // Shown once a day, after the first weigh-in, when yesterday has no food or no steps logged.
@@ -2473,7 +2482,7 @@
       if (!kcalV && !stV) { close(); return; }
       var saved = [];
       if (kcalV) { app.meals.push({ id: uid('m'), name: 'Yesterday · quick total', amount: 1, unit: 'serving', kcal: Math.round(kcal), p: pV ? Math.round(p) : 0, c: 0, f: 0, date: g.day, source: 'quick' }); saved.push(Math.round(kcal).toLocaleString() + ' kcal'); }
-      if (stV) { app.activities.push({ id: uid('a'), kind: 'steps', value: Math.round(steps), date: g.day }); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
+      if (stV) { setSteps(g.day, steps); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
       save(); close(); render(); toast('Added to ' + fmtDate(g.day) + ': ' + saved.join(' · ') + '.');
     });
     document.addEventListener('keydown', key, true);
@@ -3644,8 +3653,9 @@
     } else if (kind === 'activity') {
       var v = num(fd.get('value')), k = String(fd.get('kind') || 'steps');
       if (!(v > 0 && v < 200001) || (k === 'cardio' && v > 1440)) { toast('Enter a realistic amount.'); return; }
-      app.activities.push({ id: uid('a'), kind: k === 'cardio' ? 'cardio' : 'steps', value: Math.round(v), date: today() });
-      save(); render(); toast('Activity logged.');
+      if (k === 'cardio') { app.activities.push({ id: uid('a'), kind: 'cardio', value: Math.round(v), date: today() }); save(); render(); toast('Cardio logged.'); return; }
+      var stepDay = today(), had = stepsOn(stepDay), saveSteps = function () { setSteps(stepDay, v); save(); render(); toast('Steps: ' + Math.round(v).toLocaleString() + (had ? ' (was ' + had.toLocaleString() + ')' : '') + '.'); };
+      if (Math.round(v) < had) askConfirm('Today already shows ' + had.toLocaleString() + ' steps. Replace that with ' + Math.round(v).toLocaleString() + '? Enter the whole day’s total, not just the new steps.', 'Replace').then(function (ok) { if (ok) saveSteps(); }); else saveSteps();
     } else if (kind === 'coach') {
       var q = String(fd.get('q') || '').trim(); if (q) askCoach(q);
     } else if (kind === 'custom-exercise') {

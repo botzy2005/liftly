@@ -78,6 +78,11 @@ const S = {
     await A.wake(); if (!(await A.pg.evaluate(() => __liftlyTest.sync.ready))) { await A.pg.reload(); } await until(async () => cloudMeals(c).length === 3); await sleep(600);
     eq(t + 'both sides end up with everything', [await A.meals(), await B.meals(), cloudMeals(c)], Array(3).fill(['m1 1', 'offline 2', 'online 3'])); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
   },
+  async 'steps-on-both'(b, u, t) { // each device enters the day's total while apart: one reading, the later one
+    const [c, A, B] = await pair(b, u), put = async (d, v) => { await d.pg.fill('.quick-activity-form [name="value"]', String(v)); await d.pg.click('.quick-activity-form button'); await sleep(200); }, all = (l) => l.filter((a) => a.kind === 'steps').map((a) => a.value);
+    await put(A, 4000); await A.settled(); await until(async () => all((await B.st()).a.activities).length === 1); A.online = false; await put(A, 7000); await put(B, 9000); await B.settled(); await A.wake(); await A.settled(); await B.settled();
+    eq(t + 'steps are not added together', [all((await A.st()).a.activities), all((await B.st()).a.activities), all(Object.keys(c.rows).filter((k) => /^acts/.test(k)).flatMap((k) => JSON.parse(c.rows[k].json)))], [[9000], [9000], [9000]]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
+  },
   async 'stale-device'(b, u, t) { // 1
     const [c, A, B] = await pair(b, u, {}, 'today', { live: false }); await A.add('lunch', 1); await A.settled(); await B.add('snack', 2); await B.settled();
     eq(t + 'a device that missed an update does not erase it', cloudMeals(c), ['lunch 1', 'snack 2']);
