@@ -111,23 +111,46 @@
   /* ---------- Storage adapter (the interface liftly-app.js sync expects) ---------- */
   function makeDb(uid) {
     var listeners = [], pending = 0, refetchAfter = false, channel = null, poll = 0;
+    // Each row's updated_at is its version. A write only lands on the version this page last read or wrote; if another
+    // device got there first nothing is overwritten and the app is told (code 'conflict') so it can merge and retry.
+    var versions = {}, epoch = 0, readNo = 0, delivered = 0;
+    function conflict() { var e = new Error('Another device saved first.'); e.code = 'conflict'; return e; }
+    // Microseconds are random so two devices saving in the same millisecond still get different versions.
+    function stamp() { return new Date().toISOString().replace('Z', String(Math.floor(Math.random() * 1000)).padStart(3, '0') + 'Z'); }
     function snapshot(rows) {
       return { metadata: { fromCache: false, hasPendingWrites: pending > 0 }, docs: rows.map(function (r) { return { id: r.key, data: function () { return { key: r.key, json: r.json }; } }; }) };
     }
     function fetchAll() {
-      return client.from('liftly_docs').select('key,json').eq('user_id', uid).then(function (r) {
+      return client.from('liftly_docs').select('key,json,updated_at').eq('user_id', uid).then(function (r) {
         if (r.error) throw r.error;
         return r.data || [];
       });
     }
+    function accept(rows) { versions = {}; rows.forEach(function (r) { versions[r.key] = r.updated_at; }); return snapshot(rows); }
     function emitFresh() {
       if (pending > 0) { refetchAfter = true; return; }
-      fetchAll().then(function (rows) { var snap = snapshot(rows); listeners.forEach(function (l) { l.next(snap); }); }, function (err) { listeners.forEach(function (l) { l.error && l.error(err); }); });
+      var at = epoch, no = ++readNo;
+      fetchAll().then(function (rows) {
+        // A read that overlapped one of our own writes may predate it: handing it over would undo that write. Read again.
+        if (pending > 0) { refetchAfter = true; return; }
+        if (at !== epoch) { emitFresh(); return; }
+        if (no < delivered) return; // a newer read has already been handed over
+        delivered = no;
+        var snap = accept(rows); listeners.forEach(function (l) { l.next(snap); });
+      }, function (err) { listeners.forEach(function (l) { l.error && l.error(err); }); });
+    }
+    function readNow(tries) {
+      var at = epoch, no = ++readNo;
+      return fetchAll().then(function (rows) {
+        if ((at !== epoch || pending > 0 || no < delivered) && tries > 0) return new Promise(function (r) { setTimeout(r, 150); }).then(function () { return readNow(tries - 1); });
+        if (at !== epoch || pending > 0 || no < delivered) throw conflict();
+        delivered = no; return accept(rows);
+      });
     }
     function track(p) {
-      pending++;
-      return p.then(function (r) { if (r && r.error) throw r.error; return r; }).finally(function () {
-        pending--;
+      pending++; epoch++;
+      return Promise.resolve(p).then(function (r) { if (r && r.error) throw r.error.code === '23505' ? conflict() : r.error; return r; }).finally(function () {
+        pending--; epoch++;
         if (pending === 0 && refetchAfter) { refetchAfter = false; emitFresh(); }
       });
     }
@@ -150,12 +173,19 @@
           doc: function (key) {
             return {
               set: function (v) {
-                return track(client.from('liftly_docs').upsert({ user_id: uid, key: key, json: String(v && v.json || ''), updated_at: new Date().toISOString() }, { onConflict: 'user_id,key' }));
+                var json = String(v && v.json || ''), known = versions[key], at = stamp(), t = client.from('liftly_docs');
+                var q = known ? t.update({ json: json, updated_at: at }).eq('user_id', uid).eq('key', key).eq('updated_at', known).select('updated_at')
+                  : t.insert({ user_id: uid, key: key, json: json, updated_at: at }).select('updated_at');
+                return track(q).then(function (r) { if (!r.data || !r.data.length) throw conflict(); versions[key] = r.data[0].updated_at; return r; });
               },
-              delete: function () { return track(client.from('liftly_docs').delete().eq('user_id', uid).eq('key', key)); }
+              delete: function () {
+                var known = versions[key]; if (!known) return Promise.resolve({ data: [] });
+                return track(client.from('liftly_docs').delete().eq('user_id', uid).eq('key', key).eq('updated_at', known).select('key'))
+                  .then(function (r) { if (!r.data || !r.data.length) throw conflict(); delete versions[key]; return r; });
+              }
             };
           },
-          get: function () { return fetchAll().then(function (rows) { return snapshot(rows); }); },
+          get: function () { return readNow(4); },
           onSnapshot: function (next, error) {
             var l = { next: next, error: error }; listeners.push(l);
             start(); emitFresh();

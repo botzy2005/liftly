@@ -5,7 +5,14 @@
 (function () {
   'use strict';
   var R = window.LiftlyResearch, F = window.LiftlyFood;
+  var S = window.LiftlySync;
   if (!R) { console.error('Liftly: liftly-research.js did not load.'); return; }
+  if (!S) { // a saved older index.html does not list liftly-sync.js yet: load it, then start again (once)
+    if (window.liftlySyncRetried) { console.error('Liftly: liftly-sync.js did not load.'); return; }
+    window.liftlySyncRetried = true;
+    ['liftly-sync.js', 'liftly-app.js'].forEach(function (src) { var el = document.createElement('script'); el.src = src; el.async = false; document.body.appendChild(el); });
+    return;
+  }
 
   var KEY = { app: 'liftly-functional-v1', old: 'liftly-preview-v1', logger: 'liftly-hevy-v1', research: 'liftly-research-v1' };
   var DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
@@ -294,23 +301,52 @@
     if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
   })();
 
-  var saveFailed = false;
-  function save() {
+  // When this browser's storage is full, the newest state is kept in IndexedDB (a separate, much larger store) and picked
+  // up on the next start. It is used only if it is newer than the last successful normal save.
+  // Nothing touches the spare copy until startup has looked at it (spareReady), or the first save would replace it with older data.
+  var saveFailed = false, spareKept = null, spareReady = false, storageWarned = false;
+  function savedAtKey() { return 'liftly-saved-at:' + ownerTag(); }
+  function writeLocal() {
     try {
       localStorage.setItem(KEY.app, JSON.stringify(app));
       localStorage.setItem(KEY.logger, JSON.stringify(logger));
       localStorage.setItem(KEY.research, JSON.stringify(research));
-      saveFailed = false;
+      if (!spareReady) return;
+      localStorage.setItem(savedAtKey(), String(Date.now()));
+      if (saveFailed) { saveFailed = storageWarned = false; spareKept = null; dropSpare(); refreshAccount(); }
     } catch (_) {
-      if (!saveFailed && !(sync && sync.ready)) toast('Could not save in this browser’s storage.');
-      saveFailed = true;
+      saveFailed = true; if (!spareReady) return;
+      keepSpare().then(function () { spareKept = true; }, function () { spareKept = false; }).then(function () {
+        if (!saveFailed) return; refreshAccount();
+        if (!storageWarned) { storageWarned = true; toast(storageFullText(), 9000); }
+      });
     }
+  }
+  function storageFullText() {
+    return spareKept ? 'This browser’s storage is full. Your latest logs are kept in Liftly’s spare storage on this device. Export a backup from Progress, then free some space.'
+      : 'This browser’s storage is full and your latest logs are NOT saved on this device. Keep Liftly open' + (sync && sync.ready ? ' until it says Synced' : '') + ', and export a backup from Progress now.';
+  }
+  function spareId() { return 'spare:' + ownerTag(); }
+  function keepSpare() { var rec = { id: spareId(), owner: 'spare', at: Date.now(), json: JSON.stringify({ app: app, logger: logger, research: research }) }; return idbDo('readwrite', function (st) { st.put(rec); }); }
+  function dropSpare() { idbDo('readwrite', function (st) { st.delete(spareId()); }).catch(function () {}); }
+  function recoverSpare() {
+    var over = false, rec = null;
+    function finish() {
+      if (over) return; over = true; spareReady = true;
+      var d = null; try { if (rec && rec.at > num(localStorage.getItem(savedAtKey()))) d = JSON.parse(rec.json); } catch (_) {}
+      if (d && d.app && d.logger && d.research) { app = d.app; logger = d.logger; research = d.research; migrateAfterLoad(); LIB_INDEX = null; saveFailed = true; }
+      if (saveFailed) { writeLocal(); render(); } // stays "failed", and is kept again, until a normal save works
+    }
+    return Promise.race([idbDo('readonly', function (st) { return st.get(spareId()); }).then(function (x) { rec = x; }), new Promise(function (r) { setTimeout(r, 3000); })]).then(finish, finish);
+  }
+  function save() {
+    writeLocal();
     if (sync && sync.ready) schedulePush();
   }
   var saveSoon = debounce(save, 300);
 
   /* ================= UI-only state (not saved) ================= */
-  var ui = { view: 'today', picker: null, pickerQuery: '', pickerGroup: '', food: { editIndex: null, override: false, base: null, originalName: '' }, foodQuery: '' };
+  var ui = { view: 'today', picker: null, pickerQuery: '', pickerGroup: '', food: { editRec: null, editIndex: null, override: false, base: null, originalName: '' }, foodQuery: '' };
 
   /* ================= Food helpers ================= */
   function norm(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(); }
@@ -546,14 +582,26 @@
           return b;
         });
       }
+      S.nameSets(s.sets[e.id]); // so sync can tell sets apart
     });
     return s;
+  }
+  // Marks a set you changed yourself, so sync can tell which change came later.
+  function touchSet(x) { x.editedAt = new Date().toISOString(); }
+  // Sync can add or remove sets after a row was drawn: point the control at its own set again, or report that it is gone.
+  function aimSet(el) {
+    var d = el.dataset; if (!d.sid) return true;
+    var s = logger.sessions[logger.activeId], rows = s && s.sets && s.sets[d.eid || d.stepFor] || [], i = rows.findIndex(function (x) { return x.id === d.sid; });
+    if (i >= 0) { if (Number(d.si) !== i) d.si = String(i); return true; }
+    toast('That set was changed on another device.'); setTimeout(renderTraining, 0); return false;
   }
   function sessionStats(w, s) {
     var sets = 0, volume = 0;
     w.exercises.forEach(function (e) { (s.sets[e.id] || []).forEach(function (x) { if (x.done) { sets++; if (!/warm/i.test(x.type || '')) volume += num(x.weight) * num(x.reps); } }); });
     return { sets: sets, volume: Math.round(volume) };
   }
+  // The same count for a finished workout, used when sync combines two halves of one.
+  function historyStats(exs) { var m = {}; exs.forEach(function (e) { m[e.id] = e.sets; }); return sessionStats({ exercises: exs }, { sets: m }); }
   function previousSet(name, index) {
     var n = String(name).toLowerCase();
     for (var i = 0; i < logger.history.length; i++) {
@@ -604,13 +652,13 @@
   function focusList(w, s) { var out = []; w.exercises.forEach(function (e, ei) { (s.sets[e.id] || []).forEach(function (x, si) { out.push({ e: e, ei: ei, si: si, x: x }); }); }); return out; }
   function focusAt(w, s) {
     var list = focusList(w, s); if (!list.length) return null;
-    var p = (viewPrefs().ptr || {})[w.id], k = p ? list.findIndex(function (o) { return o.e.id === p.eid && o.si === p.si; }) : -1;
+    var p = (viewPrefs().ptr || {})[w.id], k = p ? list.findIndex(function (o) { return o.e.id === p.eid && (p.sid ? o.x.id === p.sid : o.si === p.si); }) : -1;
     if (k < 0) { k = list.findIndex(function (o) { return !o.x.done; }); if (k < 0) k = list.length - 1; }
     return { list: list, k: k, cur: list[k] };
   }
-  function focusKey(o) { return o.e.id + '|' + o.si; }
+  function focusKey(o) { return o.e.id + '|' + o.x.id; }
   function setFocus(w, o) {
-    var v = viewPrefs(); v.ptr = v.ptr || {}; v.ptr[w.id] = { eid: o.e.id, si: o.si }; saveViewPrefs(v);
+    var v = viewPrefs(); v.ptr = v.ptr || {}; v.ptr[w.id] = { eid: o.e.id, si: o.si, sid: o.x && o.x.id }; saveViewPrefs(v);
     ui.focusStarted = null; ui.focusMore = false; ui.focusFx = 'move';
   }
   function clearFocus(w) { var v = viewPrefs(); if (v.ptr && w) { delete v.ptr[w.id]; saveViewPrefs(v); } ui.focusStarted = null; }
@@ -631,7 +679,7 @@
     if (!at) { host.innerHTML = '<div class="fx" data-focus><div class="fx-top">' + viewSwitch('focus') + '</div><div class="hl-empty">This workout has no sets yet. Switch to Table to add exercises.</div></div>'; return; }
     var o = at.cur, e = o.e, si = o.si, x = o.x, rows = s.sets[e.id] || [], state = focusStateOf(o);
     var recs = prRecords(), live = R.liveRecords(recs, e.name, rows), vs = exerciseVerdicts(e, rows, recs);
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + si + '"', nEx = w.exercises.length, last = at.k === at.list.length - 1;
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + si + '" data-sid="' + esc(x.id) + '"', nEx = w.exercises.length, last = at.k === at.list.length - 1;
     var block = R.blockInfo(app.goal, research.blockStart), plan = repPlanFor(e), rest = restLeft(s);
     var exDone = function (q) { var r = s.sets[q.id] || []; return r.length && r.every(function (y) { return y.done; }); };
     var setsLeft = at.list.filter(function (q) { return !q.x.done; }).length;
@@ -650,7 +698,7 @@
       var v = vs.by[i], kind = v ? v.kind : '', lab = /warm/i.test(y.type || '') ? 'W' : y.type === 'Drop' ? 'D' : String(i + 1);
       var mark = y.done ? (kind === 'stronger' ? '▲' : kind === 'under' ? '▼' : '✓') : '';
       var said = 'Set ' + (i + 1) + (lab === 'W' ? ', warm-up' : lab === 'D' ? ', drop set' : '') + (y.done ? ', done' + (v ? ', ' + VERDICT_LABEL[kind] : '') : ', not done');
-      return '<button type="button" class="fx-dot' + (y.done ? ' done' : '') + (kind ? ' v-' + kind : '') + (i === si ? ' cur' : '') + '" data-action="focus-go" data-eid="' + esc(e.id) + '" data-si="' + i + '" aria-label="' + said + '"' + (i === si ? ' aria-current="step"' : '') + '>' + lab + mark + '</button>';
+      return '<button type="button" class="fx-dot' + (y.done ? ' done' : '') + (kind ? ' v-' + kind : '') + (i === si ? ' cur' : '') + '" data-action="focus-go" data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(y.id) + '" aria-label="' + said + '"' + (i === si ? ' aria-current="step"' : '') + '>' + lab + mark + '</button>';
     }).join('') + '</div>' + restHtml + '</div>';
     var card, main;
     if (state === 'ready' || state === 'inset') {
@@ -824,13 +872,13 @@
   function fmtKg(v) { v = num(v); return v > 0 ? (Math.round(v * 100) / 100) + ' kg' : 'bodyweight'; }
   function rirPromptRow(e, x, i) {
     if (!x.done || !workingForNext(x) || rirOf(x) != null || x.rirSkipped) return '';
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(x.id) + '"';
     return '<tr class="hl-rir-row"><td colspan="9"><div class="hl-rir" role="group" aria-label="Reps left after set ' + (i + 1) + ' of ' + esc(e.name) + '"><span>Reps left?</span>' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<button type="button" class="hl-rir-btn" data-action="set-rir" data-rir="' + n + '" ' + a + ' aria-label="' + (n === 5 ? '5 or more' : n) + ' reps left">' + (n === 5 ? '5+' : n) + '</button>'; }).join('') + '<button type="button" class="hl-link hl-rir-skip" data-action="skip-rir" ' + a + '>Skip</button><small>Same as RPE: 2 left = RPE 8. Fill RPE instead and this is not asked.</small></div></td></tr>';
   }
   function suggestionRow(e, rows, j) {
     var y = rows[j], g = y && y.suggestion; if (!g || g.status !== 'pending' || y.done) return '';
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + j + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
-    var step = g.basis && g.basis.step ? '<label class="hl-step">step <select class="hl-select" data-step-for="' + esc(e.id) + '" data-si="' + j + '" aria-label="Weight step for ' + esc(e.name) + '">' + [1, 1.25, 2, 2.5, 5, 10].map(function (v) { return '<option value="' + v + '"' + (v === g.basis.step ? ' selected' : '') + '>' + v + ' kg</option>'; }).join('') + '</select></label>' : '';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + j + '" data-sid="' + esc(y.id) + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
+    var step = g.basis && g.basis.step ? '<label class="hl-step">step <select class="hl-select" data-step-for="' + esc(e.id) + '" data-si="' + j + '" data-sid="' + esc(y.id) + '" aria-label="Weight step for ' + esc(e.name) + '">' + [1, 1.25, 2, 2.5, 5, 10].map(function (v) { return '<option value="' + v + '"' + (v === g.basis.step ? ' selected' : '') + '>' + v + ' kg</option>'; }).join('') + '</select></label>' : '';
     return '<tr class="hl-sug-row"><td colspan="9"><div class="hl-sug" data-suggestion="' + esc(e.id) + '-' + j + '"><div><span class="dash-kicker">SET ' + (j + 1) + ' · SUGGESTED</span><b>' + (num(g.weight) > 0 ? fmtKg(g.weight) + ' × ' : '') + g.reps + ' reps' + (g.lowerBound ? ' (at least)' : '') + '</b><small>' + esc(g.reason) + '</small></div><div class="hl-sug-actions">' + (same ? '<button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>OK</button>' : '<button type="button" class="hl-btn primary" data-action="sug-accept" ' + a + '>Use it</button><button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>Keep mine</button>') + step + '</div></div></td></tr>';
   }
 
@@ -1132,7 +1180,7 @@
     app.goal = d.goal === 'gain' ? 'Build muscle' : d.goal === 'lose' ? 'Lose body fat' : d.goal === 'fit' ? 'General fitness' : 'Build strength';
     app.days = d.days; app.equipment = d.equipment;
     if (isNew) research.blockStart = today();
-    if (R.datedWeights(app.weights).every(function (w) { return w.date !== today(); })) app.weights.push({ date: today(), kg: d.weight });
+    if (R.datedWeights(app.weights).every(function (w) { return w.date !== today(); })) app.weights.push({ id: uid('b'), date: today(), kg: d.weight });
     var split = opts.keepSplit ? logger.workouts.filter(function (w) { return w.source === 'build'; }) : makeSplit(d);
     if (!opts.keepSplit) {
       replacing.forEach(function (w) { delete logger.sessions[w.id]; });
@@ -1260,7 +1308,7 @@
   function targetHtml(e, x, i) { return acceptedHere(x) ? '<span class="hl-target adj" title="Adjusted from your last set: ' + esc(x.suggestion.reason) + '">' + x.suggestion.reps + '<i aria-hidden="true">↻</i><span class="sr-only"> reps target, adjusted from your last set</span></span>' : targetCell(setTarget(e, i, x.weight, x.type)); }
   function setRow(e, x, i, live, top, vs) {
     var prev = previousSet(e.name, i), isPr = !!(live && live[i]), isTop = !!(top && top.i === i), v = vs && vs.by[i];
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(x.id) + '"';
     return '<tr class="' + (x.done ? 'hl-row-done' : '') + (isPr ? ' hl-row-pr' : '') + (isTop ? ' hl-row-top' : '') + (v ? ' hl-v-' + v.kind : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + (isTop ? '<span class="hl-topset" title="Strongest completed set of this exercise today, by estimated 1RM">TOP SET</span>' : '') + (v ? '<span class="sr-only"> ' + esc(VERDICT_LABEL[v.kind]) + '</span>' : '') + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
       '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetHtml(e, x, i) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
@@ -1317,7 +1365,7 @@
       return lines ? '<details class="hl-hist-top"><summary>Top sets' + (prs.length ? ' · <b class="hl-pr-badge">' + prs.length + ' PR' + (prs.length === 1 ? '' : 's') + '</b>' : '') + '</summary><ul>' + lines + '</ul></details>' : '';
     };
     var row = function (h, i) {
-      return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + tops(h) + '</div>';
+      return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" ' + keyAttr(h) + ' aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + tops(h) + '</div>';
     };
     if (!list.length) return '<section class="hl-history"><h4>Recent workouts</h4><div class="hl-history-item">Finished workouts appear here.</div></section>';
     var head = list.slice(0, 10).map(row).join(''), rest = list.slice(10).map(function (h, i) { return row(h, i + 10); }).join('');
@@ -1334,11 +1382,12 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
     delete logger.sessions[w.id];
     clearFocus(w);
     save(); renderTraining();
-    toast('Workout saved to your history.');
+    toast(logger.history.length < n ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.');
   }
 
   /* ---------- Exercise picker (search filters an array and renders one list only) ---------- */
@@ -1425,7 +1474,7 @@
     var trend = R.weightTrend(R.datedWeights(app.weights));
     var entries = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); }).map(function (x) {
       var m = x.m;
-      return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.source === 'ai' ? ' · AI estimate' : m.source === 'edited' ? ' · edited' : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
+      return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.source === 'ai' ? ' · AI estimate' : m.source === 'edited' ? ' · edited' : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
     }).join('');
     var editing = ui.food.editIndex != null;
     host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Log a food and portion, check the macros, then save.</p></div><span class="date-switch">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
@@ -1450,7 +1499,7 @@
       '<div class="panel-head" style="margin:18px 0 8px"><h4>Saved meal ideas</h4></div><div class="food-list"><button type="button" class="food-choice" data-action="preset" data-preset="bowl"><span>Breakfast bowl<small>Greek yogurt · oats · banana · 355 kcal</small></span><b>＋</b></button><button type="button" class="food-choice" data-action="preset" data-preset="chicken"><span>Chicken &amp; rice<small>Chicken breast · rice · 393 kcal</small></span><b>＋</b></button></div>' +
       '<p class="food-note">Values are typical estimates. Brands, recipes, cooking methods and portion weights vary, so use the label for packaged food. <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener noreferrer">USDA FoodData Central ↗</a></p></div>' +
       '</div></div>';
-    if (editing) fillFoodForm(app.meals[ui.food.editIndex]);
+    if (editing) fillFoodForm(app.meals[ui.food.editIndex] || ui.food.editRec);
     else updateFoodEstimate();
   }
 
@@ -1540,8 +1589,19 @@
     if (reset) reset.hidden = !(food && (ui.food.override || ai));
     if (btn) btn.textContent = (ui.food.editIndex != null ? 'Save changes' : 'Add to today') + (name ? ' · ' + m.kcal + ' kcal' : '');
   }
+  /* ---------- Finding a record again ----------
+     Sync can add, remove or reorder records while a list or an edit form is on screen, so buttons and edits name the
+     record itself (data-key), and the position is only a hint. */
+  function recordIndex(list, key, hint) {
+    if (list[hint] && S.recId(list[hint]) === key) return hint;
+    return list.findIndex(function (x) { return S.recId(x) === key; });
+  }
+  function keyAttr(x) { return 'data-key="' + esc(S.recId(x)) + '"'; }
+  function pressed(list, el) { var i = recordIndex(list, el.dataset.key, Number(el.dataset.index)); if (i < 0) { toast('That entry was changed on another device.'); render(); } return i; }
+  function editingFood() { return ui.view === 'fuel' && ui.food.editIndex != null; }
+  function followEdit() { if (ui.food.editRec) ui.food.editIndex = recordIndex(app.meals, S.recId(ui.food.editRec), ui.food.editIndex); } // −1: deleted elsewhere
   function resetFoodForm() {
-    ui.food = { editIndex: null, override: false, base: null, originalName: '' };
+    ui.food = { editRec: null, editIndex: null, override: false, base: null, originalName: '' };
   }
   function saveFood(form) {
     var name = String(form.elements.name.value || '').trim(), food = matchFood(name);
@@ -1553,18 +1613,19 @@
     if (!(amount > 0)) { if (hint) hint.textContent = 'Enter a portion amount above 0.'; form.elements.amount.focus(); return; }
     if (!(m.kcal || m.p || m.c || m.f)) { if (hint) hint.textContent = 'This food is not in the catalog. Add at least calories or one macro below.'; form.elements.kcal.focus(); return; }
     if (m.kcal > 10000 || m.p > 1000 || m.c > 1500 || m.f > 1000) { if (hint) hint.textContent = 'Those values look too large for one entry. Check the amount and unit.'; return; }
-    var prevSource = ui.food.editIndex != null && app.meals[ui.food.editIndex] ? app.meals[ui.food.editIndex].source : '';
+    followEdit();
+    var old = ui.food.editRec, prevSource = old ? old.source : '';
     var source = form.dataset.aiEstimate === 'true' || (ui.food.base && ui.food.base.label === 'ai' && name === ui.food.originalName && !ui.food.override) ? 'ai' : food && (ui.food.override || prevSource === 'edited') ? 'edited' : food ? 'catalog' : (prevSource === 'ai' && !ui.food.override ? 'ai' : 'manual');
     var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib == null ? undefined : m.fib, date: today(), slot: form.elements.slot ? form.elements.slot.value : currentSlot(), source: source, food: food ? food.name : undefined };
-    var wasEdit = ui.food.editIndex != null;
-    if (wasEdit && app.meals[ui.food.editIndex]) {
-      var old = app.meals[ui.food.editIndex];
+    var wasEdit = !!old;
+    if (wasEdit) {
+      entry.id = S.recId(old); entry.updatedAt = new Date().toISOString();
       entry.date = old.date || today(); if (old.at) entry.at = old.at;
       if (old.est && name === old.name) entry.est = old.est; // keep the AI breakdown when only the amount changed
       if (old.source === 'ai' && name === old.name && !ui.food.override) entry.source = 'ai';
-      app.meals[ui.food.editIndex] = entry;
+      if (ui.food.editIndex >= 0) app.meals[ui.food.editIndex] = entry; else app.meals.push(entry); // deleted on another device meanwhile: your edit keeps it
     }
-    else app.meals.push(entry);
+    else { entry.id = uid('m'); app.meals.push(entry); }
     resetFoodForm(); save(); renderFuel();
     var t = targets(), left = t.calories - mealTotals(todayMeals()).kcal;
     var n = $('.food-save-notice'); if (n) n.textContent = (wasEdit ? 'Updated ' : 'Added ') + name + ' · ' + m.kcal + ' kcal · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' kcal left' : Math.round(-left).toLocaleString() + ' kcal over');
@@ -1572,7 +1633,7 @@
   function addPreset(kind) {
     var items = kind === 'bowl' ? [foods[0], foods[1], foods[4]] : [foods[3], foods[5]];
     var t = items.reduce(function (a, x) { a.kcal += x.kcal; a.p += x.p; a.c += x.c; a.f += x.f; return a; }, { kcal: 0, p: 0, c: 0, f: 0 });
-    app.meals.push({ name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: today(), source: 'preset' });
+    app.meals.push({ id: uid('m'), name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: today(), source: 'preset' });
     save(); renderFuel(); toast('Added ' + (kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice') + ' · ' + t.kcal + ' kcal');
   }
 
@@ -1705,9 +1766,9 @@
     var host = $('#view-progress'); if (!host) return;
     var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), sets = weeklyMuscleSets();
     var weightRows = app.weights.map(function (w, i) { return { w: w, i: i, k: R.dateKey(w.date) }; }).sort(function (a, b) { return (b.k || '').localeCompare(a.k || ''); }).map(function (x) {
-      return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) + (x.w.at ? ' · ' + esc(x.w.at) : '') : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
+      return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) + (x.w.at ? ' · ' + esc(x.w.at) : '') : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" ' + keyAttr(x.w) + ' aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
     }).join('');
-    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + activityLabel(x.a) + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" aria-label="Remove activity">×</button></b></div>'; }).join('');
+    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + activityLabel(x.a) + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" ' + keyAttr(x.a) + ' aria-label="Remove activity">×</button></b></div>'; }).join('');
     var muscleRows = MAJOR_MUSCLES.concat(Object.keys(sets).filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; })).map(function (g) {
       var n = sets[g] || 0, low = MAJOR_MUSCLES.indexOf(g) >= 0 && n < 6;
       return '<div class="muscle-row' + (low ? ' low' : '') + '"><span>' + esc(g) + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(n / 20 * 100)) + '%"></i></div><b>' + n + '</b></div>';
@@ -2288,8 +2349,8 @@
       if (stV && !(steps > 0 && steps <= 100000)) { err.textContent = 'Steps should be between 1 and 100,000.'; f.elements.steps.focus(); return; }
       if (!kcalV && !stV) { close(); return; }
       var saved = [];
-      if (kcalV) { app.meals.push({ name: 'Yesterday · quick total', amount: 1, unit: 'serving', kcal: Math.round(kcal), p: pV ? Math.round(p) : 0, c: 0, f: 0, date: g.day, source: 'quick' }); saved.push(Math.round(kcal).toLocaleString() + ' kcal'); }
-      if (stV) { app.activities.push({ kind: 'steps', value: Math.round(steps), date: g.day }); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
+      if (kcalV) { app.meals.push({ id: uid('m'), name: 'Yesterday · quick total', amount: 1, unit: 'serving', kcal: Math.round(kcal), p: pV ? Math.round(p) : 0, c: 0, f: 0, date: g.day, source: 'quick' }); saved.push(Math.round(kcal).toLocaleString() + ' kcal'); }
+      if (stV) { app.activities.push({ id: uid('a'), kind: 'steps', value: Math.round(steps), date: g.day }); saved.push(Math.round(steps).toLocaleString() + ' steps'); }
       save(); close(); render(); toast('Added to ' + fmtDate(g.day) + ': ' + saved.join(' · ') + '.');
     });
     document.addEventListener('keydown', key, true);
@@ -2503,7 +2564,7 @@
     var stamp = new Date().toISOString();
     P.items.forEach(function (it) {
       app.meals.push({
-        name: String(it.name).trim(), amount: it.grams > 0 ? Math.round(it.grams) : 1, unit: it.grams > 0 ? 'g' : 'serving',
+        id: uid('m'), name: String(it.name).trim(), amount: it.grams > 0 ? Math.round(it.grams) : 1, unit: it.grams > 0 ? 'g' : 'serving',
         kcal: Math.round(num(it.kcal)), p: round1(num(it.p)), c: round1(num(it.c)), f: round1(num(it.f)), fib: it.fib == null ? undefined : round1(num(it.fib)),
         date: today(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : (it.edited || it.basis === 'edited') ? 'edited' : (it.basis === 'my-recipe' || it.basis === 'recipe' || it.basis === 'ingredient') ? 'recipe' : 'ai', at: stamp,
         est: { basis: it.basis, confidence: it.confidence, portion: it.portion, input: it.input, assumptions: it.assumptions, recipe: it.recipe || undefined, range: it.range || undefined, edited: it.edited || undefined, accepted: it.accepted && !it.recipe ? true : undefined, ingredients: it.ingredients.map(function (g) { return { name: g.name, grams: Math.round(g.grams) }; }) }
@@ -2526,7 +2587,7 @@
       return '<div class="slot-group"><div class="slot-head"><h5>' + g[1] + '</h5><span>' + Math.round(t.kcal).toLocaleString() + ' kcal · ' + round1(t.p) + ' g protein</span></div>' +
         list.map(function (x) {
           var m = x.m, src = m.est && m.est.basis ? basisLabel(m.est) : m.source === 'ai' ? 'AI estimate' : m.source === 'edited' ? 'edited' : m.source === 'quick' ? 'quick total' : '';
-          return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.fib != null ? ' · ' + round1(num(m.fib)) + ' fibre' : '') + (src ? ' · ' + esc(src) : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
+          return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.fib != null ? ' · ' + round1(num(m.fib)) + ' fibre' : '') + (src ? ' · ' + esc(src) : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
         }).join('') + '</div>';
     }).join('');
   }
@@ -2554,8 +2615,9 @@
   var CLOUD = !!window.LIFTLY_CLOUD;            // the standalone Liftly website (accounts via Supabase)
   var IN_CLAUDE = HOSTED && !CLOUD;             // the claude.ai-hosted page
   var ACCOUNT = CLOUD ? 'your Liftly account' : 'your claude.ai account';
-  var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, known: {}, queue: Promise.resolve(), timer: 0, unsub: null };
+  var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, known: {}, maybe: {}, gen: 0, conflicts: 0, pulling: null, queue: Promise.resolve(), timer: 0, unsub: null };
   function syncLabel() {
+    if (saveFailed && spareKept != null) return spareKept ? 'Storage full · kept in spare storage' : 'Storage full · not saved on this device';
     return { local: 'Saved on this device', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Synced to your account', unavailable: CLOUD ? 'This device only · not signed in' : 'This device only · sign-in sync unavailable', error: 'Sync problem · saved on this device' }[sync.status] || '';
   }
   function syncProblem(err) {
@@ -2576,12 +2638,12 @@
   function refreshAccount() {
     var el = $('#acct-slot'); if (el) el.innerHTML = accountHtml();
     var top = $('#acct-slot-top'); if (top) top.innerHTML = accountHtml();
-    var st = $('#sync-status'); if (st) { st.textContent = syncLabel(); st.dataset.state = sync.status; st.title = sync.status === 'error' ? (sync.errorText || '') : ''; }
+    var st = $('#sync-status'); if (st) { st.textContent = syncLabel(); st.dataset.state = saveFailed ? 'error' : sync.status; st.title = saveFailed ? storageFullText() : sync.status === 'error' ? (sync.errorText || '') : ''; }
   }
   function setSyncStatus(st) {
     sync.status = st;
     var el = $('#sync-status');
-    if (el) { el.textContent = syncLabel(); el.dataset.state = st; el.title = st === 'error' ? (sync.errorText || '') : ''; }
+    if (el) { el.textContent = syncLabel(); el.dataset.state = saveFailed ? 'error' : st; el.title = saveFailed ? storageFullText() : st === 'error' ? (sync.errorText || '') : ''; }
     if (st !== 'error') sync.errorText = '';
     var slot = $('#acct-slot'); if (slot) slot.innerHTML = accountHtml(); var slotTop = $('#acct-slot-top'); if (slotTop) slotTop.innerHTML = accountHtml();
   }
@@ -2630,7 +2692,7 @@
     if (!Array.isArray(logger.workouts)) logger.workouts = [];
     if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
     LIB_INDEX = null;
-    try { localStorage.setItem(KEY.app, JSON.stringify(app)); localStorage.setItem(KEY.logger, JSON.stringify(logger)); localStorage.setItem(KEY.research, JSON.stringify(research)); } catch (_) {}
+    followEdit(); writeLocal();
   }
   function schedulePush() {
     if (!sync.ready || !sync.db) return;
@@ -2638,19 +2700,37 @@
     setSyncStatus('syncing');
     sync.timer = setTimeout(pushNow, 900);
   }
+  function retryPush(ms) { clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, ms); }
+  function isConflict(err) { return !!err && err.code === 'conflict'; }
+  // Another device saved first: read, merge and try again soon. Anything else (offline, signed out): try again later.
+  function pushFailed(err) {
+    sync.needPull = true; sync.lastError = err;
+    if (isConflict(err) && ++sync.conflicts <= 6) { setSyncStatus('syncing'); retryPush(150 * sync.conflicts + Math.random() * 300); return; }
+    syncProblem(err); retryPush(15000);
+  }
   function pushNow() {
     clearTimeout(sync.timer); sync.timer = 0;
     if (!sync.ready || !sync.db) return Promise.resolve();
-    // After being offline or a failed write, read the account first and merge, so this device's edits never overwrite another device's.
+    // After being offline, a failed write or a conflict, read the account first and merge, so this device's edits never overwrite another device's.
     if (sync.needPull && sync.onSnap) {
       var colp = sync.db.collection(sync.base);
-      if (colp.get) return colp.get().then(function (snap) { sync.needPull = false; sync.onSnap(snap); }, function (err) { syncProblem(err); clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000); });
+      if (colp.get) {
+        if (!sync.pulling) sync.pulling = colp.get().then(function (snap) { sync.pulling = null; sync.onSnap(snap); if (sync.needPull) retryPush(15000); return sync.queue; }, function (err) { sync.pulling = null; pushFailed(err); });
+        return sync.pulling;
+      }
     }
-    var docs = chunkState(), col = sync.db.collection(sync.base), jobs = [];
+    var docs = chunkState(), col = sync.db.collection(sync.base), jobs = [], gen = sync.gen;
+    // A job is skipped once newer account data has been merged in (that merge queues its own writes), and not tried after a failed one.
+    function ready() { if (sync.gen !== gen) return false; if (sync.needPull) throw sync.lastError; return true; }
     Object.keys(docs).forEach(function (k) {
       if (sync.lastSent[k] === docs[k]) return;
       sync.lastSent[k] = docs[k];
-      jobs.push(function () { return col.doc(k).set({ key: k, json: docs[k], at: Date.now() }).then(function () { sync.known[k] = docs[k]; }); });
+      jobs.push(function () {
+        if (!ready()) return;
+        // If the reply is lost we cannot know whether this was saved. Remember it, so finding it in the account later is not mistaken for another device's change.
+        var maybe = sync.maybe[k] = sync.maybe[k] || []; maybe.push(docs[k]);
+        return col.doc(k).set({ key: k, json: docs[k], at: Date.now() }).then(function () { sync.known[k] = docs[k]; delete sync.maybe[k]; }, function (err) { if (isConflict(err)) maybe.pop(); throw err; });
+      });
     });
     var gone = Object.keys(sync.lastSent).filter(function (k) { return docs[k] == null; });
     var held = false;
@@ -2661,47 +2741,21 @@
       gone = [];
     }
     sync.allowMassDelete = false;
-    gone.forEach(function (k) { delete sync.lastSent[k]; jobs.push(function () { return col.doc(k).delete().then(function () { delete sync.known[k]; }); }); });
+    gone.forEach(function (k) { delete sync.lastSent[k]; jobs.push(function () { if (!ready()) return; return col.doc(k).delete().then(function () { delete sync.known[k]; }); }); });
     if (!jobs.length) { if (held) setSyncStatus('error'); else setSyncStatus('synced'); return Promise.resolve(); }
     sync.queue = sync.queue.then(function () {
       return jobs.reduce(function (p, job) { return p.then(job); }, Promise.resolve());
-    }).then(function () { saveBase(); if (held) setSyncStatus('error'); else if (!sync.timer) setSyncStatus('synced'); }, function (err) {
-      console.warn('Liftly sync write failed', err); sync.needPull = true;
+    }).then(function () { saveBase(); sync.conflicts = 0; if (held) setSyncStatus('error'); else if (!sync.timer && !sync.needPull) setSyncStatus('synced'); }, function (err) {
+      if (!isConflict(err)) console.warn('Liftly sync write failed', err);
       Object.keys(docs).forEach(function (k) { if (sync.lastSent[k] === docs[k] && sync.known[k] !== docs[k]) delete sync.lastSent[k]; });
-      saveBase();
-      syncProblem(err);
-      clearTimeout(sync.retry); sync.retry = setTimeout(schedulePush, 15000);
+      saveBase(); pushFailed(err);
     });
-    if (held) { var st = sync.status; sync.queue = sync.queue.then(function () { setSyncStatus('error'); }); }
+    if (held) sync.queue = sync.queue.then(function () { setSyncStatus('error'); });
     return sync.queue;
   }
-  // Three-way merge per chunk: local (this device), remote (account), base (last version this device synced).
-  function isList(k) { return /^(meals|weights|acts|hist|ready|tlog)-/.test(k); }
-  function countItems(str) { var m = {}; try { (JSON.parse(str || '[]') || []).forEach(function (x) { var j = JSON.stringify(x); m[j] = (m[j] || 0) + 1; }); } catch (_) {} return m; }
-  function mergeList(L, Rm, B) {
-    var l = countItems(L), r = countItems(Rm), b = countItems(B), out = [];
-    Object.keys(Object.assign({}, l, r, b)).forEach(function (j) {
-      var nl = l[j] || 0, nr = r[j] || 0, nb = b[j] || 0;
-      // keep remote count, add what this device added, drop what this device deleted
-      var n = Math.max(0, nr + Math.max(0, nl - nb) - Math.max(0, nb - nl));
-      for (var i = 0; i < n; i++) out.push(JSON.parse(j));
-    });
-    return JSON.stringify(out);
-  }
+  // The merge rules live in liftly-sync.js (tested on their own). Recipes keep their own version-aware merge.
   function mergeRecipesDoc(L, Rm, B) {
     try { return JSON.stringify(F.mergeRecipes(JSON.parse(L) || {}, JSON.parse(Rm) || {}, B ? JSON.parse(B) || {} : {})); } catch (_) { return L; }
-  }
-  function mergeObject(L, Rm, B) {
-    var l, r, b; try { l = JSON.parse(L); r = JSON.parse(Rm); b = JSON.parse(B); } catch (_) { return L; }
-    if (!l || !r || typeof l !== 'object' || typeof r !== 'object' || Array.isArray(l)) return L;
-    b = b && typeof b === 'object' ? b : {};
-    var out = {};
-    Object.keys(Object.assign({}, l, r, b)).forEach(function (k) {
-      var lj = JSON.stringify(l[k]), rj = JSON.stringify(r[k]), bj = JSON.stringify(b[k]);
-      var pick = lj === bj ? r : l; // this device didn't touch the field: take the account's value
-      if (Object.prototype.hasOwnProperty.call(pick, k) && pick[k] !== undefined) out[k] = pick[k];
-    });
-    return JSON.stringify(out);
   }
   // If a merge would drop most of the account's records at once, keep the account's copy instead.
   function keepAgainstMassLoss(merged, remote) {
@@ -2712,21 +2766,6 @@
       sync.heldMerge = true;
     }
     return merged;
-  }
-  function mergeDocs(local, remote, base) {
-    var out = {};
-    Object.keys(Object.assign({}, local, remote, base)).forEach(function (k) {
-      var L = local[k], Rm = remote[k], B = base ? base[k] : undefined, v;
-      if (L === Rm) v = L;
-      else if (base && L === B) v = Rm;            // only the account changed
-      else if (base && Rm === B) v = L;            // only this device changed
-      else if (isList(k)) v = mergeList(L, Rm, B); // both changed: combine entries
-      else if (k === 'recipes' && L != null && Rm != null) v = mergeRecipesDoc(L, Rm, B);
-      else if (base && L != null && Rm != null && B != null) v = mergeObject(L, Rm, B); // both changed: field by field
-      else v = base ? (L != null ? L : Rm) : (Rm != null ? Rm : L);
-      if (v != null && !(isList(k) && v === '[]')) out[k] = v;
-    });
-    return out;
   }
   function baseKey() { return 'liftly-sync-base:' + sync.base; }
   function saveBase() { try { localStorage.setItem(baseKey(), JSON.stringify(sync.known)); } catch (_) {} }
@@ -2750,14 +2789,18 @@
           var first = !sync.ready;
           if (first) { settled = true; clearTimeout(fallback); if (CLOUD && !ui.inApp && !ui.landingChosen && !/^#(method|features|home)$/.test(location.hash)) setView('today', { replace: true }); }
           var base = first ? readBase() : sync.known;
-          if (!first && sameDocs(remote, sync.lastSent)) { if (!sync.timer) setSyncStatus('synced'); return; }
-          var local = chunkState(), merged = mergeDocs(local, remote, base);
+          if (!first && !sync.needPull && sameDocs(remote, sync.lastSent)) { if (!sync.timer) setSyncStatus('synced'); return; }
+          // A write whose reply was lost did reach the account: what is there is ours, so it is the common ground for this merge.
+          if (base) Object.keys(sync.maybe).forEach(function (k) { if (remote[k] != null && sync.maybe[k].indexOf(remote[k]) >= 0) { base = Object.assign({}, base); base[k] = remote[k]; } });
+          // This device already had data when it first met this account: keep a safety copy of it before combining the two.
+          if (!base && Object.keys(remote).length && hasMeaningfulData()) copyBeforeJoining();
+          var local = chunkState(), merged = S.mergeDocs(local, remote, base, mergeRecipesDoc, historyStats);
           merged = keepAgainstMassLoss(merged, remote);
-          sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.ready = true; saveBase();
+          sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.maybe = {}; sync.needPull = false; sync.gen++; sync.ready = true; saveBase();
           if (!sameDocs(merged, local)) {
             applyRemote(merged);
             var a = document.activeElement;
-            if (a && a.matches && a.matches('input, textarea, select') && a.closest('.app-main')) sync.pendingRender = true; else render();
+            if (editingFood() || (a && a.matches && a.matches('input, textarea, select') && a.closest('.app-main'))) sync.pendingRender = true; else render();
           }
           if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
           else setSyncStatus('synced');
@@ -2773,7 +2816,7 @@
   // Send anything pending when the page is hidden or closed.
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sync.timer) pushNow(); });
   window.addEventListener('pagehide', function () { if (sync.timer) pushNow(); });
-  document.addEventListener('focusout', function () { if (sync.pendingRender) setTimeout(function () { var a = document.activeElement; if (!(a && a.matches && a.matches('input, textarea, select'))) { sync.pendingRender = false; render(); } }, 50); });
+  document.addEventListener('focusout', function () { if (sync.pendingRender) setTimeout(function () { var a = document.activeElement; if (!editingFood() && !(a && a.matches && a.matches('input, textarea, select'))) { sync.pendingRender = false; render(); } }, 50); });
 
   /* ---------- Backup export / import (moves data between the local app and the online one) ---------- */
   /* A backup is one JSON file with the data, counts of what is in it, and a checksum, so a damaged or half-written
@@ -2821,8 +2864,8 @@
     }); });
   }
   // Save a copy, read it back and confirm it matches before reporting success.
-  function makeSafetyCopy(reason) {
-    var b = makeBackup(), json = JSON.stringify(b), id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+  function makeSafetyCopy(reason, backup) {
+    var b = backup || makeBackup(), json = JSON.stringify(b), id = Date.now() + '-' + Math.random().toString(36).slice(2, 6);
     var rec = { id: id, owner: ownerTag(), at: b.exportedAt, reason: reason, counts: b.counts, checksum: b.checksum, json: json };
     return idbDo('readwrite', function (st) { st.put(rec); }).then(function () {
       return idbDo('readonly', function (st) { return st.get(id); });
@@ -2831,6 +2874,13 @@
       if (!v.ok) throw new Error('safety copy did not verify');
       return pruneSafety().then(function () { return { id: id, at: rec.at, counts: rec.counts, reason: reason }; });
     });
+  }
+  // Taken from the data as it is now, before the merge. At most one a day, so repeats can't push older copies out.
+  function copyBeforeJoining() {
+    var why = 'before joining this account', b = JSON.parse(backupJson());
+    listSafety().then(function (list) {
+      if (!list.some(function (c) { return c.reason === why && Date.now() - Date.parse(c.at) < 864e5; })) return makeSafetyCopy(why, b);
+    }).catch(function () {});
   }
   function listSafety() {
     return idbDo('readonly', function (st) { return st.getAll(); }).then(function (all) {
@@ -3127,11 +3177,11 @@
 
   /* ================= Toast ================= */
   var toastTimer = 0;
-  function toast(msg) {
+  function toast(msg, ms) {
     var el = $('#liftly-toast');
     if (!el) { el = document.createElement('div'); el.id = 'liftly-toast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
     el.textContent = msg; el.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, 2600);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.classList.remove('show'); }, ms || 2600);
   }
   function scrollToApp() { if (ui.inApp) return; var t = $('#trainer'); if (t && t.getBoundingClientRect().top < 0) t.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
@@ -3148,23 +3198,24 @@
     if (!el || el.disabled) return;
     var act = el.dataset.action, w = activeWorkout(), s = w ? session(w) : null, eid = el.dataset.eid;
     var exIdx = w && eid ? w.exercises.findIndex(function (x) { return x.id === eid; }) : -1;
+    if (!aimSet(el)) return;
     if (el.dataset.fx) ui.focusFx = act;   // Focus: move keyboard focus / announce after the shared action re-renders
-    if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si) }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
+    if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si), sid: el.dataset.sid }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
     if (act === 'toggle-set' || act === 'set-rir' || act === 'skip-rir') { ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; }
     switch (act) {
       case 'view-mode': { var vp = viewPrefs(); vp.mode = el.dataset.mode === 'focus' ? 'focus' : 'table'; saveViewPrefs(vp); ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; renderTraining(); var vt = $('#view-training'); if (vt && vt.scrollIntoView) try { vt.scrollIntoView({ block: 'start' }); } catch (_) {} break; }
-      case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si) }); renderTraining(); } break;
+      case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si), x: s.sets[eid][Number(el.dataset.si)] }); renderTraining(); } break;
       case 'focus-prev': case 'focus-next': if (w) { var fa = focusAt(w, s); if (fa) { var nk = fa.k + (act === 'focus-next' ? 1 : -1); if (fa.list[nk]) setFocus(w, fa.list[nk]); } renderTraining(); } break;
-      case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = nr.findIndex(function (y) { return !y.done; }); setFocus(w, { e: ne, si: ni < 0 ? 0 : ni }); } renderTraining(); } break;
-      case 'focus-start': if (w && exIdx >= 0) { ui.focusStarted = eid + '|' + Number(el.dataset.si); ui.focusStartAt = Date.now(); if (!s.startedAt) { s.startedAt = Date.now(); save(); } ui.focusFx = 'start'; renderTraining(); } break;
+      case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = Math.max(0, nr.findIndex(function (y) { return !y.done; })); setFocus(w, { e: ne, si: ni, x: nr[ni] }); } renderTraining(); } break;
+      case 'focus-start': if (w && exIdx >= 0) { ui.focusStarted = eid + '|' + el.dataset.sid; ui.focusStartAt = Date.now(); if (!s.startedAt) { s.startedAt = Date.now(); save(); } ui.focusFx = 'start'; renderTraining(); } break;
       case 'focus-pick': {
-        ui.focusPick = { key: eid + '|' + Number(el.dataset.si), v: Number(el.dataset.rir) };
+        ui.focusPick = { key: eid + '|' + el.dataset.sid, v: Number(el.dataset.rir) };
         $$('[data-action="focus-pick"]').forEach(function (b) { b.setAttribute('aria-checked', String(b === el)); });
         var sb = $('.fx-bar [data-action="set-rir"]'); if (sb) { sb.dataset.rir = el.dataset.rir; sb.disabled = false; sb.textContent = 'Submit set'; }
         break;
       }
       case 'focus-step': {
-        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-si="' + el.dataset.si + '"]'); if (!fin || exIdx < 0) break;
+        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-sid="' + el.dataset.sid + '"]'); if (!fin || exIdx < 0) break;
         var fcur = num(fin.value), fd = Number(el.dataset.dir);
         var fnv = el.dataset.field === 'weight' ? Math.max(0, Math.round((fcur + fd * stepFor(w.exercises[exIdx])) * 100) / 100) : Math.max(0, Math.round(fcur) + fd);
         fin.value = fnv ? String(fnv) : (el.dataset.field === 'weight' ? '' : '0');
@@ -3186,7 +3237,7 @@
       }
       case 'toggle-set': {
         var x = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!x) break;
-        x.done = !x.done;
+        x.done = !x.done; touchSet(x);
         var tex = w.exercises[exIdx], si = Number(el.dataset.si), rowsT = s.sets[eid];
         if (x.done) {
           if (!s.startedAt) s.startedAt = Date.now();
@@ -3205,24 +3256,24 @@
       case 'set-rir': {
         var xr = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!xr || exIdx < 0) break;
         var rv = Math.max(0, Math.min(5, Number(el.dataset.rir)));
-        xr.rir = rv; delete xr.rirSkipped;
+        xr.rir = rv; delete xr.rirSkipped; touchSet(xr);
         if (xr.rpe === '' || xr.rpe == null) { xr.rpe = String(10 - rv); xr.rpeFromRir = true; }
         suggestNext(w.exercises[exIdx], s.sets[eid], Number(el.dataset.si));
         save(); renderTraining(); break;
       }
-      case 'skip-rir': { var xk = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (xk) { xk.rirSkipped = true; save(); renderTraining(); } break; }
+      case 'skip-rir': { var xk = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (xk) { xk.rirSkipped = true; touchSet(xk); save(); renderTraining(); } break; }
       case 'sug-accept': {
         var ya = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!ya || !ya.suggestion) break;
         if (num(ya.suggestion.weight) > 0) ya.weight = String(ya.suggestion.weight);
-        ya.reps = String(ya.suggestion.reps); ya.suggestion.status = 'accepted'; ya.suggestion.decidedAt = new Date().toISOString();
+        ya.reps = String(ya.suggestion.reps); ya.suggestion.status = 'accepted'; ya.suggestion.decidedAt = new Date().toISOString(); touchSet(ya);
         save(); renderTraining(); break;
       }
       case 'sug-dismiss': {
         var yd = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!yd || !yd.suggestion) break;
-        yd.suggestion.status = 'dismissed'; yd.suggestion.decidedAt = new Date().toISOString();
+        yd.suggestion.status = 'dismissed'; yd.suggestion.decidedAt = new Date().toISOString(); touchSet(yd);
         save(); renderTraining(); break;
       }
-      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
+      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false, id: uid('s') }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
       case 'remove-set': if (exIdx >= 0) { var rs = s.sets[eid]; if (rs.length <= 1) { toast('An exercise needs at least one set. Remove the exercise instead.'); break; } rs.splice(Number(el.dataset.si), 1); w.exercises[exIdx].sets = rs.length; save(); renderTraining(); } break;
       case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var i2 = w.exercises.findIndex(function (x) { return x.id === eid; }); if (i2 < 0) return; w.exercises.splice(i2, 1); delete s.sets[eid]; delete s.notes[eid]; save(); renderTraining(); }; if (logged) askConfirm('Remove ' + ex.name + ' and its logged sets from this session?', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
       case 'move-ex': { var to = exIdx + Number(el.dataset.dir); if (exIdx >= 0 && to >= 0 && to < w.exercises.length) { var tmp = w.exercises[exIdx]; w.exercises[exIdx] = w.exercises[to]; w.exercises[to] = tmp; save(); renderTraining(); } break; }
@@ -3240,7 +3291,7 @@
       }
       case 'discard-session': if (w) askConfirm('Discard all sets logged in this session? Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; clearFocus(w); save(); renderTraining(); } }); break;
       case 'delete-workout': if (w) askConfirm('Delete the workout “' + w.name + '”? Finished sessions stay in your history.', 'Delete workout').then(function (ok) { if (!ok) return; logger.workouts = logger.workouts.filter(function (x) { return x.id !== w.id; }); delete logger.sessions[w.id]; logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null; save(); renderTraining(); toast('Workout deleted.'); }); break;
-      case 'delete-history': { var hi = Number(el.dataset.index), h = logger.history[hi]; if (h) askConfirm('Delete “' + h.name + '” from ' + fmtDate(R.dateKey(h.date)) + ' from your history? This also removes it from strength estimates.', 'Delete').then(function (ok) { var j = logger.history.indexOf(h); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
+      case 'delete-history': { var h = logger.history[pressed(logger.history, el)]; if (h) askConfirm('Delete “' + h.name + '” from ' + fmtDate(R.dateKey(h.date)) + ' from your history? This also removes it from strength estimates.', 'Delete').then(function (ok) { var j = recordIndex(logger.history, S.recId(h), logger.history.indexOf(h)); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
       case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;
       case 'rest-toggle': if (s) { if (s.restUntil) { s.pausedRest = Math.max(0, s.restUntil - Date.now()); s.restUntil = null; } else { s.restUntil = Date.now() + (s.pausedRest || logger.restSeconds * 1000); s.pausedRest = 0; } save(); renderTraining(); } break;
       case 'rest-skip': if (s) { s.restUntil = null; s.pausedRest = 0; save(); renderTraining(); } break;
@@ -3262,9 +3313,9 @@
         logger.loads[loadKey(le)] = lval;   // labels only: nothing else is read from or written to sets, steps or history
         ui.loadOpen = null; save(); renderTraining(); break;
       }
-      case 'edit-meal': resetFoodForm(); ui.food.editIndex = Number(el.dataset.index); renderFuel(); var ff = foodForm(); if (ff) { ff.scrollIntoView({ block: 'center', behavior: 'smooth' }); ff.elements.amount.focus({ preventScroll: true }); } break;
+      case 'edit-meal': resetFoodForm(); { var ei = pressed(app.meals, el); if (ei < 0) break; ui.food.editIndex = ei; ui.food.editRec = app.meals[ei]; } renderFuel(); var ff = foodForm(); if (ff) { ff.scrollIntoView({ block: 'center', behavior: 'smooth' }); ff.elements.amount.focus({ preventScroll: true }); } break;
       case 'food-cancel': resetFoodForm(); renderFuel(); break;
-      case 'remove-meal': { var mi = Number(el.dataset.index), meal = app.meals[mi]; if (!meal) break; app.meals.splice(mi, 1); if (ui.food.editIndex === mi) resetFoodForm(); else if (ui.food.editIndex != null && ui.food.editIndex > mi) ui.food.editIndex--; save(); renderFuel(); toast('Removed ' + meal.name + '.'); break; }
+      case 'remove-meal': { var mi = pressed(app.meals, el), meal = app.meals[mi]; if (!meal) break; app.meals.splice(mi, 1); if (ui.food.editIndex === mi) resetFoodForm(); else followEdit(); save(); renderFuel(); toast('Removed ' + meal.name + '.'); break; }
       case 'food-pick': { var fd = foods[Number(el.dataset.index)], fm = foodForm(); if (!fd || !fm) break; if (ui.food.editIndex != null) { resetFoodForm(); renderFuel(); fm = foodForm(); } ui.food.override = false; delete fm.dataset.aiEstimate; fm.elements.name.value = fd.name; fm.elements.amount.value = fd.defaultAmount || 100; fm.elements.unit.value = fd.defaultUnit || 'g'; updateFoodEstimate(); fm.scrollIntoView({ block: 'center', behavior: 'smooth' }); fm.elements.amount.focus({ preventScroll: true }); fm.elements.amount.select(); break; }
       case 'food-reset': { var fr = foodForm(); if (!fr) break; ui.food.override = false; delete fr.dataset.aiEstimate; updateFoodEstimate(); break; }
       case 'preset': addPreset(el.dataset.preset); break;
@@ -3279,7 +3330,7 @@
       case 'sl-accept': { var ai0 = ui.parse.items[Number(el.dataset.i)]; if (ai0) { ai0.needsCheck = false; ai0.accepted = true; renderFuel(); } break; }
       case 'sl-fat': { var fi = ui.parse.items[Number(el.dataset.i)]; if (fi) { F.setFat(fi, Number(el.dataset.g)); renderFuel(); } break; }
       case 'sl-saverecipe': { saveItemAsRecipe(Number(el.dataset.i)); break; }
-      case 'remove-weight': { var wi = Number(el.dataset.index), wt = app.weights[wi]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = app.weights.indexOf(wt); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
+      case 'remove-weight': { var wt = app.weights[pressed(app.weights, el)]; if (wt) askConfirm('Remove the ' + num(wt.kg).toFixed(1) + ' kg weigh-in?', 'Remove').then(function (ok) { var j = recordIndex(app.weights, S.recId(wt), app.weights.indexOf(wt)); if (ok && j >= 0) { app.weights.splice(j, 1); save(); render(); } }); break; }
       case 'coach-ask': askCoach(el.dataset.q); break;
       case 'sl-remove': ui.parse.items.splice(Number(el.dataset.i), 1); if (!ui.parse.items.length && !ui.parse.questions.length) ui.parse = Object.assign(blankParse(), { text: ui.parse.text, slot: ui.parse.slot }); renderFuel(); break;
       case 'sl-option': { var q = ui.parse.questions[Number(el.dataset.q)]; if (q) { ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = el.dataset.v; renderFuel(); } break; }
@@ -3290,7 +3341,7 @@
       case 'brief-dismiss': app.briefDismissed = today(); save(); render(); break;
       case 'brief-coach': setView('coach'); askCoach('Brief me on today'); break;
       case 'history-all': ui.historyAll = !ui.historyAll; renderFuel(); break;
-      case 'copy-day': { var cd = el.dataset.day, src = app.meals.filter(function (m) { return m.date === cd; }); if (!src.length) break; src.forEach(function (m) { var c = Object.assign({}, m, { date: today() }); app.meals.push(c); }); save(); renderFuel(); toast('Copied ' + src.length + ' entr' + (src.length === 1 ? 'y' : 'ies') + ' from ' + fmtDate(cd) + ' to today.'); break; }
+      case 'copy-day': { var cd = el.dataset.day, src = app.meals.filter(function (m) { return m.date === cd; }); if (!src.length) break; src.forEach(function (m) { var c = Object.assign({}, m, { id: uid('m'), date: today() }); delete c.updatedAt; app.meals.push(c); }); save(); renderFuel(); toast('Copied ' + src.length + ' entr' + (src.length === 1 ? 'y' : 'ies') + ' from ' + fmtDate(cd) + ' to today.'); break; }
       case 'coach-clear': askConfirm('Clear the coach conversation?', 'Clear').then(function (ok) { if (ok) { app.coachChat = []; save(); renderCoach(); } }); break;
       case 'claude-food': { var cf = foodForm(); if (cf) claudeFoodEstimate(cf); break; }
       case 'export-data': exportBackup(); break;
@@ -3298,13 +3349,13 @@
       case 'restore-safety': restoreSafety(el.dataset.id); break;
       case 'open-signin': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signin'); break;
       case 'open-signup': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn('signup'); break;
-      case 'sync-info': askConfirm(sync.status === 'error' ? (sync.errorText || 'Liftly couldn’t sync.') + ' Try again now?' : syncLabel(), sync.status === 'error' ? 'Try again' : 'OK').then(function (ok) { if (ok && sync.status === 'error') { if (sync.ready) pushNow(); else location.reload(); } }); break;
+      case 'sync-info': if (saveFailed) { askConfirm(storageFullText(), 'OK'); break; } askConfirm(sync.status === 'error' ? (sync.errorText || 'Liftly couldn’t sync.') + ' Try again now?' : syncLabel(), sync.status === 'error' ? 'Try again' : 'OK').then(function (ok) { if (ok && sync.status === 'error') { if (sync.ready) pushNow(); else location.reload(); } }); break;
       case 'account-menu': askConfirm('Signed in as ' + (window.LiftlyCloud ? window.LiftlyCloud.email() : '') + '. ' + syncLabel() + '. Sign out on this device? Your logs here are set aside for this account, not deleted, and come back when you sign in again.', 'Sign out').then(function (ok) { if (ok && window.LiftlyCloud) Promise.resolve(sync.ready ? pushNow() : null).catch(function () {}).then(function () { window.LiftlyCloud.signOut(); }); }); break;
       case 'sign-out': askConfirm('Sign out of Liftly on this device? Your data stays safe in your account; this device’s copy is removed.', 'Sign out').then(function (ok) { if (ok) { Promise.resolve(pushNow()).catch(function () {}).then(function () { window.LiftlyCloud.signOut(); }); } }); break;
       case 'sign-in': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn(); break;
       case 'install-app': if (window.LiftlyInstall) window.LiftlyInstall.show(); break;
       case 'range': ui.range = Number(el.dataset.range) || 28; renderProgress(); break;
-      case 'remove-activity': { app.activities.splice(Number(el.dataset.index), 1); save(); render(); break; }
+      case 'remove-activity': { var ri = pressed(app.activities, el); if (ri < 0) break; app.activities.splice(ri, 1); save(); render(); break; }
     }
   });
 
@@ -3316,9 +3367,10 @@
     if (t.id === 'sl-text') { ui.parse.text = t.value; return; }
     if (t.matches('[data-sl-answer]')) { var q = ui.parse.questions[Number(t.dataset.slAnswer)]; if (q) ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = t.value; return; }
     if (t.matches('[data-set-field]')) {
+      if (!aimSet(t)) return;
       var w = activeWorkout(), s = session(w), x = s && s.sets[t.dataset.eid] && s.sets[t.dataset.eid][Number(t.dataset.si)];
       if (!x) return;
-      x[t.dataset.setField] = t.value;
+      x[t.dataset.setField] = t.value; touchSet(x);
       if (!s.startedAt && t.value !== '') s.startedAt = Date.now();
       if (t.dataset.setField === 'weight') {
         var we = w.exercises.find(function (q) { return q.id === t.dataset.eid; });
@@ -3359,10 +3411,11 @@
     if (t.matches('[data-action-change="focus-jump"]')) {
       var wj = activeWorkout(), jv = String(t.value);
       if (jv.indexOf('w:') === 0) { logger.activeId = jv.slice(2); save(); }
-      else if (wj) { var ej = wj.exercises.find(function (q) { return q.id === jv.slice(2); }), rj = ej ? session(wj).sets[ej.id] || [] : [], ij = rj.findIndex(function (y) { return !y.done; }); if (ej) setFocus(wj, { e: ej, si: ij < 0 ? 0 : ij }); }
+      else if (wj) { var ej = wj.exercises.find(function (q) { return q.id === jv.slice(2); }), rj = ej ? session(wj).sets[ej.id] || [] : [], ij = Math.max(0, rj.findIndex(function (y) { return !y.done; })); if (ej) setFocus(wj, { e: ej, si: ij, x: rj[ij] }); }
       renderTraining(); return;
     }
-    if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-set-field], [data-step-for]') && !aimSet(t)) return;
+    if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; touchSet(x); save(); renderTraining(); return; }
     if (t.matches('[data-step-for]')) {
       var wsx = activeWorkout(), ssx = wsx && session(wsx), exs = wsx && wsx.exercises.find(function (q) { return q.id === t.dataset.stepFor; });
       if (!exs) return;
@@ -3438,7 +3491,7 @@
       if (!(kg >= 30 && kg <= 300)) { toast('Enter a weight between 30 and 300 kg.'); return; }
       if (date > today()) date = today();
       var firstToday = date === today() && !weighedToday();
-      var entry = { date: date, kg: round1(kg) }; if (date === today()) entry.at = nowHM();
+      var entry = { id: uid('b'), date: date, kg: round1(kg) }; if (date === today()) entry.at = nowHM();
       app.weights.push(entry);
       save(); render(); toast('Logged ' + round1(kg).toFixed(1) + ' kg for ' + fmtDate(date) + (entry.at ? ' at ' + entry.at : '') + '.');
       if (firstToday && app.yesterdayCheck !== today()) setTimeout(yesterdayCheck, 350);
@@ -3446,12 +3499,12 @@
       var tr = R.treadmill({ kmh: fd.get('kmh'), incline: fd.get('incline'), minutes: fd.get('minutes'), kg: fd.get('kg'), mode: fd.get('mode') });
       if (tr.error) { toast(tr.error); return; }
       app.treadmill = { kmh: num(fd.get('kmh')), incline: num(fd.get('incline')), minutes: num(fd.get('minutes')), mode: String(fd.get('mode') || 'auto') };
-      app.activities.push({ kind: 'cardio', value: Math.round(num(fd.get('minutes'))), kcal: tr.kcal, netKcal: tr.netKcal, note: 'treadmill · ' + num(fd.get('kmh')) + ' km/h · ' + num(fd.get('incline')) + '%', date: today() });
+      app.activities.push({ id: uid('a'), kind: 'cardio', value: Math.round(num(fd.get('minutes'))), kcal: tr.kcal, netKcal: tr.netKcal, note: 'treadmill · ' + num(fd.get('kmh')) + ' km/h · ' + num(fd.get('incline')) + '%', date: today() });
       save(); render(); toast('Logged ' + Math.round(num(fd.get('minutes'))) + ' min treadmill · ' + tr.kcal + ' kcal.');
     } else if (kind === 'activity') {
       var v = num(fd.get('value')), k = String(fd.get('kind') || 'steps');
       if (!(v > 0 && v < 200001) || (k === 'cardio' && v > 1440)) { toast('Enter a realistic amount.'); return; }
-      app.activities.push({ kind: k === 'cardio' ? 'cardio' : 'steps', value: Math.round(v), date: today() });
+      app.activities.push({ id: uid('a'), kind: k === 'cardio' ? 'cardio' : 'steps', value: Math.round(v), date: today() });
       save(); render(); toast('Activity logged.');
     } else if (kind === 'coach') {
       var q = String(fd.get('q') || '').trim(); if (q) askCoach(q);
@@ -3509,7 +3562,7 @@
   // Another tab changed saved data: reload state, then re-render.
   window.addEventListener('storage', function (e) {
     if ([KEY.app, KEY.logger, KEY.research].indexOf(e.key) < 0 || !e.newValue) return;
-    try { var v = JSON.parse(e.newValue); if (e.key === KEY.app) app = Object.assign(app, v); else if (e.key === KEY.logger) logger = Object.assign(logger, v); else research = Object.assign(research, v); render(); } catch (_) {}
+    try { var v = JSON.parse(e.newValue); if (e.key === KEY.app) app = Object.assign(app, v); else if (e.key === KEY.logger) logger = Object.assign(logger, v); else research = Object.assign(research, v); followEdit(); if (editingFood()) sync.pendingRender = true; else render(); } catch (_) {}
   });
 
   /* ================= Start ================= */
@@ -3522,7 +3575,7 @@
   if (!startView && !location.hash && (IN_CLAUDE || qs.get('app') === '1' || hasMeaningfulData())) startView = 'today';
   if (startView) setView(startView, { replace: true }); else setView('today', { stay: true });
   window.LiftlyApp = { refreshAccount: function () { refreshAccount(); }, version: 5, setView: setView, hosted: HOSTED, cloud: CLOUD };
-  startSync();
+  recoverSpare().then(startSync);
   setTimeout(autoSafety, 4000);
   // Test harness only: present when the fake Supabase used by the automated tests is loaded.
   if (window.LIFTLY_CLOUD_TEST) window.__liftlyTest = { app: function () { return app; }, logger: function () { return logger; }, research: function () { return research; }, save: save, pushNow: pushNow, sync: sync, makeBackup: makeBackup, validateBackup: validateBackup };
