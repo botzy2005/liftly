@@ -26,10 +26,11 @@
   function uid(p) { return p + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6); }
   function today() { return R.today(); }
   function weekdayName(d) { return DAYS[((d || new Date()).getDay() + 6) % 7]; }
+  var DAY_MONTH = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }); // built once: long lists format hundreds of dates
   function fmtDate(key) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(key || '')) return key ? String(key) : 'Undated';
     var d = new Date(key + 'T12:00:00');
-    return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+    return DAY_MONTH.format(d);
   }
   function fmtDateY(key) { return fmtDate(key) + (/^\d{4}/.test(key || '') && key.slice(0, 4) !== today().slice(0, 4) ? ' ' + key.slice(0, 4) : ''); }
   function fmtTime(sec) { sec = Math.max(0, Math.floor(sec)); return String(Math.floor(sec / 60)).padStart(2, '0') + ':' + String(sec % 60).padStart(2, '0'); }
@@ -390,7 +391,12 @@
   }
   window.LIFTLY_FOOD_LOOKUP = function (name) { var f = matchFood(name); return f ? { name: f.name } : null; };
 
-  function todayMeals() { var t = today(); return app.meals.filter(function (m) { return m.date === t; }); }
+  function dayMeals(k) { return app.meals.filter(function (m) { return m.date === k; }); }
+  function todayMeals() { return dayMeals(today()); }
+  // The day the Food screen shows and logs to: today, unless you opened an earlier day.
+  function foodDay() { return ui.foodDay && ui.foodDay < today() ? ui.foodDay : today(); }
+  function onToday() { return foodDay() === today(); }
+  function dayName(k) { return k === today() ? 'today' : k === daysAgoKey(1) ? 'yesterday' : fmtDateY(k); }
   function mealTotals(list) { return list.reduce(function (a, m) { a.kcal += num(m.kcal); a.p += num(m.p); a.c += num(m.c); a.f += num(m.f); a.fib += num(m.fib); return a; }, { kcal: 0, p: 0, c: 0, f: 0, fib: 0 }); }
 
   /* ================= Targets ================= */
@@ -550,6 +556,8 @@
     save(); render();
   }
 
+  function readinessDay() { var last = app.readinessLog[app.readinessLog.length - 1]; return last ? last.date : ''; }
+
   /* ================= Workouts ================= */
   function findWorkout(id) { return (logger.workouts || []).find(function (w) { return w.id === id; }); }
   function activeWorkout() { return findWorkout(logger.activeId) || logger.workouts[0] || null; }
@@ -606,7 +614,17 @@
     var n = String(name).toLowerCase();
     for (var i = 0; i < logger.history.length; i++) {
       var ex = (logger.history[i].exercises || []).find(function (x) { return String(x.name).toLowerCase() === n; });
-      if (ex && ex.sets && ex.sets.length) { var done = ex.sets.filter(function (s) { return s.done; }); return done[index] || done[done.length - 1] || null; }
+      var done = ex && ex.sets ? ex.sets.filter(function (s) { return s.done; }) : [];
+      if (done.length) return done[index] || done[done.length - 1]; // a session where it was skipped says nothing: look further back
+    }
+    return null;
+  }
+  // The note you wrote the last time you finished this exercise.
+  function lastNote(name) {
+    var n = String(name).toLowerCase();
+    for (var i = 0; i < logger.history.length; i++) {
+      var ex = (logger.history[i].exercises || []).find(function (x) { return String(x.name).toLowerCase() === n && x.note; });
+      if (ex) return { text: ex.note, date: R.dateKey(logger.history[i].date) };
     }
     return null;
   }
@@ -710,7 +728,7 @@
       card = '<div class="fx-card" data-fx-state="' + state + '"><h4 class="sr-only" id="fx-state" tabindex="-1">Set ' + (si + 1) + ' of ' + esc(e.name) + (state === 'inset' ? ', in progress' : ', ready') + '</h4>' +
         '<div class="fx-setk"><span>SET ' + (si + 1) + typeTag + (t ? ' · AIM <span class="fx-aim" data-target="' + esc(e.id) + '-' + si + '">' + targetHtml(e, x, si) + '</span>' : '') + '</span><select class="hl-select fx-type" data-set-field="type" ' + a + ' aria-label="Set type for set ' + (si + 1) + '">' + ['Normal', 'Warm-up', 'Drop', 'Failure'].map(function (tp) { return '<option' + (x.type === tp ? ' selected' : '') + '>' + tp + '</option>'; }).join('') + '</select></div>' +
         '<div class="fx-big">' + field('weight', 'KG', 'decimal', 'Weight in kg for set ' + (si + 1) + ' of ' + e.name, 'Minus ' + step + ' kg', 'Plus ' + step + ' kg') + field('reps', 'REPS', 'numeric', 'Reps for set ' + (si + 1) + ' of ' + e.name, 'One rep fewer', 'One rep more') + '</div>' +
-        '<div class="fx-meta">' + (prev ? 'Last time set ' + (si + 1) + ': <b>' + esc(fmtKg(prev.weight) + ' × ' + prev.reps + (prev.rpe ? ' @' + prev.rpe : '')) + '</b>' : esc(firstTimeText(e, plan))) + '</div>' +
+        '<div class="fx-meta">' + (prev ? 'Last time set ' + (si + 1) + ': <b>' + esc(fmtKg(prev.weight) + ' × ' + prev.reps + (prev.rpe ? ' @' + prev.rpe : '')) + '</b>' : esc(firstTimeText(e, plan))) + '</div>' + (si === 0 ? lastNoteHtml(e, 'fx-note') : '') +
         unwrapRow(suggestionRow(e, rows, si)) +
         (state === 'inset' ? '<div class="fx-clock">SET CLOCK <b class="fx-setclock" data-since="' + (ui.focusStartAt || Date.now()) + '">' + fmtTime(ui.focusStartAt ? (Date.now() - ui.focusStartAt) / 1000 : 0) + '</b></div>' : '<button type="button" class="fx-sec" data-action="toggle-set" data-fx="1" ' + a + '>Already done? Log it ✓</button>') + '</div>';
       main = state === 'inset' ? '<button type="button" class="fx-btn ok" data-action="toggle-set" data-fx="1" ' + a + '>Done ✓</button>' : '<button type="button" class="fx-btn red" data-action="focus-start" ' + a + '>Start set</button>';
@@ -947,6 +965,7 @@
 
   /* ================= Rendering ================= */
   function render() {
+    ui.day = today();
     var a = $('#user-avatar'); if (a) a.textContent = String(app.name || 'A').trim().slice(0, 1).toUpperCase() || 'A';
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness; }
@@ -977,6 +996,7 @@
     opts = opts || {};
     if (VIEWS.indexOf(v) < 0) v = 'today';
     var changed = ui.view !== v || !ui.inApp;
+    if (changed) { ui.foodDay = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
     ui.view = v;
     $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); b.removeAttribute('aria-selected'); });
     $$('.app-main .view').forEach(function (el) { var on = el.id === 'view-' + v; el.classList.toggle('active', on); el.hidden = !on; });
@@ -1004,17 +1024,14 @@
   window.addEventListener('popstate', onRoute);
   window.addEventListener('hashchange', onRoute);
 
-  function readinessButtons() {
-    return '<div class="liftly-readiness"><span>How ready do you feel?</span>' + ['Low energy', 'Ready', 'Feeling great'].map(function (r) {
-      return '<button type="button" data-action="readiness" data-value="' + r + '" class="' + (app.readiness === r ? 'selected' : '') + '" aria-pressed="' + (app.readiness === r) + '">' + r + '</button>';
-    }).join('') + '</div>';
-  }
-  function sparkline(entries, h) {
-    var vals = entries.map(function (w) { return num(w.kg); });
-    if (vals.length < 2) return '<div class="weight-chart-empty">Log weigh-ins on two different days to see a trend.</div>';
-    var lo = Math.min.apply(null, vals), hi = Math.max.apply(null, vals), span = hi - lo || 1, H = h || 104;
-    var pts = vals.map(function (v, i) { return { x: 16 + i * (268 / (vals.length - 1)), y: H - 14 - ((v - lo) / span) * (H - 42) }; });
-    return '<svg class="weight-sparkline" viewBox="0 0 300 ' + H + '" role="img" aria-label="Bodyweight from ' + lo.toFixed(1) + ' to ' + hi.toFixed(1) + ' kg"><polyline points="' + pts.map(function (p) { return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ') + '"></polyline>' + pts.map(function (p) { return '<circle cx="' + p.x.toFixed(1) + '" cy="' + p.y.toFixed(1) + '" r="3.5"></circle>'; }).join('') + '</svg><div class="chart-caption"><span>' + esc(fmtDate(entries[0].date)) + '</span><span>' + esc(fmtDate(entries[entries.length - 1].date)) + '</span></div>';
+  var READY_TEXT = { 'Low energy': 'Rep targets are set about 2.5% lighter.', 'Ready': 'Rep targets use your normal strength.', 'Feeling great': 'Rep targets are set about 2.5% heavier.' };
+  // The choice stays in force until you change it, so say so when it was not made today.
+  function readinessBlock() {
+    var day = readinessDay(), fresh = day === today(), v = app.readiness || 'Ready';
+    var note = fresh ? READY_TEXT[v] || '' : v === 'Ready' ? 'Not checked in today. ' + READY_TEXT.Ready : 'Still using “' + v + '”' + (day ? ' from ' + fmtDate(day) : '') + '. Tap to update it for today.';
+    return '<div class="liftly-readiness' + (fresh ? '' : ' stale') + '"><span id="ready-q">How do you feel today?</span><div class="ready-opts" role="group" aria-labelledby="ready-q">' + ['Low energy', 'Ready', 'Feeling great'].map(function (r) {
+      return '<button type="button" data-action="readiness" data-value="' + r + '" class="' + (v === r ? 'selected' : '') + '" aria-pressed="' + (v === r) + '">' + r + '</button>';
+    }).join('') + '</div><p>' + esc(note) + '</p></div>';
   }
   function latestWeight() {
     var dated = R.datedWeights(app.weights);
@@ -1023,59 +1040,111 @@
     return last ? { kg: num(last.kg), date: last.date } : null;
   }
 
-  /* ---------- Today ---------- */
+  /* ---------- Today ----------
+     One question per card: what to train, what to eat, today's weigh-in, today's steps. Everything else is one line you
+     can open. Only one button is solid red: the next thing to do. */
   function recentPrCard() {
     var from = daysAgoKey(13), prs = prRecords().prs.filter(function (p) { var k = R.dateKey(p.date); return k && k >= from; });
     if (!prs.length) return '';
-    return '<section class="panel today-prs"><div class="dash-card-top"><span class="dash-kicker">PERSONAL RECORDS · LAST 14 DAYS</span><button class="text-link" type="button" data-go="progress">All records ↗</button></div><ul class="pr-list">' +
-      prs.slice(0, 6).map(function (p) { return '<li><b class="hl-pr-badge">' + prLabel(p.types) + '</b><span><strong>' + esc(p.exercise) + '</strong> ' + esc(kgTxt(p.weight) + ' × ' + p.reps + ' · e1RM ' + kgTxt(p.e1rm)) + '<small>' + esc(shortDate(p.date) + ' · ' + prDetail(p)) + '</small></span></li>'; }).join('') +
-      '</ul>' + (prs.length > 6 ? '<p class="progress-note small">+ ' + (prs.length - 6) + ' more in Progress.</p>' : '') + '</section>';
+    var top = prs[0], line = function (p) { return esc(kgTxt(p.weight) + ' × ' + p.reps + ' · e1RM ' + kgTxt(p.e1rm)); };
+    return '<section class="panel today-prs"><details><summary><b class="hl-pr-badge">' + (prs.length === 1 ? '1 PR' : prs.length + ' PRs') + '</b><span><strong>' + esc(top.exercise) + '</strong><small>' + line(top) + ' · ' + esc(shortDate(top.date)) + '</small></span></summary><ul class="pr-list">' +
+      prs.slice(0, 6).map(function (p) { return '<li><span><strong>' + esc(p.exercise) + '</strong> ' + line(p) + '<small>' + prLabel(p.types) + ' · ' + esc(shortDate(p.date) + ' · ' + prDetail(p)) + '</small></span></li>'; }).join('') +
+      '</ul><button class="text-link" type="button" data-go="progress">' + (prs.length > 6 ? (prs.length - 6) + ' more, and all records' : 'All records') + ' ↗</button></details></section>';
+  }
+  function sessionRows(w) { var ss = logger.sessions[w.id]; return function (e) { return ss && ss.sets && ss.sets[e.id] || []; }; }
+  function setsDone(w) { var rows = sessionRows(w); return w.exercises.reduce(function (n, e) { return n + rows(e).filter(function (x) { return x.done; }).length; }, 0); }
+  function setsPlanned(w) { var rows = sessionRows(w); return w.exercises.reduce(function (n, e) { return n + (rows(e).length || Math.max(1, e.sets || 3)); }, 0); }
+  // What Today should put first: a workout under way, today's planned one, then what comes next.
+  function todaySession() {
+    var open = logger.workouts.filter(setsDone).sort(function (a, b) { return num((logger.sessions[b.id] || {}).startedAt) - num((logger.sessions[a.id] || {}).startedAt); })[0];
+    var started = open && num(logger.sessions[open.id].startedAt);
+    if (open && (!started || Date.now() - started < 18 * 36e5)) return { kind: 'going', w: open };
+    if (vacationState().active) return { kind: 'away' };
+    var finished = logger.history.filter(function (h) { return R.dateKey(h.date) === today(); }), next = weekStatus().next, planned = todaysWorkout();
+    if (planned && !finished.some(function (h) { return h.workoutId === planned.id || h.name === planned.name; })) return { kind: 'today', w: planned };
+    if (open) return { kind: 'left', w: open, since: R.localDay(new Date(started)) };
+    if (finished.length) return { kind: 'done', h: finished[0], w: next };
+    if (next) return { kind: 'next', w: next };
+    return activeWorkout() ? { kind: 'any', w: activeWorkout() } : { kind: 'none' };
+  }
+  function whenDay(w) { return !w.day ? '' : w.day === weekdayName() ? 'today' : w.day === weekdayName(new Date(Date.now() + 864e5)) ? 'tomorrow' : w.day; }
+  // Muscles in this workout that were also trained today or yesterday: a fact to weigh against how you feel.
+  function recentlyTrained(w) {
+    var from = daysAgoKey(1), hit = {}, mine = {};
+    w.exercises.forEach(function (e) { mine[group(e.name)] = 1; });
+    logger.history.some(function (h) { var k = R.dateKey(h.date); if (k && k < from) return true; (h.exercises || []).forEach(function (e) { var g = group(e.name); if (mine[g] && workingSets(e).length) hit[g] = 1; }); return false; });
+    return Object.keys(hit);
+  }
+  function sessionCard(t) {
+    var w = t.w, open = function (label, solid) { return '<button class="button ' + (solid ? 'lime' : 'ghost') + ' td-go" type="button" data-action="open-workout" data-id="' + esc(w.id) + '">' + label + '</button>'; };
+    var more = '<button class="text-link" type="button" data-action="new-workout">＋ Add workout</button>';
+    if (t.kind === 'none') return '<span class="dash-kicker">Training</span><h4>No workouts yet</h4><p>Set up Build to get a weekly split, or create your own workout.</p><button class="button lime td-go" type="button" data-go="build">Set up Build</button>' + more;
+    if (t.kind === 'away') return '<span class="dash-kicker">Training</span><h4>Paused</h4><p>Vacation mode is on, so nothing is planned.</p><button class="button ghost td-go" type="button" data-go="training">Open Training</button>';
+    if (t.kind === 'done') {
+      var h = t.h, prs = prRecords().prs.filter(function (p) { return p.date === h.date; }).length;
+      return '<span class="dash-kicker">Done today</span><h4>' + esc(h.name) + ' <i class="td-ok" aria-hidden="true">✓</i></h4><p>' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg' + (num(h.duration) ? ' · ' + Math.max(1, Math.round(num(h.duration) / 60)) + ' min' : '') + (prs ? ' · <b class="td-pr">' + prs + ' PR' + (prs === 1 ? '' : 's') + '</b>' : '') + '</p>' +
+        (w ? '<p class="td-next">Next: <b>' + esc(w.name) + '</b>' + (whenDay(w) ? ', ' + esc(whenDay(w)) : '') + '</p>' : '<p class="td-next">All planned workouts are done this week.</p>') + '<button class="button ghost td-go" type="button" data-go="progress">See your progress</button>' + more;
+    }
+    var done = setsDone(w), all = setsPlanned(w), going = t.kind === 'going' || t.kind === 'left', now = going || t.kind === 'today';
+    var kicker = t.kind === 'going' ? 'In progress' : t.kind === 'left' ? 'Unfinished · started ' + fmtDate(t.since) : t.kind === 'today' ? 'Today’s workout' : t.kind === 'next' ? 'Rest day · next' + (whenDay(w) ? ' ' + whenDay(w) : '') : 'Ready when you are';
+    var both = going ? [] : recentlyTrained(w), rows = sessionRows(w);
+    return '<span class="dash-kicker">' + esc(kicker) + '</span><h4>' + esc(w.name) + '</h4><p>' + w.exercises.length + ' exercise' + (w.exercises.length === 1 ? '' : 's') + ' · ' + all + ' sets · about ' + num(w.minutes) + ' min</p>' +
+      (going ? '<div class="tm-session-line"><span>Sets done</span><b>' + done + ' of ' + all + '</b></div><div class="session-progress"><span style="--w:' + (all ? Math.round(done / all * 100) : 0) + '%"></span></div>' : '') +
+      open(going ? 'Continue workout' : now ? 'Start workout' : 'Start it now', now) +
+      readinessBlock() + (both.length ? '<p class="td-both">Also trained since yesterday: <b>' + esc(both.join(', ')) + '</b>.</p>' : '') +
+      '<details class="td-ex"' + (window.innerWidth >= 1100 ? ' open' : '') + '><summary>Exercises</summary><ol class="tm-ex-list">' + w.exercises.map(function (e, i) {
+        var r = rows(e), ok = r.length && r.every(function (x) { return x.done; });
+        return '<li class="' + (ok ? 'done' : '') + '"><span>' + (i + 1) + '</span><span>' + esc(e.name) + '</span><span>' + (r.length || e.sets || 3) + ' × ' + esc(e.reps) + '</span></li>';
+      }).join('') + '</ol></details>' + more;
+  }
+  function fuelCard(solid) {
+    var food = mealTotals(todayMeals()), t = targets(), n = todayMeals().length;
+    var big = function (left, unit, label, eaten, target) {
+      return '<div class="td-read"><strong>' + Math.abs(Math.round(left)).toLocaleString() + '<i>' + unit + '</i></strong><span>' + label + ' ' + (left < 0 ? 'over' : 'left') + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(eaten / Math.max(1, target) * 100)) + '%"></i></div><small>' + Math.round(eaten).toLocaleString() + ' of ' + target.toLocaleString() + '</small></div>';
+    };
+    return '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">Food</span><button class="text-link" type="button" data-go="fuel">' + (n ? n + ' entr' + (n === 1 ? 'y' : 'ies') + ' ↗' : 'Open ↗') + '</button></div><div class="td-reads">' +
+      big(t.calories - food.kcal, 'kcal', 'Calories', food.kcal, t.calories) + big(t.protein - food.p, 'g', 'Protein', food.p, t.protein) + '</div>' +
+      '<p class="td-macros">Carbs <b>' + Math.round(food.c) + '</b> / ' + t.carbs + ' g · Fat <b>' + Math.round(food.f) + '</b> / ' + t.fat + ' g</p>' +
+      '<button class="button ' + (solid ? 'lime' : 'ghost') + ' td-go" type="button" data-go="fuel">Log food</button>' +
+      '<ul class="td-slots">' + SLOTS.map(function (x) { var k = mealTotals(todayMeals().filter(function (m) { return m.slot === x[0]; })).kcal; return '<li><span>' + x[1] + '</span>' + (k ? '<b>' + Math.round(k).toLocaleString() + ' kcal</b>' : '<span>—</span>') + '</li>'; }).join('') + '</ul>' + '</section>';
+  }
+  function weightCard() {
+    var lw = latestWeight(), a = bwAnalysis(), mine = app.weights.filter(function (x) { return R.dateKey(x.date) === today(); }).slice(-1)[0], due = !mine, early = new Date().getHours() < 12;
+    return '<section class="panel today-weight-card' + (due ? ' due' : '') + '"><div class="dash-card-top"><span class="dash-kicker">' + (due && early ? 'Morning weigh-in' : 'Bodyweight') + '</span><button class="text-link" type="button" data-go="progress">Trend ↗</button></div>' +
+      '<div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '<i>kg</i></strong><span>' + (mine ? 'today' + (mine.at ? ' at ' + esc(mine.at) : '') : lw ? 'last weigh-in ' + esc(fmtDate(lw.date)) : 'no weigh-in yet') + '</span>' + miniLine(a.days.slice(-14).map(function (d) { return { top: d.kg }; })) + '</div>' +
+      '<p class="td-sub">' + (a.avg7.kg != null ? '7-day average <b>' + a.avg7.kg.toFixed(1) + ' kg</b>' + (a.rate ? ' · <b>' + signed(a.rate.kgWeek, 2) + '</b> kg a week' : '') : 'Weigh in on most mornings to see your average and trend.') + '</p>' +
+      '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" inputmode="decimal" min="30" max="300" step="0.1" placeholder="' + (mine ? 'Weigh in again' : 'Weight in kg') + '" aria-label="Bodyweight in kilograms" required><button class="button ghost" type="submit">Log</button></form>' +
+      (due ? '<p class="weigh-tip">' + (early ? 'Best after the bathroom, before food or water.' : 'Mornings before food give the steadiest number.') + '</p>' : '') + '</section>';
+  }
+  function activityCard() {
+    var acts = app.activities.filter(function (a) { return a.date === today(); }), sum = function (list, key) { return list.reduce(function (n, a) { return n + num(a[key]); }, 0); };
+    var isSteps = function (a) { return a.kind === 'steps'; }, cardio = acts.filter(function (a) { return !isSteps(a); }), steps = sum(acts.filter(isSteps), 'value'), mins = sum(cardio, 'value'), kcal = sum(cardio, 'kcal');
+    var by = {}; app.activities.forEach(function (a) { if (isSteps(a) && a.date >= daysAgoKey(7) && a.date < today()) by[a.date] = (by[a.date] || 0) + num(a.value); });
+    var days = Object.keys(by), avg = days.length ? Math.round(days.reduce(function (n, k) { return n + by[k]; }, 0) / days.length) : 0;
+    return '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">Activity</span><button class="text-link" type="button" data-go="progress">History ↗</button></div>' +
+      '<div class="weight-current"><strong>' + (steps ? steps.toLocaleString() : '—') + '</strong><span>steps today</span></div>' +
+      '<p class="td-sub">' + (mins ? '<b>' + mins + ' min</b> cardio' + (kcal ? ', ' + kcal + ' kcal' : '') + (avg ? ' · ' : '') : '') + (avg ? 'Usual day <b>' + avg.toLocaleString() + '</b> steps' : mins ? '' : 'Add steps from your phone or watch.') + '</p>' +
+      '<form class="quick-activity-form" data-form="activity"><select name="kind" aria-label="Activity"><option value="steps">Steps</option><option value="cardio">Cardio min</option></select><input name="value" type="number" inputmode="numeric" min="1" max="200000" step="1" placeholder="Amount" aria-label="Amount: steps, or minutes of cardio" required><button class="button ghost" type="submit">Add</button></form>' +
+      (steps ? '<p class="weigh-tip">New steps are added to today’s total.</p>' : '') + '</section>';
+  }
+  function weekRow() {
+    var ws = weekStatus(), doneDays = {}, mon = mondayKey(0), away = vacationState().active;
+    logger.history.forEach(function (h) { var k = R.dateKey(h.date); if (k && k >= mon) (doneDays[k] = doneDays[k] || []).push(h.name); });
+    var cells = DAYS.map(function (day, i) {
+      var key = dayStep(mon, i), planned = away ? [] : logger.workouts.filter(function (x) { return x.day === day; }), did = doneDays[key];
+      var say = did ? did.join(', ') + ', done' : planned.length ? planned.map(function (x) { return x.name; }).join(', ') + (key < today() ? ', not logged' : ', planned') : 'Rest';
+      return '<li class="day-cell' + (key === today() ? ' today' : '') + (did ? ' done' : planned.length ? ' plan' + (key < today() ? ' miss' : '') : '') + '" title="' + esc(say) + '"><span aria-hidden="true">' + day.slice(0, 1) + '<b>' + Number(key.slice(8)) + '</b><i></i></span><span class="sr-only">' + day + ': ' + esc(say) + '</span></li>';
+    }).join('');
+    return '<section class="panel today-week"><div class="dash-card-top"><span class="dash-kicker">This week</span><button class="text-link" type="button" data-go="training">' + ws.done + (ws.planned ? ' of ' + ws.planned : '') + ' workout' + ((ws.planned || ws.done) === 1 ? '' : 's') + ' ↗</button></div><ol class="week-strip">' + cells + '</ol></section>';
   }
   function renderToday() {
     var host = $('#view-today'); if (!host) return;
-    var now = new Date(), hour = now.getHours();
-    var greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
-    var scheduled = todaysWorkout(), w = scheduled || activeWorkout();
-    var s = w ? session(w) : null, st = w ? sessionStats(w, s) : { sets: 0 };
-    var totalSets = w ? w.exercises.reduce(function (n, e) { return n + (s.sets[e.id] || []).length; }, 0) : 0;
-    var food = mealTotals(todayMeals()), t = targets(), lw = latestWeight();
-    var dated = R.datedWeights(app.weights).slice(-8);
-    var monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-    var doneDays = {};
-    logger.history.forEach(function (h) { var k = R.dateKey(h.date); if (k) doneDays[k] = true; });
-    var week = DAYS.map(function (day, i) {
-      var d = new Date(monday); d.setDate(monday.getDate() + i);
-      var key = R.localDay(d), planned = logger.workouts.filter(function (x) { return x.day === day; });
-      return '<div class="day-cell ' + (key === today() ? 'today' : '') + ' ' + (doneDays[key] ? 'done' : '') + '" title="' + esc(planned.map(function (x) { return x.name; }).join(', ') || 'Rest') + '">' + day.slice(0, 1) + '<b>' + d.getDate() + '</b><small>' + esc(planned.length ? planned[0].name : 'Rest') + '</small></div>';
-    }).join('');
-    var todayActs = app.activities.filter(function (a) { return a.date === today(); });
-    var stepsToday = todayActs.filter(function (a) { return a.kind === 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
-    var cardioToday = todayActs.filter(function (a) { return a.kind !== 'steps'; }).reduce(function (n, a) { return n + num(a.value); }, 0);
-    var cardioKcal = todayActs.reduce(function (n, a) { return n + num(a.kcal); }, 0);
-    var due = !weighedToday(), lwToday = app.weights.filter(function (x) { return R.dateKey(x.date) === today(); }).slice(-1)[0];
-    var sessionCard = w ? '<div class="dash-card-top"><span class="dash-kicker">' + (scheduled ? 'TODAY’S SESSION · ' + esc(weekdayName().toUpperCase()) : 'NEXT SESSION') + '</span><span class="session-status">' + (st.sets ? 'IN PROGRESS' : 'READY') + '</span></div><h4>' + esc(w.name) + '</h4><p>' + w.exercises.length + ' exercises · ' + num(w.minutes) + ' min' + (w.day ? ' · ' + esc(w.day) : '') + '</p><div class="tm-session-line"><span>Sets logged</span><b>' + String(st.sets).padStart(2, '0') + ' / ' + String(totalSets).padStart(2, '0') + '</b></div><div class="session-progress"><span style="--w:' + (totalSets ? Math.round(st.sets / totalSets * 100) : 0) + '%"></span></div><div class="session-footer"><span></span><div class="dash-actions"><button class="button small lime" type="button" data-action="open-workout" data-id="' + esc(w.id) + '">' + (st.sets ? 'Continue' : 'Start workout') + ' ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div></div>' + exList(w, s)
-      : '<div class="dash-card-top"><span class="dash-kicker">TRAINING</span></div><h4>No workouts yet</h4><p>Save a Build setup to generate a weekly split, or create your own workout.</p><div class="dash-actions" style="margin-top:14px"><button class="button small lime" type="button" data-go="build">Open Build ↗</button><button class="button small ghost" type="button" data-action="new-workout">＋ Add workout</button></div>';
-    host.innerHTML = '<div class="today-dashboard">' +
-      '<header class="today-heading"><div><span class="dash-kicker">YOUR TRAINING SPACE</span><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '.</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + ' · Training, food and bodyweight at a glance.</p></div></header>' +
-      briefCard() + vacationCard() + recentPrCard() + '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">THIS WEEK</span><button class="text-link" type="button" data-go="training">Open Training ↗</button></div><div class="week-strip week-strip-named">' + week + '</div>' + readinessButtons() + '</section>' +
-      '<div class="today-main-grid"><section class="panel today-session-card">' + sessionCard + '</section>' +
-      '<section class="panel today-fuel-card"><div class="dash-card-top"><span class="dash-kicker">FOOD & FUEL</span><button class="text-link" type="button" data-go="fuel">Open food log ↗</button></div>' + fuelGauge(food, t) + '<button class="button small ghost" type="button" data-go="fuel">＋ Log food</button></section></div>' +
-      '<div class="today-lower-grid"><section class="panel today-weight-card' + (due ? ' due' : '') + '"><div class="dash-card-top"><span class="dash-kicker">' + (due ? (hour < 12 ? 'MORNING WEIGH-IN' : 'NO WEIGH-IN TODAY') : 'BODYWEIGHT') + '</span><button class="text-link" type="button" data-go="progress">Progress ↗</button></div><div class="weight-current"><strong>' + (lw ? num(lw.kg).toFixed(1) : '—') + '</strong><span>kg · ' + (lwToday ? 'today' + (lwToday.at ? ' at ' + esc(lwToday.at) : '') : lw ? 'last weigh-in ' + esc(fmtDate(lw.date)) : 'no weigh-in yet') + '</span></div>' + (due ? '<p class="weigh-tip">' + (hour < 12 ? 'Best now: after the bathroom, before food or water, same scale each day.' : 'Weigh in first thing tomorrow morning for the most consistent number.') + '</p>' : '') + sparkline(dated) + '<form class="quick-weight-form" data-form="weight"><input name="weight" type="number" min="30" max="300" step="0.1" placeholder="Weight in kg" aria-label="Bodyweight in kilograms" required><button class="button small" type="submit">＋ Log weight</button></form></section>' +
-      '<section class="panel today-activity-card"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><span class="activity-count">' + (stepsToday || cardioToday ? (stepsToday ? stepsToday.toLocaleString() + ' steps' : '') + (stepsToday && cardioToday ? ' · ' : '') + (cardioToday ? cardioToday + ' min cardio' + (cardioKcal ? ' (' + cardioKcal + ' kcal)' : '') : '') + ' today' : 'nothing logged today') + '</span></div><form class="quick-activity-form" data-form="activity"><label>Activity<select name="kind"><option value="steps">Steps</option><option value="cardio">Cardio (min)</option></select></label><label>Amount<input name="value" type="number" min="1" max="200000" step="1" placeholder="Steps or minutes" required></label><button class="button small" type="submit">＋ Log activity</button></form></section></div>' +
-      '</div>';
-  }
-
-  function exList(w, s) {
-    var items = w.exercises.slice(0, 6).map(function (e, i) {
-      var rows = s.sets[e.id] || [], done = rows.length && rows.every(function (x) { return x.done; });
-      return '<li class="' + (done ? 'done' : '') + '"><span>' + String(i + 1).padStart(2, '0') + '</span><span>' + esc(e.name) + '</span><span>' + rows.length + '×' + esc(e.reps) + '</span></li>';
-    }).join('');
-    return items ? '<ol class="tm-ex-list">' + items + (w.exercises.length > 6 ? '<li class="more">+ ' + (w.exercises.length - 6) + ' more</li>' : '') + '</ol>' : '';
-  }
-  function fuelGauge(food, t) {
-    var pct = t.calories ? food.kcal / t.calories : 0, left = Math.round(t.calories - food.kcal), r = 34, c = 2 * Math.PI * r;
-    var ring = '<div class="tm-ring' + (pct > 1 ? ' over' : '') + '"><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="' + r + '" class="tm-ring-bg"></circle><circle cx="42" cy="42" r="' + r + '" class="tm-ring-fg" stroke-dasharray="' + (c * Math.min(1, pct)).toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 42 42)"></circle></svg><span><b>' + Math.round(pct * 100) + '%</b><small>of target</small></span></div>';
-    return '<div class="tm-fuel" role="img" aria-label="' + Math.round(food.kcal) + ' of ' + t.calories + ' kcal eaten">' + ring + '<div><span class="tm-readout">' + Math.abs(left).toLocaleString() + '</span><span class="tm-unit">kcal ' + (left < 0 ? 'over' : 'left') + ' · ' + Math.round(food.kcal).toLocaleString() + ' eaten · ' + todayMeals().length + ' entries</span><div class="macroline tm-protein"><div class="macro-head"><span>Protein</span><span>' + Math.round(food.p) + ' / ' + t.protein + ' g</span></div><div class="track"><i style="--w:' + Math.min(100, Math.round(food.p / Math.max(1, t.protein) * 100)) + '%"></i></div></div></div></div>';
+    var now = new Date(), hour = now.getHours(), greet = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+    var t = todaySession(), first = ['going', 'today', 'left', 'none'].indexOf(t.kind) >= 0, wait = pendingProposals(['maintenance', 'rate']).length;
+    var train = '<section class="panel today-session-card is-' + t.kind + '">' + sessionCard(t) + '</section>'; // on a rest day food comes first
+    host.innerHTML = '<div class="today-dashboard"><header class="today-heading"><h3>' + greet + ', ' + esc(app.name || 'Athlete') + '</h3><p>' + esc(now.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })) + '</p></header>' +
+      vacationCard() + (wait ? '<button type="button" class="today-alert" data-go="fuel"><span><b>A target change is waiting for you.</b> Nothing changes unless you accept it.</span><span aria-hidden="true">↗</span></button>' : '') +
+      '<div class="td-grid">' + (first ? train + fuelCard(false) : fuelCard(!pendingProposals(['vacation', 'vacation-end']).length) + train) + weightCard() + activityCard() + weekRow() + recentPrCard() + briefCard() + '</div></div>';
   }
 
   /* ---------- Build ---------- */
@@ -1224,7 +1293,7 @@
       if (est.load) unit = L.type === 'dumbbell' ? 'per dumbbell' : L.type === 'dumbbell-pair' ? 'both dumbbells together' : L.type === 'kettlebell' ? 'per kettlebell' : L.type === 'stack' ? 'on the stack' : L.type === 'plate' ? 'plates added' : L.type === 'barbell' && L.bar > 0 ? platesText(R.platesPerSide(est.load, L.bar)) : '';
       return '<div class="fuel-ex-row"><div><div class="fuel-ex-name">' + esc(e.name) + '</div><div class="fuel-ex-prev">' + esc(detail) + '</div></div><div class="fuel-suggest">' + (est.load ? est.load + ' kg' + (function () { var t = setTarget(e, 0, est.load, 'Normal'); return t ? ' × ' + t.reps : ''; })() : '—') + (unit ? '<small class="fuel-unit">' + esc(unit) + '</small>' : '') + '<small>' + (est.e1rm ? 'e1RM ≈ ' + est.e1rm + ' kg' : L.type === 'bodyweight' ? 'no load' : 'needs history') + '</small>' + (est.load ? '<span class="fuel-est-tag">Estimate</span>' : '') + '</div></div>';
     }).join('');
-    return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessButtons() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
+    return '<details class="fuel-estimate"' + (ui.estimateOpen ? ' open' : '') + ' data-estimate><summary><span><b>Suggested working loads</b><small>' + esc(block.type) + ' block · week ' + block.week + ' of 4 · readiness: ' + esc(app.readiness) + '</small></span><span class="fuel-badge">Estimate</span></summary><div class="fuel-sub">' + esc(block.guidance) + '</div>' + readinessBlock() + (rows || '<div class="fuel-ex-prev">Add an exercise to see a suggestion.</div>') + '<div class="fuel-foot">Suggestions come from your completed sets (Epley estimate, 1–10 reps, RPE as reps-in-reserve), smoothed across sessions. They are a starting point. Adjust by how the first set feels. <a href="science.html#loads">Method ↗</a></div></details>';
   }
   /* ---------- Personal records, top sets (see LiftlyResearch.strengthRecords) ----------
      Worked out from workout history each time; nothing extra is stored, so they follow history through
@@ -1338,16 +1407,18 @@
         guideBlock(e, rows) +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
         '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
-        '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Exercise notes" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div></article>';
+        '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">＋ Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Notes, saved with this workout" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div>' + lastNoteHtml(e) + '</article>';
     }).join('');
+    var going = st.sets || s.startedAt, extras = weekCard(w) + treadmillPanel() + vacationControl(); // sets come first once you have started
     host.innerHTML = '<div class="hl-wrap"><div class="hl-top"><div><div class="hl-eyebrow">Training session' + (w.source === 'build' ? ' · from your Build' : '') + '</div><h3 class="hl-title">' + esc(w.name) + '</h3></div><div class="hl-actions">' + viewSwitch('table') + '<select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">＋ New workout</button></div></div>' +
       '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
-      weekCard(w) + treadmillPanel() + vacationControl() +
+      (going ? '' : extras) +
       '<div class="hl-summary"><div class="hl-stat"><small>Workout time</small><strong class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</strong></div><div class="hl-stat"><small>Completed sets</small><strong data-stat="sets">' + st.sets + '</strong></div><div class="hl-stat"><small>Volume (working sets)</small><strong data-stat="volume">' + st.volume.toLocaleString() + ' kg</strong></div><div class="hl-stat"><small>Rest target</small><strong>' + logger.restSeconds + 's</strong></div></div>' +
       '<div class="hl-rest"><div><span class="hl-rest-label">' + (rest ? 'Rest timer running' : 'Rest timer') + '</span><strong class="hl-rest-countdown" aria-live="off">' + fmtTime(rest || (s.pausedRest ? s.pausedRest / 1000 : 0)) + '</strong></div><div class="hl-rest-controls"><button type="button" class="hl-btn" data-action="rest-add">+15s</button><button type="button" class="hl-btn" data-action="rest-toggle">' + (s.restUntil ? 'Pause' : 'Start') + '</button><button type="button" class="hl-btn" data-action="rest-skip">Skip</button></div></div>' +
       estimateCard(w) + (cards || '<div class="hl-empty">This workout has no exercises yet. Add one to get started.</div>') +
-      '<div class="hl-actions hl-bottom"><button type="button" class="hl-btn" data-action="add-exercise">＋ Add exercise</button>' + (st.sets || s.startedAt ? '<button type="button" class="hl-btn ghost" data-action="discard-session">Discard session</button>' : '') + '<button type="button" class="hl-btn primary" data-action="finish">Finish workout</button></div>' + historyHtml(5) + '</div>';
+      '<div class="hl-actions hl-bottom"><button type="button" class="hl-btn" data-action="add-exercise">＋ Add exercise</button>' + (st.sets || s.startedAt ? '<button type="button" class="hl-btn ghost" data-action="discard-session">Discard session</button>' : '') + '<button type="button" class="hl-btn primary" data-action="finish">Finish workout</button></div>' + (going ? extras : '') + historyHtml(5) + '</div>';
   }
+  function lastNoteHtml(e, cls) { var n = lastNote(e.name); return n ? '<p class="' + (cls || 'hl-lastnote') + '"><b>Your note, ' + esc(fmtDate(n.date)) + '</b> ' + esc(n.text) + '</p>' : ''; }
   function weekCard(w) {
     var ws = weekStatus(), block = R.blockInfo(app.goal, research.blockStart);
     var next = ws.next && ws.next.id !== w.id ? '<button type="button" class="hl-btn primary" data-action="open-workout" data-id="' + esc(ws.next.id) + '">Start next: ' + esc(ws.next.name) + ' →</button>' : (ws.next ? '<span class="hl-week-next">Up next: this workout' + (ws.next.day ? ' (' + esc(ws.next.day) + ')' : '') + '</span>' : (ws.planned ? '<span class="hl-week-next">All planned workouts done this week ✓</span>' : ''));
@@ -1361,8 +1432,8 @@
         var t = R.topSet(e.sets); if (!t) return '';
         var mine = prs.filter(function (p) { return p.key === R.exerciseKey(e.name); });
         return '<li><span>' + esc(e.name) + '</span><b class="hl-topset">TOP SET</b> ' + esc(topSetText(t)) + mine.map(function (p) { return ' <b class="hl-pr-badge" title="' + esc(prDetail(p)) + '">' + prLabel(p.types) + '</b>'; }).join('') + '</li>';
-      }).join('');
-      return lines ? '<details class="hl-hist-top"><summary>Top sets' + (prs.length ? ' · <b class="hl-pr-badge">' + prs.length + ' PR' + (prs.length === 1 ? '' : 's') + '</b>' : '') + '</summary><ul>' + lines + '</ul></details>' : '';
+      }).join('') + (h.exercises || []).map(function (e) { return e.note ? '<li class="hl-hist-note"><span>' + esc(e.name) + '</span> ' + esc(e.note) + '</li>' : ''; }).join('');
+      return lines ? '<details class="hl-hist-top"><summary>Top sets' + (prs.length ? ' · <b class="hl-pr-badge">' + prs.length + ' PR' + (prs.length === 1 ? '' : 's') + '</b>' : '') + ((h.exercises || []).some(function (e) { return e.note; }) ? ' · notes' : '') + '</summary><ul>' + lines + '</ul></details>' : '';
     };
     var row = function (h, i) {
       return '<div class="hl-history-item"><strong>' + esc(h.name) + '</strong><span>' + esc(fmtDate(R.dateKey(h.date))) + ' · ' + num(h.sets) + ' sets · ' + num(h.volume).toLocaleString() + ' kg · ' + fmtTime(num(h.duration)) + '</span>' + (limit ? '' : '<button type="button" class="workout-remove" data-action="delete-history" data-index="' + i + '" ' + keyAttr(h) + ' aria-label="Delete ' + esc(h.name) + ' from history">×</button>') + tops(h) + '</div>';
@@ -1382,7 +1453,7 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { var out = { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }, note = String(s.notes[e.id] || '').trim(); if (note) out.note = note; return out; }) });
     var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
     delete logger.sessions[w.id];
     clearFocus(w);
@@ -1468,20 +1539,17 @@
   function bar(label, val, goal, cls) { return '<div class="macroline ' + cls + '"><div class="macro-head"><span>' + label + '</span><span>' + Math.round(val) + ' / ' + goal + ' g</span></div><div class="track"><i style="--w:' + Math.min(100, Math.round(val / Math.max(1, goal) * 100)) + '%"></i></div></div>'; }
   function renderFuel() {
     var host = $('#view-fuel'); if (!host) return;
-    var meals = todayMeals(), tt = mealTotals(meals), t = targets(), remaining = t.calories - tt.kcal;
+    var day = foodDay(), past = !onToday(), meals = dayMeals(day), tt = mealTotals(meals), t = targets(), remaining = t.calories - tt.kcal;
+    var now = past ? todayMeals() : meals, nowTotals = past ? mealTotals(now) : tt;
     if (refreshProposals()) save();
     var l = learning(), tdState = dayState(today()), confirmed = tdState.state === 'complete';
-    var trend = R.weightTrend(R.datedWeights(app.weights));
-    var entries = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); }).map(function (x) {
-      var m = x.m;
-      return '<div class="meal-row' + (ui.food.editIndex === x.i ? ' editing' : '') + '"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F' + (m.source === 'ai' ? ' · AI estimate' : m.source === 'edited' ? ' · edited' : '') + '</small></span><b>' + Math.round(num(m.kcal)) + ' kcal <button type="button" class="meal-edit" data-action="edit-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Edit ' + esc(m.name) + '">Edit</button><button type="button" class="meal-remove" data-action="remove-meal" data-index="' + x.i + '" ' + keyAttr(m) + ' aria-label="Remove ' + esc(m.name) + '">×</button></b></div>';
-    }).join('');
+    var trend = weightTrend28();
     var editing = ui.food.editIndex != null;
-    host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Log a food and portion, check the macros, then save.</p></div><span class="date-switch">' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })) + '</span></div>' +
+    host.innerHTML = '<div class="page-title-row"><div><h3>Food & fuel</h3><p>Type what you ate, check the numbers, save.</p></div>' + dayNav(day) + '</div>' + (past ? '<p class="past-day" role="status"><span>You are looking at <b>' + esc(longDay(day)) + '</b>. Anything you add or change here is saved to that day.</span><button type="button" class="button small ghost" data-action="food-day" data-day="">Back to today</button></p>' : '') +
       '<div class="two-col"><div>' +
-      '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + Math.round(tt.kcal).toLocaleString() + ' eaten · ' + (remaining < 0 ? 'over target' : 'on track') + '</span></div><div class="liftly-food-remaining">' + Math.abs(Math.round(remaining)).toLocaleString() + '<small> kcal ' + (remaining < 0 ? 'over' : 'left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + bar('Fibre', tt.fib, Math.round(t.calories / 1000 * 14), 'fibre') + '<p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
-      smartLogPanel() + myRecipesPanel() +
-      '<div class="panel todays-log"><div class="panel-head"><h4>Today’s log</h4><span class="panel-meta">' + meals.length + ' entr' + (meals.length === 1 ? 'y' : 'ies') + '</span></div>' + todayLogHtml() + '</div>' +
+      '<div class="panel liftly-todays-intake"><div class="panel-head"><h4>' + (past ? 'Eaten' : remaining < 0 ? 'Calories over target' : 'Calories remaining') + '</h4><span class="intake-state">' + (past ? Math.abs(Math.round(remaining)).toLocaleString() + (remaining < 0 ? ' over' : ' under') + ' today’s target' : Math.round(tt.kcal).toLocaleString() + ' of ' + t.calories.toLocaleString() + ' eaten') + '</span></div><div class="liftly-food-remaining">' + (past ? Math.round(tt.kcal) : Math.abs(Math.round(remaining))).toLocaleString() + '<small> kcal' + (past ? '' : remaining < 0 ? ' over' : ' left') + '</small></div><div class="track" style="margin:9px 0 16px"><i style="--w:' + Math.min(100, Math.round(tt.kcal / t.calories * 100)) + '%"></i></div>' + '<div class="im-bars">' + bar('Protein', tt.p, t.protein, 'protein') + bar('Carbs', tt.c, t.carbs, 'carbs') + bar('Fat', tt.f, t.fat, 'fat') + bar('Fibre', tt.fib, Math.round(t.calories / 1000 * 14), 'fibre') + '</div><p class="target-source">' + (app.build && num(app.build.targetWeight) && t.valid ? '<b>Goal: ' + num(app.build.weight).toFixed(1) + ' → ' + num(app.build.targetWeight).toFixed(1) + ' kg</b> · ' : '') + esc(targetLabel(t)) + ' · ' + t.calories.toLocaleString() + ' kcal · ' + t.protein + 'P / ' + t.carbs + 'C / ' + t.fat + 'F' + (t.source === 'default' ? ' · <button type="button" class="hl-link" data-go="build">Set up Build ↗</button>' : '') + '</p></div>' +
+      smartLogPanel() +
+      '<div class="panel todays-log"><div class="panel-head"><h4>' + (past ? 'Log for ' + esc(fmtDateY(day)) : 'Today’s log') + '</h4><span class="panel-meta">' + meals.length + ' entr' + (meals.length === 1 ? 'y' : 'ies') + '</span></div>' + todayLogHtml(day) + (past ? dayMarkHtml(day) : '') + '</div>' +
       '<details class="panel manual-food" data-manual-food' + (editing || ui.manualOpen ? ' open' : '') + '><summary>' + (editing ? 'Editing an entry' : 'Add one food manually') + '<span>catalog · label values · photo</span></summary>' +
       '<form id="fix-custom-food" class="liftly-portion-form' + (editing ? ' is-editing' : '') + '" novalidate><div class="panel-head"><h4>' + (editing ? 'Edit entry' : 'Log a meal') + '</h4><span class="liftly-food-tag">' + (editing ? 'EDITING' : 'PORTION ESTIMATE') + '</span></div>' +
       '<label class="liftly-food-label">Food name<input name="name" list="liftly-food-name-options" placeholder="e.g. paneer, 150 g rice, 2 eggs" autocomplete="off" required></label><datalist id="liftly-food-name-options">' + foods.map(function (f) { return '<option value="' + esc(f.name) + '">'; }).join('') + '</datalist>' +
@@ -1490,11 +1558,11 @@
       '<details class="liftly-manual-macros" open><summary>Macros for this portion <span class="macro-hint">editable</span></summary><p id="fix-macro-source" class="liftly-food-match"></p><div class="liftly-manual-grid"><label>Calories<input name="kcal" type="number" min="0" step="any" placeholder="kcal"></label><label>Protein (g)<input name="p" type="number" min="0" step="any" placeholder="g"></label><label>Carbs (g)<input name="c" type="number" min="0" step="any" placeholder="g"></label><label>Fat (g)<input name="f" type="number" min="0" step="any" placeholder="g"></label><label>Fibre (g)<input name="fib" type="number" min="0" step="any" placeholder="g"></label></div><button type="button" class="hl-link" data-action="food-reset" hidden>Reset to catalog values</button></details>' +
       (HOSTED ? '<section class="liftly-ai-box claude-food" aria-label="Estimate with Claude"><div class="liftly-ai-head"><b>Not in the catalog?</b><span>Estimate with Claude</span></div><div class="claude-food-actions"><button class="button small ghost" type="button" data-action="claude-food">Estimate this food</button><label class="button small ghost photo-label">From a photo<input type="file" accept="image/*" data-food-photo hidden></label></div><p id="claude-food-status" aria-live="polite">' + (CLOUD ? 'Uses Claude AI.' : 'Uses Claude through your claude.ai account.') + ' Always check the values before adding.</p></section>'
         : '<section class="liftly-ai-box" aria-label="Optional on-device AI"><div class="liftly-ai-head"><b>On-device AI estimate</b><span>Free · private · no API</span></div><button class="button small ghost" id="liftly-ai-estimate" type="button">Estimate an unlisted food with AI</button><p id="liftly-ai-status" aria-live="polite">Needs HTTPS + WebGPU. The first use downloads several hundred MB, and later use can work offline. The catalog works without it.</p></section>') +
-      '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to today</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form></details>' +
+      '<div class="food-form-actions"><button class="button lime" id="confirm-food-meal" type="submit">Add to ' + esc(dayName(day)) + '</button>' + (editing ? '<button class="button ghost" type="button" data-action="food-cancel">Cancel edit</button>' : '') + '</div><p class="food-save-notice" aria-live="polite"></p></form></details>' + myRecipesPanel() +
       '</div><div>' +
       microPanel() + foodHistoryPanel() + '<section class="panel liftly-adaptive-fuel"><div class="liftly-research-head"><div><span class="liftly-research-kicker">ADAPTIVE FUEL · ESTIMATE</span><h4>Targets you approve</h4><p>Complete food days and dated weigh-ins can suggest a change. Liftly proposes it with the reason; nothing moves until you accept. One day never changes anything.</p></div><a href="science.html#nutrition">Method ↗</a></div>' +
-      '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>Complete food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : (trend * 7 > 0 ? '+' : '') + (trend * 7).toFixed(2) + ' kg/wk') + '</strong><span>Theil–Sen median slope</span></div></div>' +
-      proposalsHtml() + dayStatesHtml(meals, tt, tdState, confirmed) + '</section>' +
+      '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate · calibrating' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>Complete food days · ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : signed(trend, 2) + ' kg/wk') + '</strong><span>Last 28 days</span></div></div>' +
+      proposalsHtml() + dayStatesHtml(now, nowTotals, tdState, confirmed) + '</section>' +
       '<div class="panel"><div class="panel-head"><h4>Find a food</h4><span class="panel-meta">' + foods.length + ' foods · offline</span></div><div class="form-row"><input id="fix-food-search" type="search" placeholder="Search foods…" aria-label="Search foods" autocomplete="off" value="' + esc(ui.foodQuery) + '"></div><div id="fix-food-options" class="food-list">' + foodChoices(ui.foodQuery) + '</div>' +
       '<div class="panel-head" style="margin:18px 0 8px"><h4>Saved meal ideas</h4></div><div class="food-list"><button type="button" class="food-choice" data-action="preset" data-preset="bowl"><span>Breakfast bowl<small>Greek yogurt · oats · banana · 355 kcal</small></span><b>＋</b></button><button type="button" class="food-choice" data-action="preset" data-preset="chicken"><span>Chicken &amp; rice<small>Chicken breast · rice · 393 kcal</small></span><b>＋</b></button></div>' +
       '<p class="food-note">Values are typical estimates. Brands, recipes, cooking methods and portion weights vary, so use the label for packaged food. <a href="https://fdc.nal.usda.gov/" target="_blank" rel="noopener noreferrer">USDA FoodData Central ↗</a></p></div>' +
@@ -1503,6 +1571,42 @@
     else updateFoodEstimate();
   }
 
+  /* ---------- Log again: foods you log often, one tap ----------
+     The last 30 days, foods usual for this meal first. The copy keeps the portion and numbers you saved. */
+  function usualFoods(slot) {
+    var from = daysAgoKey(30), by = {};
+    app.meals.forEach(function (m) {
+      if (!m.date || m.date < from || m.source === 'quick' || !(num(m.kcal) > 0)) return;
+      var k = [String(m.name).toLowerCase(), m.amount, m.unit].join('|'), g = by[k] = by[k] || { n: 0, here: 0, m: m };
+      g.n++; if (m.slot === slot) g.here++; if (m.date >= g.m.date) g.m = m;
+    });
+    return Object.keys(by).map(function (k) { return by[k]; }).filter(function (g) { return g.n > 1; }).sort(function (a, b) { return b.here - a.here || b.n - a.n || String(a.m.name).localeCompare(b.m.name); }).slice(0, 5).map(function (g) { return g.m; });
+  }
+  function usualFoodsHtml() {
+    var list = usualFoods(ui.parse.slot); if (!list.length) return '';
+    return '<div class="log-again"><h5>Log again</h5><div class="log-again-row">' + list.map(function (m) { return '<button type="button" data-action="food-again" data-index="' + app.meals.indexOf(m) + '" ' + keyAttr(m) + '><span>' + esc(m.name) + '</span><small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + Math.round(num(m.kcal)) + ' kcal</small></button>'; }).join('') + '</div></div>';
+  }
+  function logAgain(el) {
+    var i = pressed(app.meals, el), m = app.meals[i]; if (!m) return;
+    var c = Object.assign({}, m, { id: uid('m'), date: foodDay(), slot: ui.parse.slot, at: new Date().toISOString() }); delete c.updatedAt;
+    app.meals.push(c); save(); renderFuel(); toast('Added ' + m.name + ' · ' + Math.round(num(m.kcal)) + ' kcal to ' + slotLabel(c.slot) + (onToday() ? '' : ', ' + dayName(foodDay())) + '.');
+  }
+
+  /* ---------- Earlier days ---------- */
+  function dayStep(k, n) { var d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() + n); return R.localDay(d); }
+  function longDay(k) { return new Date(k + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' }) + (k.slice(0, 4) !== today().slice(0, 4) ? ' ' + k.slice(0, 4) : ''); }
+  function openFoodDay(k) {
+    ui.foodDay = /^\d{4}-\d{2}-\d{2}$/.test(k || '') && k < today() ? k : null;
+    resetFoodForm(); renderFuel(); window.scrollTo(0, 0);
+  }
+  function dayNav(k) {
+    var label = k === today() ? 'Today' : k === daysAgoKey(1) ? 'Yesterday' : new Date(k + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+    return '<div class="day-nav" role="group" aria-label="Food day"><button type="button" data-action="food-day" data-step="-1" aria-label="Previous day">‹</button><label><span aria-hidden="true">' + esc(label) + '</span><input type="date" data-food-day value="' + k + '" max="' + today() + '" aria-label="Choose a day"></label><button type="button" data-action="food-day" data-step="1" aria-label="Next day"' + (k === today() ? ' disabled' : '') + '>›</button></div>';
+  }
+  function dayMarkHtml(k) {
+    var st = dayState(k), n = dayActual(k).count, done = st.state === 'complete';
+    return '<div class="day-mark"><p>' + (done ? '<b>Marked complete.</b> It counts toward your maintenance estimate.' : st.changed ? '<b>Changed since you marked it complete.</b> Mark it again if this is everything you ate.' : st.state === 'incomplete' ? '<b>Marked incomplete.</b> It is left out of your averages and maintenance estimate.' : 'Not marked. If this is everything you ate, mark the day complete so it counts toward your maintenance estimate.') + '</p>' + (done || !n ? '' : '<button type="button" class="button small ghost" data-action="day-state" data-day="' + k + '" data-state="complete">Mark complete</button>') + '</div>';
+  }
   function dayStatesHtml(meals, tt, tdState, confirmed) {
     var c = dayCounts(30), label = { complete: 'Complete', incomplete: 'Incomplete', unknown: 'Unknown' };
     var today7 = [];
@@ -1587,7 +1691,7 @@
     if (hint) hint.textContent = note;
     if (src) src.textContent = food && !ui.food.override && !editingSameFood ? 'Catalog values scale with the amount. Type over any value to correct it.' : 'Type over any value to correct it.';
     if (reset) reset.hidden = !(food && (ui.food.override || ai));
-    if (btn) btn.textContent = (ui.food.editIndex != null ? 'Save changes' : 'Add to today') + (name ? ' · ' + m.kcal + ' kcal' : '');
+    if (btn) btn.textContent = (ui.food.editIndex != null ? 'Save changes' : 'Add to ' + dayName(foodDay())) + (name ? ' · ' + m.kcal + ' kcal' : '');
   }
   /* ---------- Finding a record again ----------
      Sync can add, remove or reorder records while a list or an edit form is on screen, so buttons and edits name the
@@ -1616,7 +1720,7 @@
     followEdit();
     var old = ui.food.editRec, prevSource = old ? old.source : '';
     var source = form.dataset.aiEstimate === 'true' || (ui.food.base && ui.food.base.label === 'ai' && name === ui.food.originalName && !ui.food.override) ? 'ai' : food && (ui.food.override || prevSource === 'edited') ? 'edited' : food ? 'catalog' : (prevSource === 'ai' && !ui.food.override ? 'ai' : 'manual');
-    var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib == null ? undefined : m.fib, date: today(), slot: form.elements.slot ? form.elements.slot.value : currentSlot(), source: source, food: food ? food.name : undefined };
+    var entry = { name: name, amount: amount, unit: unit, kcal: m.kcal, p: m.p, c: m.c, f: m.f, fib: m.fib == null ? undefined : m.fib, date: foodDay(), slot: form.elements.slot ? form.elements.slot.value : currentSlot(), source: source, food: food ? food.name : undefined };
     var wasEdit = !!old;
     if (wasEdit) {
       entry.id = S.recId(old); entry.updatedAt = new Date().toISOString();
@@ -1627,13 +1731,13 @@
     }
     else { entry.id = uid('m'); app.meals.push(entry); }
     resetFoodForm(); save(); renderFuel();
-    var t = targets(), left = t.calories - mealTotals(todayMeals()).kcal;
-    var n = $('.food-save-notice'); if (n) n.textContent = (wasEdit ? 'Updated ' : 'Added ') + name + ' · ' + m.kcal + ' kcal · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' kcal left' : Math.round(-left).toLocaleString() + ' kcal over');
+    var t = targets(), left = t.calories - mealTotals(dayMeals(foodDay())).kcal;
+    var n = $('.food-save-notice'); if (n) n.textContent = (wasEdit ? 'Updated ' : 'Added ') + name + ' · ' + m.kcal + ' kcal · ' + (!onToday() ? 'saved to ' + dayName(foodDay()) : left >= 0 ? Math.round(left).toLocaleString() + ' kcal left' : Math.round(-left).toLocaleString() + ' kcal over');
   }
   function addPreset(kind) {
     var items = kind === 'bowl' ? [foods[0], foods[1], foods[4]] : [foods[3], foods[5]];
     var t = items.reduce(function (a, x) { a.kcal += x.kcal; a.p += x.p; a.c += x.c; a.f += x.f; return a; }, { kcal: 0, p: 0, c: 0, f: 0 });
-    app.meals.push({ id: uid('m'), name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: today(), source: 'preset' });
+    app.meals.push({ id: uid('m'), name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: foodDay(), source: 'preset' });
     save(); renderFuel(); toast('Added ' + (kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice') + ' · ' + t.kcal + ' kcal');
   }
 
@@ -1641,6 +1745,15 @@
   var MAJOR_MUSCLES = ['Chest', 'Back', 'Shoulders', 'Quads & legs', 'Hamstrings', 'Glutes & hips', 'Biceps', 'Triceps'];
   function daysAgoKey(n) { var d = new Date(); d.setDate(d.getDate() - n); return R.localDay(d); }
   function mondayKey(offsetWeeks) { var d = new Date(); d.setDate(d.getDate() - ((d.getDay() + 6) % 7) - 7 * (offsetWeeks || 0)); return R.localDay(d); }
+  // Every average on every screen is built from these days: food was logged, the day is over, and you did not mark it incomplete.
+  function averageDays(from, to) {
+    var by = {}; if (!(to < today())) to = daysAgoKey(1);
+    app.meals.forEach(function (m) { if (m.date && m.date >= from && m.date <= to) { var d = by[m.date] = by[m.date] || { key: m.date, kcal: 0, p: 0, list: [] }; d.kcal += num(m.kcal); d.p += num(m.p); d.list.push(m); } });
+    return Object.keys(by).sort().map(function (k) { return by[k]; }).filter(function (d) { return d.kcal > 0 && dayState(d.key).state !== 'incomplete'; });
+  }
+  function mean(list, key) { return list.length ? list.reduce(function (n, d) { return n + d[key]; }, 0) / list.length : null; }
+  // Bodyweight trend in kg a week: the 28-day figure from the bodyweight overview, so every screen shows the same number.
+  function weightTrend28() { var a = bwAnalysis(); return a.rate ? a.rate.kgWeek : null; }
   function dailyIntake() { var by = {}; app.meals.forEach(function (m) { if (m.date) by[m.date] = (by[m.date] || 0) + num(m.kcal); }); return by; }
   function workingSets(e) { return (e.sets || []).filter(function (s) { return s.done && !/warm/i.test(s.type || ''); }); }
   function weeklyMuscleSets() {
@@ -1695,15 +1808,17 @@
     var thisWeekPlanned = Object.keys(plannedDays).length;
     return { weeks: weeks, streak: streak, total: logger.history.length, thisWeek: weeks[11].filter(function (c) { return c.state === 'done'; }).length, plannedPerWeek: thisWeekPlanned };
   }
+  // points: one per day, oldest first. Averages each point with the days before it, inside `days` days.
   function rollingAverage(points, days) {
-    return points.map(function (p) {
-      var win = points.filter(function (q) { var dd = R.dayCount(p.date, q.date); return dd >= 0 && dd < days; });
-      return { date: p.date, kg: win.reduce(function (s, q) { return s + q.kg; }, 0) / win.length };
+    var from = 0, sum = 0, at = points.map(function (p) { return Math.round(Date.parse(p.date + 'T00:00:00Z') / 864e5); });
+    return points.map(function (p, i) {
+      sum += p.kg; while (at[i] - at[from] >= days) sum -= points[from++].kg;
+      return { date: p.date, kg: sum / (i - from + 1) };
     });
   }
   function weightCaloriesChart(range) {
     var start = daysAgoKey(range - 1), t = today(), span = Math.max(1, R.dayCount(t, start));
-    var weights = R.datedWeights(app.weights), inRange = weights.filter(function (w) { return w.date >= start; });
+    var a = bwAnalysis(), weights = a.days, inRange = weights.filter(function (w) { return w.date >= start; });
     var avg = rollingAverage(weights, 7).filter(function (w) { return w.date >= start; });
     var intake = dailyIntake(), kdays = Object.keys(intake).filter(function (k) { return k >= start && k <= t && intake[k] > 0; }).sort();
     var narrow = window.innerWidth < 650, tg = targets(), W = narrow ? 340 : 600, H = narrow ? 210 : 230, L = 38, Rr = 44, top = 14, bottom = 196;
@@ -1722,15 +1837,13 @@
       inRange.map(function (w) { return '<circle class="wc-dot" cx="' + x(w.date).toFixed(1) + '" cy="' + yw(w.kg).toFixed(1) + '" r="3"><title>' + fmtDate(w.date) + ': ' + w.kg.toFixed(1) + ' kg</title></circle>'; }).join('') +
       (avg.length > 1 ? '<polyline class="wc-line" points="' + avg.map(function (w) { return x(w.date).toFixed(1) + ',' + yw(w.kg).toFixed(1); }).join(' ') + '"></polyline>' : '') +
       '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(start)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">Today</text></svg>';
-    var avgKcal = kdays.length ? Math.round(kdays.reduce(function (s, k) { return s + intake[k]; }, 0) / kdays.length) : null;
+    var fed = averageDays(start, t), avgKcal = fed.length ? Math.round(mean(fed, 'kcal')) : null;
     var change = avg.length > 1 && avg[avg.length - 1].date !== avg[0].date ? avg[avg.length - 1].kg - avg[0].kg : null;
-    return { svg: svg, latestAvg: avg.length ? avg[avg.length - 1].kg : null, change: change, avgKcal: avgKcal, kcalDays: kdays.length, weighIns: inRange.length, empty: !inRange.length && !kdays.length };
+    return { svg: svg, latestAvg: a.avg7.kg, change: change, avgKcal: avgKcal, kcalDays: fed.length, weighIns: inRange.length, empty: !inRange.length && !kdays.length };
   }
   function energyBalance() {
     var t = targets(), l = learning(), b = app.build, prior = b && R.buildValid(b) ? R.buildTargets(b).prior : null;
-    var maint = l.ready ? l.value : prior, intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
-    var days = Object.keys(intake).filter(function (k) { return k >= from && k <= to && intake[k] > 0 && dayState(k).state !== 'incomplete'; });
-    var avg = days.length ? days.reduce(function (s, k) { return s + intake[k]; }, 0) / days.length : null;
+    var maint = l.ready ? l.value : prior, days = averageDays(daysAgoKey(14), daysAgoKey(1)), avg = mean(days, 'kcal');
     return { formula: prior, measured: l.ready ? l.value : null, learning: l, maint: maint, avgIntake: avg ? Math.round(avg) : null, loggedDays: days.length, kgWeek: avg && maint ? (avg - maint) * 7 / 7700 : null, target: t };
   }
   function miniLine(pts) {
@@ -1761,14 +1874,21 @@
       (rows || '<p class="empty">Finish workouts with weights (1–10 reps) to see your estimated 1RM, all-time bests and records.</p>') +
       '<p class="progress-note small">Estimated 1RM from each session’s top set (completed working sets of 1–10 reps, RPE 6+ or no RPE). A PR is a new best e1RM, or more weight than ever for that many reps.</p></section>';
   }
+  // Your own check-ins, last 14 days. A day without one is left empty, not filled in.
+  function readinessStrip() {
+    var by = {}, from = daysAgoKey(13), n = 0; app.readinessLog.forEach(function (r) { if (r.date >= from && r.date <= today()) by[r.date] = r.value; });
+    var cells = ''; for (var i = 13; i >= 0; i--) { var k = daysAgoKey(i), v = by[k]; if (v) n++; cells += '<i class="' + (v === 'Low energy' ? 'lo' : v === 'Feeling great' ? 'hi' : v ? 'mid' : '') + '" title="' + esc(fmtDate(k) + ': ' + (v || 'no check-in')) + '"></i>'; }
+    return '<div class="ready-strip"><h5>How you felt, last 14 days</h5>' + (n ? '<div class="rs-row" role="img" aria-label="' + n + ' check-ins in 14 days">' + cells + '</div><p class="progress-note small">Low bar: low energy. Middle: ready. High: feeling great. ' + n + ' of 14 days checked in.</p>' : '<p class="progress-note small">Pick how you feel on Today and it builds up here.</p>') + '</div>';
+  }
   /* ---------- Progress ---------- */
   function renderProgress() {
     var host = $('#view-progress'); if (!host) return;
-    var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), sets = weeklyMuscleSets();
+    var range = ui.range || 28, chart = weightCaloriesChart(range), eb = energyBalance(), grid = consistencyGrid(), week = weekStatus(), sets = weeklyMuscleSets();
     var weightRows = app.weights.map(function (w, i) { return { w: w, i: i, k: R.dateKey(w.date) }; }).sort(function (a, b) { return (b.k || '').localeCompare(a.k || ''); }).map(function (x) {
       return '<div class="meal-row"><span>' + num(x.w.kg).toFixed(1) + ' kg<small>' + (x.k ? esc(fmtDate(x.k)) + (x.w.at ? ' · ' + esc(x.w.at) : '') : 'Undated entry (from an older version), not used in trends') + '</small></span><b><button type="button" class="meal-remove" data-action="remove-weight" data-index="' + x.i + '" ' + keyAttr(x.w) + ' aria-label="Remove weigh-in ' + num(x.w.kg).toFixed(1) + ' kg">×</button></b></div>';
     }).join('');
-    var acts = app.activities.map(function (a, i) { return { a: a, i: i }; }).slice(-8).reverse().map(function (x) { return '<div class="meal-row"><span>' + activityLabel(x.a) + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" ' + keyAttr(x.a) + ' aria-label="Remove activity">×</button></b></div>'; }).join('');
+    var actRows = app.activities.map(function (a, i) { return { a: a, i: i }; }).sort(function (x, y) { return String(y.a.date || '').localeCompare(String(x.a.date || '')) || y.i - x.i; }).map(function (x) { return '<div class="meal-row"><span>' + activityLabel(x.a) + '<small>' + esc(fmtDate(x.a.date)) + '</small></span><b><button type="button" class="meal-remove" data-action="remove-activity" data-index="' + x.i + '" ' + keyAttr(x.a) + ' aria-label="Remove activity">×</button></b></div>'; });
+    var acts = actRows.slice(0, 8).join('') + (actRows.length > 8 ? '<details class="progress-more"><summary>All activity (' + actRows.length + ')</summary><div class="progress-list">' + actRows.slice(8).join('') + '</div></details>' : '');
     var muscleRows = MAJOR_MUSCLES.concat(Object.keys(sets).filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; })).map(function (g) {
       var n = sets[g] || 0, low = MAJOR_MUSCLES.indexOf(g) >= 0 && n < 6;
       return '<div class="muscle-row' + (low ? ' low' : '') + '"><span>' + esc(g) + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(n / 20 * 100)) + '%"></i></div><b>' + n + '</b></div>';
@@ -1787,8 +1907,8 @@
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">WORKING SETS PER MUSCLE · LAST 7 DAYS</span></div>' + (anySets ? '<div class="muscle-list">' + muscleRows + '</div>' : '<p class="empty">Finish a workout to see weekly sets per muscle group.</p>') + '<p class="progress-note small">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017 ↗</a>). Groups under 6 sets are flagged as low volume. That threshold is a Liftly default, not a rule.</p></section>' +
       strengthPanel() +
       '</div><div>' +
-      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">CONSISTENCY · 12 WEEKS</span></div><div class="fuel-glance"><div><strong>' + grid.thisWeek + (grid.plannedPerWeek ? '<i>/' + grid.plannedPerWeek + '</i>' : '') + '</strong><small>workouts this week</small></div><div><strong>' + grid.streak + '</strong><small>week streak</small></div><div><strong>' + grid.total + '</strong><small>workouts finished</small></div></div>' +
-      '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div></section>' +
+      '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">CONSISTENCY · 12 WEEKS</span></div><div class="fuel-glance"><div><strong>' + week.done + (week.planned ? '<i>/' + week.planned + '</i>' : '') + '</strong><small>workouts this week</small></div><div><strong>' + grid.streak + '</strong><small>week streak</small></div><div><strong>' + grid.total + '</strong><small>workouts finished</small></div></div>' +
+      '<div class="consistency" role="img" aria-label="Workouts over the last 12 weeks"><div class="cg-days">' + DAYS.map(function (d) { return '<span>' + d.slice(0, 1) + '</span>'; }).join('') + '</div>' + grid.weeks.map(function (wk) { return '<div class="cg-week">' + wk.map(function (c) { return '<i class="cg-' + c.state + '" title="' + esc(fmtDate(c.key)) + ': ' + (c.state === 'done' ? 'workout' : c.state === 'miss' ? 'planned, not logged' : c.state === 'future' ? 'upcoming' : 'rest') + '"></i>'; }).join('') + '</div>'; }).join('') + '</div><div class="wc-legend"><span class="cg-l done">workout</span><span class="cg-l miss">planned, not logged</span><span class="cg-l rest">rest</span></div>' + readinessStrip() + '</section>' +
       '<section class="panel">' + historyHtml().replace('<section class="hl-history">', '<section class="hl-history progress-history">') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">DAILY ACTIVITY</span><button class="text-link" type="button" data-go="today">Log on Today ↗</button></div>' + (acts || '<p class="empty">No steps or cardio logged yet.</p>') + '</section>' +
       '<section class="panel"><div class="dash-card-top"><span class="dash-kicker">YOUR DATA</span><span class="activity-count">' + esc(syncLabel()) + '</span></div>' + (sync.status === 'error' && sync.errorText ? '<p class="progress-note sync-err-note">' + esc(sync.errorText) + '</p>' : '') + '<p class="progress-note">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? 'Signed in as ' + esc(window.LiftlyCloud.email()) + '. Your data syncs to every device where you sign in, and only you can read it.' : 'Not signed in. Your data is saved on this device only.') : HOSTED ? 'Signed in with your claude.ai account. Your Liftly data syncs to every device where you open this page, and only you can read it.' : 'Saved in this browser only. To move it to the online Liftly, export a backup here and import it there.') + '</p><div class="data-actions">' + (CLOUD ? (window.LiftlyCloud && window.LiftlyCloud.signedIn() ? '<button type="button" class="button small ghost" data-action="sign-out">Sign out</button>' : '<button type="button" class="button small lime" data-action="sign-in">Sign in to sync</button>') + (window.LiftlyInstall && window.LiftlyInstall.available() ? '<button type="button" class="button small ghost" data-action="install-app">Install app</button>' : '') : '') + '<button type="button" class="button small ghost" data-action="make-safety">Save safety copy</button><button type="button" class="button small ghost" data-action="export-data">' + (IN_CLAUDE ? 'Copy backup' : 'Export backup (.json)') + '</button><label class="button small ghost">Import backup<input type="file" accept="application/json,.json" data-import hidden></label></div><p class="progress-note small" data-version></p><div class="safety-list" data-safety-list></div></section>' +
@@ -1848,11 +1968,11 @@
     return '<div class="micro-row' + (over ? ' over' : '') + '"><span>' + label + '</span><div class="track"><i style="--w:' + Math.min(100, Math.round(pct * 100)) + '%"></i></div><b>' + Math.round(v).toLocaleString() + '<small> / ' + (cap ? '≤ ' : '') + target.toLocaleString() + ' mg</small></b></div>';
   }
   function microPanel() {
-    var list = todayMeals(), m = microTotals(list), mt = microTargets();
-    return '<section class="panel micro-panel"><div class="dash-card-top"><span class="dash-kicker">SODIUM · POTASSIUM · ESTIMATE</span><span class="activity-count">today</span></div>' +
+    var day = foodDay(), list = dayMeals(day), m = microTotals(list), mt = microTargets();
+    return '<section class="panel micro-panel"><div class="dash-card-top"><span class="dash-kicker">SODIUM · POTASSIUM · ESTIMATE</span><span class="activity-count">' + esc(dayName(day)) + '</span></div>' +
       (list.length ? microBar('Sodium', m.na, mt.na, true) + microBar('Potassium', m.k, mt.k, false) +
         '<p class="progress-note">Sodium is an upper limit (about 2,300 mg a day); potassium is an adequate-intake target for ' + (app.build && app.build.sex ? 'your sex' : 'adults') + '. Estimated from typical values per food' + (m.guessed ? ', and rough for ' + m.guessed + ' unlisted ' + (m.guessed === 1 ? 'entry' : 'entries') : '') + '. Salt added at the table and cooking salt are mostly not counted, so real sodium is usually higher.</p>'
-        : '<p class="empty">Log food to see sodium and potassium for today.</p>') + '</section>';
+        : '<p class="empty">Log food to see sodium and potassium for this day.</p>') + '</section>';
   }
 
   /* ================= 30-day food history ================= */
@@ -1864,7 +1984,7 @@
       var k = daysAgoKey(i), list = by[k] || [], tot = mealTotals(list), mic = microTotals(list);
       days.push({ key: k, list: list, kcal: tot.kcal, p: tot.p, c: tot.c, f: tot.f, na: mic.na, kmg: mic.k, logged: list.length > 0, today: k === t, state: dayState(k).state, confirmed: dayState(k).state === 'complete' });
     }
-    var done = days.filter(function (d) { return d.logged && !d.today; });
+    var done = days.filter(function (d) { return d.logged && !d.today && d.kcal > 0 && d.state !== 'incomplete'; });
     var avg = function (key) { return done.length ? done.reduce(function (s, d) { return s + d[key]; }, 0) / done.length : null; };
     return { days: days, done: done, avgKcal: avg('kcal'), avgP: avg('p'), avgNa: avg('na'), avgK: avg('kmg'), proteinHit: done.filter(function (d) { return d.p >= tg.protein * 0.9; }).length, calHit: done.filter(function (d) { return Math.abs(d.kcal - tg.calories) <= tg.calories * 0.1; }).length, target: tg };
   }
@@ -1879,19 +1999,19 @@
     }).join('');
     var svg = '<svg class="fh-chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Calories per day, last 30 days"><line class="wc-target" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + y(tg.calories).toFixed(1) + '" y2="' + y(tg.calories).toFixed(1) + '"></line><text class="wc-axis" x="' + (W - Rr + 4) + '" y="' + (y(tg.calories) + 3).toFixed(1) + '">' + tg.calories + '</text>' + bars +
       '<text class="wc-axis" x="' + L + '" y="' + (H - 6) + '">' + esc(fmtDate(h.days[0].key)) + '</text><text class="wc-axis" text-anchor="end" x="' + (W - Rr) + '" y="' + (H - 6) + '">Today</text></svg>';
-    var shown = ui.historyAll ? h.days.slice().reverse() : h.days.slice().reverse().slice(0, 14);
+    var shown = ui.historyAll ? h.days.slice().reverse() : h.days.slice().reverse().slice(0, 8);
     var rows = shown.filter(function (d) { return d.logged && !d.today; }).map(function (d) {
       return '<details class="fh-day"><summary><span>' + esc(fmtDate(d.key)) + (d.today ? ' · today' : '') + (d.confirmed ? ' <i class="fh-ok" title="Complete day">✓</i>' : d.state === 'incomplete' ? ' <i class="fh-inc" title="Marked incomplete">◐</i>' : '') + '</span><b>' + Math.round(d.kcal).toLocaleString() + ' kcal</b><small>' + Math.round(d.p) + 'P · ' + Math.round(d.c) + 'C · ' + Math.round(d.f) + 'F · Na ' + Math.round(d.na).toLocaleString() + ' · K ' + Math.round(d.kmg).toLocaleString() + '</small></summary>' +
         d.list.map(function (m) { return '<div class="meal-row"><span>' + esc(m.name) + '<small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ' · ' : '') + round1(num(m.p)) + 'P · ' + round1(num(m.c)) + 'C · ' + round1(num(m.f)) + 'F</small></span><b>' + Math.round(num(m.kcal)) + ' kcal</b></div>'; }).join('') +
-        (d.today ? '' : '<button class="button small ghost" type="button" data-action="copy-day" data-day="' + d.key + '">Copy this day to today</button>') + '</details>';
+        '<div class="fh-actions"><button class="button small ghost" type="button" data-action="food-day" data-day="' + d.key + '">Open and edit</button><button class="button small ghost" type="button" data-action="copy-day" data-day="' + d.key + '">Copy to today</button></div>' + '</details>';
     }).join('');
     var tile = function (v, u, l) { return '<div><strong>' + v + (u ? '<i>' + u + '</i>' : '') + '</strong><small>' + l + '</small></div>'; };
     var n = h.done.length;
-    return '<section class="panel food-history"><div class="dash-card-top"><span class="dash-kicker">FOOD HISTORY · 30 DAYS</span><span class="activity-count">' + n + ' day' + (n === 1 ? '' : 's') + ' logged</span></div>' +
+    return '<section class="panel food-history"><div class="dash-card-top"><span class="dash-kicker">FOOD HISTORY · 30 DAYS</span><span class="activity-count">' + n + ' day' + (n === 1 ? '' : 's') + ' averaged</span></div>' +
       (n || h.days[29].logged ? '<div class="fuel-glance">' + tile(h.avgKcal ? Math.round(h.avgKcal).toLocaleString() : '—', 'kcal', 'average / logged day') + tile(h.avgP ? Math.round(h.avgP) : '—', 'g', 'average protein') + tile(n ? h.proteinHit + '/' + n : '—', '', 'days protein ≥ 90%') + '</div>' +
         '<div class="fuel-glance">' + tile(h.avgNa ? Math.round(h.avgNa).toLocaleString() : '—', 'mg', 'avg sodium (est.)') + tile(h.avgK ? Math.round(h.avgK).toLocaleString() : '—', 'mg', 'avg potassium (est.)') + tile(n ? h.calHit + '/' + n : '—', '', 'days within ±10% kcal') + '</div>' + svg +
         '<div class="wc-legend"><span class="l-bar">within ±10% of target</span><span class="fh-key over">over</span><span class="fh-key under">under</span></div><div class="fh-list">' + rows + '</div>' +
-        (h.days.filter(function (d) { return d.logged && !d.today; }).length > 14 || ui.historyAll ? '<button type="button" class="text-link" data-action="history-all">' + (ui.historyAll ? 'Show last 14 days' : 'Show all 30 days') + '</button>' : '')
+        (h.days.filter(function (d) { return d.logged && !d.today; }).length > 7 || ui.historyAll ? '<button type="button" class="text-link" data-action="history-all">' + (ui.historyAll ? 'Show last 7 days' : 'Show all 30 days') + '</button>' : '')
         : '<p class="empty">Nothing logged in the last 30 days. Your daily totals, averages and sodium/potassium will build up here.</p>') + '</section>';
   }
 
@@ -2060,7 +2180,7 @@
   function vacationControl() {
     if (vacationState().active) return '';
     var min = today(), def = R.localDay(new Date(Date.now() + 7 * 86400000));
-    return '<details class="vac-start"><summary>Going away? Vacation mode</summary><form data-form="vacation"><label>Back on<input type="date" name="until" min="' + min + '" value="' + def + '"></label><button class="button small ghost" type="submit">Start vacation mode</button></form><p class="progress-note">Pauses workouts and streak penalties and sets calories to maintenance. Ends by itself on the date you pick, and your training block is shifted by the days away.</p></details>';
+    return '<details class="vac-start"><summary>Going away? Vacation mode</summary><form data-form="vacation"><label>Back on<input type="date" name="until" min="' + min + '" value="' + def + '"></label><button class="button small ghost" type="submit">Start vacation mode</button></form><p class="progress-note">Pauses planned workouts, so missed days are not counted against you. Liftly will suggest maintenance calories; your target changes only if you accept. It ends by itself on the date you pick, and your training block moves by the days away.</p></details>';
   }
 
   /* ================= Morning brief ================= */
@@ -2075,19 +2195,22 @@
       lines.push({ k: 'YESTERDAY', text: Math.round(yt.kcal).toLocaleString() + ' kcal (' + (diff >= 0 ? '+' : '−') + Math.abs(diff).toLocaleString() + ' vs target) · protein ' + Math.round(yt.p) + ' g of ' + t.protein + ' g.' + (dayState(y).state === 'complete' ? '' : dayState(y).state === 'incomplete' ? ' You marked this day incomplete, so it is not counted for calibration.' : ' Not marked complete, so treat this as what was logged, not what you ate.') + (ym.na > 2300 ? ' Sodium was about ' + Math.round(ym.na).toLocaleString() + ' mg, over the 2,300 mg limit.' : '') });
     } else lines.push({ k: 'YESTERDAY', text: 'No food was logged yesterday. Logging full days sharpens your targets.' });
     lines.push({ k: 'TODAY', text: t.calories.toLocaleString() + ' kcal · ' + t.protein + ' g protein (your approved target)' + (pendingProposals().length ? '. A proposed change is waiting for your decision.' : '') + '.' });
-    var lw = latestWeight(), trend = R.weightTrend(R.datedWeights(app.weights).filter(function (x) { return x.date >= daysAgoKey(28); }));
-    if (lw) lines.push({ k: 'WEIGHT', text: num(lw.kg).toFixed(1) + ' kg' + (trend != null ? ' · 4-week trend ' + signed(trend * 7, 2) + ' kg/week' : '') + (lw.date && lw.date < daysAgoKey(6) ? ' · last weigh-in ' + fmtDate(lw.date) + ', weigh in today for a fresher trend' : '') + '.' });
+    var lw = latestWeight(), trend = weightTrend28();
+    if (lw) lines.push({ k: 'WEIGHT', text: num(lw.kg).toFixed(1) + ' kg' + (trend != null ? ' · 4-week trend ' + signed(trend, 2) + ' kg/week' : '') + (lw.date && lw.date < daysAgoKey(6) ? ' · last weigh-in ' + fmtDate(lw.date) + ', weigh in today for a fresher trend' : '') + '.' });
     var watch = vac.active ? null : insights().find(function (i) { return i.level === 'warn'; });
     if (watch) lines.push({ k: 'WATCH', text: watch.text });
     if (app.readiness && app.readiness !== 'Ready') lines.push({ k: 'READINESS', text: 'You marked “' + app.readiness + '”. Adjust load by feel; the logger already scales suggestions.' });
     return { title: now.getHours() < 12 ? 'MORNING BRIEF' : now.getHours() < 18 ? 'AFTERNOON BRIEF' : 'EVENING BRIEF', lines: lines };
   }
+  // The day's most useful sentence; open it for the rest. Training, food and weight are left out: they have their own cards.
   function briefCard() {
     if (app.briefDismissed === today()) return '';
-    var br = morningBrief();
-    return '<section class="panel brief-card"><div class="dash-card-top"><span class="dash-kicker">' + br.title + ' · ' + esc(new Date().toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }).toUpperCase()) + '</span><button class="text-link" type="button" data-action="brief-dismiss" aria-label="Hide today’s brief">Hide ×</button></div><div class="brief-lines">' +
-      br.lines.map(function (l) { return '<div><span>' + l.k + '</span><p>' + esc(l.text) + '</p></div>'; }).join('') + '</div>' +
-      (HOSTED ? '<button class="button small ghost" type="button" data-action="brief-coach">Ask Coach to expand this</button>' : '') + '</section>';
+    var br = morningBrief(), lines = br.lines.filter(function (l) { return ['TRAINING', 'TODAY', 'READINESS'].indexOf(l.k) < 0; });
+    if (!lines.length) return '';
+    var lead = lines.find(function (l) { return l.k === 'WATCH'; }) || lines[0], rest = lines.filter(function (l) { return l !== lead; });
+    return '<section class="panel brief-card"><details><summary><span class="dash-kicker">' + (lead.k === 'WATCH' ? 'Worth a look' : lead.k.charAt(0) + lead.k.slice(1).toLowerCase()) + '</span><p>' + esc(lead.text) + '</p></summary><div class="brief-lines">' +
+      rest.map(function (l) { return '<div><span>' + l.k + '</span><p>' + esc(l.text) + '</p></div>'; }).join('') + '</div><div class="brief-actions">' +
+      (HOSTED ? '<button class="button small ghost" type="button" data-action="brief-coach">Ask Coach about today</button>' : '') + '<button class="text-link" type="button" data-action="brief-dismiss">Hide for today</button></div></details></section>';
   }
 
   /* ================= First-run profile onboarding (website accounts) =================
@@ -2494,12 +2617,13 @@
         '<input type="text" class="sl-answer" data-sl-answer="' + qi + '" maxlength="200" placeholder="Or type your answer" value="' + esc(val) + '" aria-label="Answer: ' + esc(q.question) + '"></div>';
     }).join('');
     var t = parseTotals(P.items), unknown = P.items.filter(function (it) { return it.unknown && !(num(it.kcal) > 0); }).length;
+    var again = has || P.busy ? '' : usualFoodsHtml();
     return '<section class="panel smart-log" aria-labelledby="sl-title"><div class="panel-head"><h4 id="sl-title">Log food</h4><span class="panel-meta">Type it the way you’d say it</span></div>' +
       '<form data-form="smart-food" novalidate><label class="sr-only" for="sl-text">What did you eat?</label>' +
       '<textarea id="sl-text" name="text" rows="2" maxlength="600" placeholder="e.g. 2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"' + (P.busy ? ' disabled' : '') + '>' + esc(P.text) + '</textarea>' +
       '<div class="sl-row"><label class="sl-slot"><span>Meal</span><select name="slot" aria-label="Meal">' + SLOTS.map(function (s) { return '<option value="' + s[0] + '"' + (P.slot === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label>' +
       '<button class="button lime" type="submit"' + (P.busy ? ' disabled' : '') + '>' + (P.busy ? 'Estimating…' : has ? 'Estimate again' : 'Estimate') + '</button></div>' +
-      '<p class="sl-status">' + esc(P.status) + '</p></form>' +
+      '<p class="sl-status">' + esc(P.status) + '</p></form>' + again +
       (has ? '<div class="sl-review" aria-label="Check before saving">' +
         (P.note ? '<p class="sl-note ' + (P.source === 'offline' ? 'off' : '') + '">' + esc(P.note) + '</p>' : '') +
         (qs ? '<div class="sl-qs"><h5>A few details would make this more accurate</h5>' + qs + '<button type="button" class="button small ghost" data-action="sl-reestimate">Update estimate with my answers</button></div>' : '') +
@@ -2566,19 +2690,19 @@
       app.meals.push({
         id: uid('m'), name: String(it.name).trim(), amount: it.grams > 0 ? Math.round(it.grams) : 1, unit: it.grams > 0 ? 'g' : 'serving',
         kcal: Math.round(num(it.kcal)), p: round1(num(it.p)), c: round1(num(it.c)), f: round1(num(it.f)), fib: it.fib == null ? undefined : round1(num(it.fib)),
-        date: today(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : (it.edited || it.basis === 'edited') ? 'edited' : (it.basis === 'my-recipe' || it.basis === 'recipe' || it.basis === 'ingredient') ? 'recipe' : 'ai', at: stamp,
+        date: foodDay(), slot: P.slot, source: it.basis === 'catalog' ? 'catalog' : (it.edited || it.basis === 'edited') ? 'edited' : (it.basis === 'my-recipe' || it.basis === 'recipe' || it.basis === 'ingredient') ? 'recipe' : 'ai', at: stamp,
         est: { basis: it.basis, confidence: it.confidence, portion: it.portion, input: it.input, assumptions: it.assumptions, recipe: it.recipe || undefined, range: it.range || undefined, edited: it.edited || undefined, accepted: it.accepted && !it.recipe ? true : undefined, ingredients: it.ingredients.map(function (g) { return { name: g.name, grams: Math.round(g.grams) }; }) }
       });
     });
     var n = P.items.length, kc = Math.round(parseTotals(P.items).kcal), slot = slotLabel(P.slot);
     ui.parse = blankParse(); ui.parse.slot = P.slot;
     save(); renderFuel();
-    var left = targets().calories - mealTotals(todayMeals()).kcal;
-    toast('Saved ' + n + ' item' + (n === 1 ? '' : 's') + ' to ' + slot + ' · ' + kc.toLocaleString() + ' kcal · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' left' : Math.round(-left).toLocaleString() + ' over'));
+    var left = targets().calories - mealTotals(dayMeals(foodDay())).kcal;
+    toast('Saved ' + n + ' item' + (n === 1 ? '' : 's') + ' to ' + slot + (onToday() ? '' : ', ' + dayName(foodDay())) + ' · ' + kc.toLocaleString() + ' kcal' + (!onToday() ? '' : ' · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' left' : Math.round(-left).toLocaleString() + ' over')));
   }
-  function todayLogHtml() {
-    var rows = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === today(); });
-    if (!rows.length) return '<div class="empty">Nothing logged yet today. Type your first meal above.</div>';
+  function todayLogHtml(day) {
+    var rows = app.meals.map(function (m, i) { return { m: m, i: i }; }).filter(function (x) { return x.m.date === day; });
+    if (!rows.length) return '<div class="empty">' + (day === today() ? 'Nothing logged yet today. Type your first meal above.' : 'Nothing was logged on this day. Anything you add above is saved to it.') + '</div>';
     var groups = SLOTS.map(function (s) { return [s[0], s[1]]; }).concat([['', 'Earlier entries']]);
     return groups.map(function (g) {
       var list = rows.filter(function (x) { return (x.m.slot || '') === g[0] || (!g[0] && SLOTS.every(function (s) { return s[0] !== x.m.slot; })); });
@@ -2618,6 +2742,7 @@
   var sync = { status: HOSTED ? 'connecting' : 'local', db: null, base: '', ready: false, lastSent: {}, known: {}, maybe: {}, gen: 0, conflicts: 0, pulling: null, queue: Promise.resolve(), timer: 0, unsub: null };
   function syncLabel() {
     if (saveFailed && spareKept != null) return spareKept ? 'Storage full · kept in spare storage' : 'Storage full · not saved on this device';
+    if (CLOUD && window.LiftlyCloud && window.LiftlyCloud.waiting && window.LiftlyCloud.waiting()) return 'Offline · saved on this device, syncs when you’re back';
     return { local: 'Saved on this device', connecting: 'Connecting…', syncing: 'Syncing…', synced: 'Synced to your account', unavailable: CLOUD ? 'This device only · not signed in' : 'This device only · sign-in sync unavailable', error: 'Sync problem · saved on this device' }[sync.status] || '';
   }
   function syncProblem(err) {
@@ -2632,6 +2757,7 @@
   function accountHtml() {
     if (!CLOUD) return '';
     var lc = window.LiftlyCloud, inn = lc && lc.signedIn && lc.signedIn();
+    if (lc && lc.waiting && lc.waiting()) return ''; // signed in, waiting for a connection
     if (inn) return '<button type="button" class="acct-btn signed" data-action="account-menu" aria-haspopup="dialog" title="' + esc(lc.email()) + '"><span class="acct-dot" aria-hidden="true"></span><span class="acct-text">Account</span></button>';
     return '<button type="button" class="acct-btn" data-action="open-signin">Sign in</button><button type="button" class="acct-btn primary" data-action="open-signup">Create account</button>';
   }
@@ -2799,8 +2925,7 @@
           sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.maybe = {}; sync.needPull = false; sync.gen++; sync.ready = true; saveBase();
           if (!sameDocs(merged, local)) {
             applyRemote(merged);
-            var a = document.activeElement;
-            if (editingFood() || (a && a.matches && a.matches('input, textarea, select') && a.closest('.app-main'))) sync.pendingRender = true; else render();
+            renderWhenFree();
           }
           if (!sameDocs(merged, remote)) { pushNow(); if (first && !Object.keys(remote).length && hasMeaningfulData()) toast('Your Liftly data is now saved to your account.'); }
           else setSyncStatus('synced');
@@ -2816,7 +2941,19 @@
   // Send anything pending when the page is hidden or closed.
   document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden' && sync.timer) pushNow(); });
   window.addEventListener('pagehide', function () { if (sync.timer) pushNow(); });
-  document.addEventListener('focusout', function () { if (sync.pendingRender) setTimeout(function () { var a = document.activeElement; if (!editingFood() && !(a && a.matches && a.matches('input, textarea, select'))) { sync.pendingRender = false; render(); } }, 50); });
+  // Redraws nobody asked for (sync, another tab, midnight, the automatic backup) wait until you are free: not while you
+  // type, press a button, or have a form part-filled. The data itself is already saved and merged; only the drawing waits.
+  var pressing = false;
+  function busy() {
+    var a = document.activeElement, fields = 'input, textarea, select';
+    if (pressing || editingFood() || (a && a.matches && a.matches(fields) && a.closest('.app-main'))) return true;
+    return $$('.app-main .view.active form input, .app-main .view.active form textarea').some(function (f) { return !/^(hidden|checkbox|radio|file|button|submit)$/.test(f.type) && f.value !== f.defaultValue; });
+  }
+  function renderWhenFree() { if (busy()) sync.pendingRender = true; else { sync.pendingRender = false; render(); } }
+  function flushRender() { if (sync.pendingRender) setTimeout(function () { if (sync.pendingRender) renderWhenFree(); }, 50); }
+  document.addEventListener('pointerdown', function () { pressing = true; }, true);
+  ['pointerup', 'pointercancel'].forEach(function (n) { document.addEventListener(n, function () { pressing = false; flushRender(); }, true); });
+  document.addEventListener('focusout', flushRender);
 
   /* ---------- Backup export / import (moves data between the local app and the online one) ---------- */
   /* A backup is one JSON file with the data, counts of what is in it, and a checksum, so a damaged or half-written
@@ -2910,7 +3047,7 @@
       var before = dataCounts(app, logger, research);
       return makeSafetyCopy('automatic copy').then(function (c) {
         research.safetyCheck = { at: c.at, ok: JSON.stringify(before) === JSON.stringify(c.counts) }; save();
-        if (ui.view === 'progress') renderProgress();
+        if (ui.view === 'progress') renderWhenFree();
       });
     }).catch(function () { ui.safetyUnavailable = true; });
   }
@@ -2997,21 +3134,18 @@
     return window.claude.use('sample').then(function (s) { coach.sample = s || null; coach.checked = true; return coach.sample; }, function () { coach.checked = true; return null; });
   }
   function insights() {
-    var out = [], t = targets(), intake = dailyIntake(), from = daysAgoKey(14), to = daysAgoKey(1);
-    var days = app.meals.filter(function (m) { return m.date >= from && m.date <= to && dayState(m.date).state !== 'incomplete'; });
-    var byDay = {}; days.forEach(function (m) { byDay[m.date] = byDay[m.date] || { p: 0, kcal: 0 }; byDay[m.date].p += num(m.p); byDay[m.date].kcal += num(m.kcal); });
-    var dk = Object.keys(byDay);
+    var out = [], t = targets(), dk = averageDays(daysAgoKey(14), daysAgoKey(1));
     if (!app.build) out.push({ level: 'todo', text: 'Save a Build setup so targets and the split are personal.' });
     if (dk.length < 7) out.push({ level: 'todo', text: 'Food is logged on ' + dk.length + ' of the last 14 days. Full days make every estimate better.' });
     else {
-      var pAvg = dk.reduce(function (s, k) { return s + byDay[k].p; }, 0) / dk.length;
-      var hit = dk.filter(function (k) { return byDay[k].p >= t.protein * 0.9; }).length;
+      var pAvg = mean(dk, 'p');
+      var hit = dk.filter(function (d) { return d.p >= t.protein * 0.9; }).length;
       out.push({ level: pAvg < t.protein * 0.85 ? 'warn' : 'good', text: 'Protein averages ' + Math.round(pAvg) + ' g against a ' + t.protein + ' g target (within 10% on ' + hit + ' of ' + dk.length + ' logged days).' });
     }
-    var trend = R.weightTrend(R.datedWeights(app.weights).filter(function (w) { return w.date >= daysAgoKey(28); })), lw = latestWeight();
+    var trend = weightTrend28(), lw = latestWeight();
     if (trend != null && lw) {
-      var pct = trend * 7 / num(lw.kg) * 100, goal = app.build && app.build.goal;
-      var msg = 'Weight trend over 4 weeks: ' + signed(trend * 7, 2) + ' kg/week (' + signed(pct, 2) + '% of bodyweight).';
+      var pct = trend / num(lw.kg) * 100, goal = app.build && app.build.goal;
+      var msg = 'Weight trend over 4 weeks: ' + signed(trend, 2) + ' kg/week (' + signed(pct, 2) + '% of bodyweight).';
       var lvl = 'good';
       if (goal === 'lose' && pct > -0.1) { lvl = 'warn'; msg += ' That is flat for a fat-loss goal.'; }
       if (goal === 'lose' && pct < -1) { lvl = 'warn'; msg += ' That is faster than about 1%/week.'; }
@@ -3030,7 +3164,6 @@
     if (block.deload) out.push({ level: 'todo', text: 'This is a deload week: lighter loads and fewer sets, by design.' });
     var ws = weekStatus();
     if (ws.planned) out.push({ level: ws.done >= ws.planned ? 'good' : 'todo', text: ws.done + ' of ' + ws.planned + ' planned workouts done this week' + (ws.next ? '. Next up: ' + ws.next.name + (ws.next.day ? ' (' + ws.next.day + ')' : '') + '.' : '.') });
-    void intake; void to;
     return out;
   }
   function coachContext() {
@@ -3045,7 +3178,7 @@
       'Maintenance: formula ' + (eb.formula || 'n/a') + ' kcal; measured from log ' + (eb.measured || 'not yet (' + eb.learning.confirmedCount + '/14 Complete food days, ' + eb.learning.weighIns + '/14 weigh-in days)'),
       'Latest weight: ' + (lw ? num(lw.kg).toFixed(1) + ' kg' : 'none') + '. Weigh-ins last 28 days: ' + (w28.join(', ') || 'none'),
       'Food last 14 days (kcal/protein g; state = what the person confirmed, Unknown means not confirmed so do not assume it is complete): ' + (Object.keys(intake).sort().map(function (k) { return k + ' ' + Math.round(intake[k].kcal) + '/' + Math.round(intake[k].p) + ' ' + dayState(k).state; }).join(', ') || 'none logged'),
-      'Training block: ' + R.blockInfo(app.goal, research.blockStart).type + ' week ' + R.blockInfo(app.goal, research.blockStart).week + ' of 4. Readiness today: ' + app.readiness + '.',
+      'Training block: ' + R.blockInfo(app.goal, research.blockStart).type + ' week ' + R.blockInfo(app.goal, research.blockStart).week + ' of 4. Readiness: ' + app.readiness + (readinessDay() && readinessDay() !== today() ? ' (last set ' + readinessDay() + ', not updated today)' : '') + '.',
       'Split: ' + (logger.workouts.map(function (w) { return (w.day || 'any day') + ' ' + w.name + ' [' + w.exercises.map(function (e) { return e.name + ' ' + e.sets + 'x' + e.reps; }).join(', ') + ']'; }).join(' | ') || 'none'),
       'Working sets per muscle, last 7 days: ' + (JSON.stringify(weeklyMuscleSets()) || '{}'),
       'Top-set trends 12 weeks: ' + (topSetTrends().map(function (x) { return x.name + ' ' + x.first + '→' + x.last + ' kg (' + x.count + ' sessions)'; }).join('; ') || 'none'),
@@ -3315,7 +3448,12 @@
       }
       case 'edit-meal': resetFoodForm(); { var ei = pressed(app.meals, el); if (ei < 0) break; ui.food.editIndex = ei; ui.food.editRec = app.meals[ei]; } renderFuel(); var ff = foodForm(); if (ff) { ff.scrollIntoView({ block: 'center', behavior: 'smooth' }); ff.elements.amount.focus({ preventScroll: true }); } break;
       case 'food-cancel': resetFoodForm(); renderFuel(); break;
-      case 'remove-meal': { var mi = pressed(app.meals, el), meal = app.meals[mi]; if (!meal) break; app.meals.splice(mi, 1); if (ui.food.editIndex === mi) resetFoodForm(); else followEdit(); save(); renderFuel(); toast('Removed ' + meal.name + '.'); break; }
+      case 'remove-meal': { var mi = pressed(app.meals, el), meal = app.meals[mi]; if (!meal) break;
+        var removeMeal = function () { var at = recordIndex(app.meals, S.recId(meal), app.meals.indexOf(meal)); if (at < 0) return; app.meals.splice(at, 1); if (ui.food.editIndex === at) resetFoodForm(); else followEdit(); save(); renderFuel(); toast('Removed ' + meal.name + '.'); };
+        if (meal.date && meal.date < today()) askConfirm('Remove ' + meal.name + ' (' + Math.round(num(meal.kcal)) + ' kcal) from ' + fmtDateY(meal.date) + '? This changes your food history.', 'Remove').then(function (ok) { if (ok) removeMeal(); }); else removeMeal();
+        break; }
+      case 'food-day': openFoodDay(el.dataset.day != null ? el.dataset.day : dayStep(foodDay(), Number(el.dataset.step))); break;
+      case 'food-again': logAgain(el); break;
       case 'food-pick': { var fd = foods[Number(el.dataset.index)], fm = foodForm(); if (!fd || !fm) break; if (ui.food.editIndex != null) { resetFoodForm(); renderFuel(); fm = foodForm(); } ui.food.override = false; delete fm.dataset.aiEstimate; fm.elements.name.value = fd.name; fm.elements.amount.value = fd.defaultAmount || 100; fm.elements.unit.value = fd.defaultUnit || 'g'; updateFoodEstimate(); fm.scrollIntoView({ block: 'center', behavior: 'smooth' }); fm.elements.amount.focus({ preventScroll: true }); fm.elements.amount.select(); break; }
       case 'food-reset': { var fr = foodForm(); if (!fr) break; ui.food.override = false; delete fr.dataset.aiEstimate; updateFoodEstimate(); break; }
       case 'preset': addPreset(el.dataset.preset); break;
@@ -3403,7 +3541,8 @@
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
-    if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
+    if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; var ag = $('.log-again'); if (ag) ag.outerHTML = usualFoodsHtml(); var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
+    if (t.matches('[data-food-day]')) { if (t.value) openFoodDay(t.value); return; }
     if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
     if (t.matches('[data-load-opt]')) { var lfm = t.closest('[data-load-form]'), lsb = lfm && lfm.querySelector('[data-action="load-save"]'); if (lfm) lfm.querySelectorAll('.hl-opt').forEach(function (l) { l.classList.toggle('on', l.contains(t)); }); if (lsb) { lsb.disabled = false; lsb.textContent = 'Save'; } var le0 = lfm && lfm.querySelector('[data-load-err]'); if (le0) le0.textContent = ''; return; }
@@ -3487,7 +3626,8 @@
       app.vacation = { from: today(), until: until, id: uid('v') }; refreshProposals(); save(); render(); toast('Vacation mode on' + (until ? ' until ' + fmtDate(until) : '') + '.' + (pendingProposals(['vacation']).length ? ' A calorie change is proposed on Today for your approval.' : '')); return;
     }
     if (kind === 'weight') {
-      var kg = num(fd.get('weight')), date = String(fd.get('date') || today());
+      var kg = num(fd.get('weight')), date = String(fd.get('date') || today()), dateEl = form.elements.date;
+      if (dateEl && dateEl.value === dateEl.defaultValue) date = today(); // the pre-filled date means today, even if midnight has passed since
       if (!(kg >= 30 && kg <= 300)) { toast('Enter a weight between 30 and 300 kg.'); return; }
       if (date > today()) date = today();
       var firstToday = date === today() && !weighedToday();
@@ -3559,10 +3699,19 @@
   }, 1000);
   document.addEventListener('toggle', function (e) { if (e.target.matches && e.target.matches('[data-estimate]')) ui.estimateOpen = e.target.open; }, true);
 
+  // Left open past midnight: show the new day. Never while you are typing or part-way through a food entry.
+  function newDay() {
+    if (document.visibilityState === 'hidden') return;
+    if (ui.day !== today() || sync.pendingRender) renderWhenFree();
+  }
+  setInterval(newDay, 20000);
+  document.addEventListener('visibilitychange', newDay);
+  window.addEventListener('pageshow', newDay);
+
   // Another tab changed saved data: reload state, then re-render.
   window.addEventListener('storage', function (e) {
     if ([KEY.app, KEY.logger, KEY.research].indexOf(e.key) < 0 || !e.newValue) return;
-    try { var v = JSON.parse(e.newValue); if (e.key === KEY.app) app = Object.assign(app, v); else if (e.key === KEY.logger) logger = Object.assign(logger, v); else research = Object.assign(research, v); followEdit(); if (editingFood()) sync.pendingRender = true; else render(); } catch (_) {}
+    try { var v = JSON.parse(e.newValue); if (e.key === KEY.app) app = Object.assign(app, v); else if (e.key === KEY.logger) logger = Object.assign(logger, v); else research = Object.assign(research, v); followEdit(); renderWhenFree(); } catch (_) {}
   });
 
   /* ================= Start ================= */

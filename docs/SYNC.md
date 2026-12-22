@@ -20,6 +20,8 @@ Code: `liftly-sync.js` (merge rules), `liftly-cloud.js` (account reads and write
 | Same profile, target or setting field changed on both | The device that saves last wins that field. Targets are taken whole |
 | Recipes | Their own version-aware merge (`liftly-food.js`) |
 | First sign-in on a device that already has data | Lists, routines and food-day marks are combined; profile and targets come from the account. A safety copy is saved first |
+| Notes on an exercise, when a workout is finished on two devices | Both are kept, one per line; the same note is not repeated |
+| Signed in, but the sign-in expired while offline | Liftly stays open and saves on the device. It renews the sign-in and syncs when the connection is back (up to about a minute). The sign-in screen appears only if the server refuses the renewal |
 
 Limits: "later" uses each device's clock. The losing edit is not kept. Records saved before ids existed are not rewritten;
 one gets an id only when you edit it. A device still running an older Liftly can overwrite newer data until it is reloaded.
@@ -88,8 +90,8 @@ node verify/sets_unit_test.js            # includes 3,000 random three-device hi
 node verify/cloud_unit_test.js
 ```
 
-These also run in `verify-live.yml`. The browser test runs the real app on two simulated devices with a simulated account.
-It is run by hand, takes about 30 seconds, and needs Node and Playwright:
+All tests run on every pull request and before every publish (`.github/workflows/tests.yml`).
+The browser test runs the real app on two simulated devices with a simulated account. To run it by hand you need Node and Playwright:
 
 ```
 npm install --no-save playwright

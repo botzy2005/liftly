@@ -35,6 +35,13 @@ one('start times that differ, but a shared ticked set proves it', H('h-1', 12, {
 { const last = Date.parse('2026-12-31T23:58:00Z'), m = (last - T0) / 6e4, a = dn('p1', 50, m - 9), b = dn('p2', 50, m + 3), o = both(H('h-1', m, { a: [a, st('p2', 50)] }), H('h-2', m + 5, { a: [a, b] })), k = M([H('h-1', m, { a: [a, st('p2', 50)] })], [H('h-2', m + 5, { a: [a, b] })]);
   chk('finished either side of midnight on New Year’s Eve: one entry, in one month', o.sym && o.p.length === 1 && J(Object.keys(k)) === '["hist-2027-01"]', Object.keys(k)); }
 
+{ // exercise notes
+  const note = (h, t) => ({ ...h, exercises: h.exercises.map((e) => (t ? { ...e, note: t } : e)) }), A = (t) => note(H('h-1', 12, { a: [p1, p2] }), t), Z = (t) => note(H('h-2', 30, { a: [p1, p3] }), t), said = (x, y) => { const o = both(x, y); return [o.sym, o.p.length, o.p[0].exercises[0].note]; };
+  chk('a different note on each device: both kept, the same from either side', J(said(A('elbows in'), Z('felt easy'))) === J([true, 1, 'elbows in\nfelt easy']), said(A('elbows in'), Z('felt easy')));
+  chk('a note on one device only is kept', J(said(A(''), Z('felt easy'))) === J([true, 1, 'felt easy']) && J(said(A('felt easy'), Z(''))) === J([true, 1, 'felt easy']));
+  chk('the same note is not repeated, also when combined again', said(A('x'), Z('x'))[2] === 'x' && said(both(A('elbows in'), Z('felt easy')).p[0], Z('felt easy'))[2] === 'elbows in\nfelt easy');
+  chk('without notes no note is added', !('note' in both(A(''), Z('')).p[0].exercises[0])); }
+
 // never combined
 two('the same routine started separately on each device', H('h-1', 12, { a: [p1] }), H('h-2', 30, { a: [dn('p1', 50, 6)] }, { run: T0 + 5000 }));
 two('identical numbers a week apart', H('h-1', 12, { a: [p1] }), H('h-2', 10090, { a: [dn('p1', 50, 10085)] }, { run: T0 + 10080 * 6e4 }));

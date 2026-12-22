@@ -1,0 +1,52 @@
+# Runs Liftly's tests on every pull request, and before every publish (pages.yml calls this and stops if anything fails).
+# Everything here uses made-up data in a throwaway browser. No account, no Supabase project and no secrets are used.
+name: Tests
+
+on:
+  pull_request:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  calculations:
+    name: Calculations and sync rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax
+        run: for f in liftly-*.js service-worker.js build.js; do node --check "$f"; done
+      - name: The site builds
+        run: node build.js
+      - name: Tests that need no browser
+        run: |
+          failed=0
+          for t in $(grep -L playwright verify/*_test.js); do
+            echo "::group::$t"; node "$t" || { failed=1; echo "::error file=$t::failed"; }; echo "::endgroup::"
+          done
+          exit $failed
+
+  browser:
+    name: Browser (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: screens, run: node verify/screens_browser_test.js }
+          - { name: two devices, run: node verify/sync_browser_test.js }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-save --no-package-lock playwright@1.63.0
+      - run: npx playwright install --with-deps chromium
+      - run: ${{ matrix.run }}
