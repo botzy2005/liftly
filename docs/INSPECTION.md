@@ -11,7 +11,7 @@ Written 2026-12-14 during Phase 0/1. It says what was actually read, what was on
 |---|---|---|---|
 | `liftly-research.js` | ~510 | Fully inspected | All pure maths (targets, maintenance learning, weight trend, strength, treadmill, meal parsing, ingredient table). Changed in Phase 1 (new ingredient rows, `mealPrompt` moved here). |
 | `liftly-food.js` | ~420 | Fully inspected (new) | Written this phase: dish library, quantity parser, recipe versions, merge. 154 unit checks. |
-| `liftly-sync.js` | ~200 | New | Pure three-way merge rules for sync (records by id, workouts per set). Tests: `verify/sync_unit_test.js`, `verify/cloud_unit_test.js`, `verify/sync_browser_test.js` (two simulated devices; needs Playwright). How it works and how to test it: `docs/SYNC.md`. |
+| `liftly-sync.js` | ~230 | New | Pure three-way merge rules for sync (records by id, workout sets by id). Tests: `verify/sync_unit_test.js`, `verify/sets_unit_test.js`, `verify/cloud_unit_test.js`, `verify/sync_browser_test.js` (two simulated devices; needs Playwright). How it works and how to test it: `docs/SYNC.md`. |
 | `liftly-cloud.js` | ~325 | Fully inspected | Supabase shim for `window.claude.use('db'|'user'|'sample')`. Added `get()` in Phase 0. |
 | `supabase/functions/liftly-ai/index.ts` | ~150 | Fully inspected | Auth, daily cap, provider calls. Changed in Phase 1 (provider/model configuration, `meta`). Type-checked; not run against live providers. |
 | `supabase/migrations/*.sql`, `supabase-setup.sql` | small | Fully inspected | Tables, RLS, kind check, new provider/model columns (additive only). |

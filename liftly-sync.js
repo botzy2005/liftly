@@ -73,45 +73,98 @@
 
   /* ---------- Workout document ---------- */
   function byId(list) { var m = {}; arr(list).forEach(function (x) { if (x && x.id) m[x.id] = x; }); return m; }
-  function mergeById(L, R, B, both, pref) {
-    L = arr(L); R = arr(R); B = arr(B);
-    if (eq(L, B)) return R; if (eq(R, B)) return L;
-    var l = byId(L), r = byId(R), b = byId(B), ids = function (a) { return a.map(function (x) { return x && x.id; }); };
-    var first = eq(ids(L), ids(B)) || pref === 'r' ? R : L, seen = {}, out = [];
-    first.concat(first === R ? L : R).forEach(function (o) {
-      var id = o && o.id; if (!id) { if (first.indexOf(o) >= 0) out.push(o); return; }
-      if (seen[id]) return; seen[id] = 1;
-      var x = l[id], y = r[id], z = b[id];
-      if (x && y) out.push(eq(x, y) || eq(y, z) ? x : eq(x, z) ? y : both(x, y, z));
-      else if (x ? !eq(x, z) : !eq(y, z)) out.push(x || y);
+  // The order for merged ids (pref 'r': this device is joining an account, whose own items come first). If one side reordered, its order is used; otherwise the shared order stands. Items only one
+  // side has go right after the item they followed there; items added at the same place are put in id order, so both
+  // devices work out the same order.
+  function mergeOrder(L, R, B, keep, pref) {
+    var only = function (a, c) { return a.filter(function (k) { return c.indexOf(k) >= 0; }); }, moved = function (a) { return !eq(only(a, B), only(B, a)); };
+    var ml = moved(L), mr = moved(R), lead = (ml === mr ? pref === 'r' : mr) ? R : L, other = lead === R ? L : R;
+    var out = lead.filter(function (k) { return keep[k]; });
+    other.forEach(function (k, i) {
+      if (!keep[k] || out.indexOf(k) >= 0) return;
+      var at = pref === 'r' ? out.length : 0; for (var j = i - 1; j >= 0; j--) { var p = out.indexOf(other[j]); if (p >= 0) { at = p + 1; break; } }
+      while (at < out.length && other.indexOf(out[at]) < 0 && out[at] < k) at++;
+      out.splice(at, 0, k);
     });
     return out;
   }
+  // logged(id, side): training was logged under this item since the last sync, so a removal elsewhere must not hide it.
+  function mergeById(L, R, B, both, pref, logged) {
+    L = arr(L); R = arr(R); B = arr(B);
+    if (eq(L, R)) return L;
+    var l = byId(L), r = byId(R), b = byId(B), ids = function (m, a) { var s = {}; return a.map(function (x) { return x && x.id; }).filter(function (k) { if (!k || s[k]) return false; return s[k] = 1; }); }, keep = {};
+    keysOf(l, r).forEach(function (id) {
+      var x = l[id], y = r[id], z = b[id];
+      if (x && y) keep[id] = eq(x, y) ? x : both(x, y, z); // even if one side is unchanged: training logged under it may matter
+      else if ((x ? !eq(x, z) : !eq(y, z)) || (logged && logged(id, x ? 'l' : 'r'))) keep[id] = x || y;
+    });
+    return mergeOrder(ids(l, L), ids(r, R), ids(b, B), keep, pref).map(function (k) { return keep[k]; });
+  }
+
   function ticked(rows) { return arr(rows).filter(function (x) { return x && x.done; }).length; }
-  // A set is one record: weight, reps and effort never mix between devices. A ticked set beats an unticked one.
+
+  /* ---------- Sets ----------
+     Every set has an id. The sets a workout starts with are named by slot (p1, p2, …), so two devices that open the same
+     workout agree on them; a set you add gets an id of its own. Sets from before ids existed are named by position. */
+  function nameSets(rows) {
+    var used = {}; arr(rows).forEach(function (x) { if (x && x.id) used[x.id] = 1; });
+    arr(rows).forEach(function (x, i) { if (!x || typeof x !== 'object' || x.id) return; var id = 'p' + (i + 1); while (used[id]) id += 'x'; used[id] = 1; x.id = id; });
+    return rows;
+  }
+  // Copies with ids; should an id ever repeat inside one list, the repeat gets its own, so nothing is folded away.
+  function named(rows) {
+    var seen = {}; return nameSets(arr(rows).filter(function (x) { return x && typeof x === 'object'; }).map(function (x) { return Object.assign({}, x); }))
+      .map(function (x) { while (seen[x.id]) x.id += 'x'; seen[x.id] = 1; return x; });
+  }
+  function pending(x) { return !!(x && x.suggestion && x.suggestion.status === 'pending'); }
+  // A set without its open suggestion: that is worked out from another set, not something you entered.
+  function core(x) { if (!pending(x)) return x; var c = Object.assign({}, x); delete c.suggestion; return c; }
+  function same(a, c) { return eq(core(a), core(c)); }
+  // Work on this side that the other side had not seen when it removed the exercise or routine: a completed or added set.
+  function progressed(rows, base) { var b = byId(named(base)); return named(rows).some(function (x) { return x.done ? !same(x, b[x.id]) : !b[x.id] && !/^p\d+x*$/.test(x.id); }); }
+  // Weight, reps, RIR and the rest of a set always stay together. Changed on both: completed beats not completed, then
+  // the later change, then a fixed comparison, so the answer is the same on every device.
   function mergeSet(x, y, z) {
-    if (y === undefined || eq(x, y)) return x; if (x === undefined) return y;
-    if (eq(x, z)) return y; if (eq(y, z)) return x;
+    if (same(x, y)) return core(x);
+    if (same(x, z)) return y; if (same(y, z)) return x;
     if (!!x.done !== !!y.done) return x.done ? x : y;
-    return String(y.doneAt || '') > String(x.doneAt || '') ? y : x;
+    var tx = String(x.editedAt || x.doneAt || ''), ty = String(y.editedAt || y.doneAt || '');
+    return tx !== ty ? (tx > ty ? x : y) : js(x) > js(y) ? x : y;
   }
   function mergeRows(L, R, B) {
-    if (!Array.isArray(L)) return R; if (!Array.isArray(R)) return L;
-    if (eq(L, R) || eq(R, B)) return L; if (eq(L, B)) return R;
-    var nb = Array.isArray(B) ? B.length : 0;
-    if (L.length < nb || R.length < nb) return ticked(R) > ticked(L) ? R : L; // a set was removed: positions no longer line up
-    var out = []; for (var i = 0; i < Math.max(L.length, R.length); i++) out.push(mergeSet(L[i], R[i], B ? B[i] : undefined));
-    return out;
+    if (eq(L, R)) return L;
+    L = named(L); R = named(R); B = named(B);
+    var l = byId(L), r = byId(R), b = byId(B), keep = {}, ids = function (a) { return a.map(function (x) { return x.id; }); };
+    keysOf(l, r).forEach(function (id) {
+      var x = l[id], y = r[id], z = b[id], one = x || y;
+      if (x && y) keep[id] = mergeSet(x, y, z);
+      else if (!z || (one.done && !same(one, z))) keep[id] = one; // added there, or completed after the other device last saw it
+    });
+    if (!Object.keys(keep).length) B.concat(L, R).some(function (x) { var one = l[x.id] || r[x.id]; if (one) keep[x.id] = one; return !!one; }); // an exercise always has one set
+    var order = mergeOrder(ids(L), ids(R), ids(B), keep, 'l');
+    // An open suggestion points, by position, at the completed set it was worked out from. Keep it only while that set is
+    // still completed with the same values, and point it at that set's new position.
+    return order.map(function (id) {
+      var x = keep[id], open = null;
+      [[L, l[id]], [R, r[id]]].forEach(function (side) {
+        var y = side[1]; if (!pending(y) || !same(x, y)) return;
+        var from = side[0][y.suggestion.from], src = from && keep[from.id]; if (!src || !src.done || !same(src, from)) return;
+        var g = Object.assign({}, y.suggestion, { from: order.indexOf(from.id) }); if (!open || js(g) > js(open)) open = g;
+      });
+      return open ? Object.assign({}, core(x), { suggestion: open }) : core(x);
+    });
   }
-  function mergeSession(l, r, b) {
+  // has(exerciseId): the merged routine still contains that exercise.
+  function mergeSession(l, r, b, has) {
     if (eq(l, r) || eq(r, b)) return l; if (eq(l, b)) return r;
     if (!l || !r) { // finished or discarded on one side: the other survives only if training was logged there since
-      var kept = l || r; return b && eq(kept.sets, b.sets) && eq(kept.notes, b.notes) ? undefined : kept;
+      var kept = l || r, bs = obj(obj(b).sets), ks = obj(kept.sets);
+      return b && eq(kept.notes, b.notes) && !Object.keys(ks).some(function (e) { return progressed(ks[e], bs[e]); }) ? undefined : kept;
     }
     b = obj(b);
-    var each = function (fn) { return function (x, y, z) { x = obj(x); y = obj(y); z = obj(z); var o = {}; keysOf(x, y).forEach(function (k) { var v = fn(x[k], y[k], z[k]); if (v !== undefined) o[k] = v; }); return o; }; };
+    var each = function (fn) { return function (x, y, z) { x = obj(x); y = obj(y); z = obj(z); var o = {}; keysOf(x, y).forEach(function (k) { var v = fn(x[k], y[k], z[k], k); if (v !== undefined) o[k] = v; }); return o; }; };
     return mergeFields(l, r, b, 'l', {
-      sets: each(mergeRows),
+      sets: each(function (x, y, z, e) { return Array.isArray(x) && Array.isArray(y) ? mergeRows(x, y, z) : !z || has(e) ? x || y : undefined; }),
       notes: each(function (x, y, z) { return eq(x, y) || eq(y, z) ? x : eq(x, z) ? y : x || y; }),
       startedAt: function (x, y, z) { return eq(y, z) ? x : eq(x, z) ? y : x && y ? Math.min(x, y) : x || y; }
     });
@@ -119,24 +172,35 @@
   // joining: this device already had data when it first met this account, so there is no base.
   function mergeLogger(L, R, B, joining) {
     var l = obj(parse(L, {})), r = obj(parse(R, {})), b = obj(parse(B, {})), pref = joining ? 'r' : 'l';
-    var perKey = function (fn) { return function (x, y, z) { x = obj(x); y = obj(y); z = obj(z); var o = {}; keysOf(y, x).forEach(function (k) { var v = fn(x[k], y[k], z[k]); if (v !== undefined) o[k] = v; }); return o; }; };
+    var perKey = function (fn) { return function (x, y, z) { x = obj(x); y = obj(y); z = obj(z); var o = {}; keysOf(y, x).forEach(function (k) { var v = fn(x[k], y[k], z[k], k); if (v !== undefined) o[k] = v; }); return o; }; };
     var logged = function (id) { var s = obj(l.sessions)[id]; return !!s && Object.keys(obj(s.sets)).some(function (e) { return ticked(s.sets[e]) > 0; }); };
+    var rowsOf = function (d, wid, eid) { return obj(obj(obj(d.sessions)[wid]).sets)[eid]; };
+    var worked = function (wid, eid, side) { var d = side === 'l' ? l : r; return progressed(rowsOf(d, wid, eid), rowsOf(b, wid, eid)); };
+    var workedAny = function (wid, side) { return Object.keys(obj(obj(obj((side === 'l' ? l : r).sessions)[wid]).sets)).some(function (e) { return worked(wid, e, side); }); };
     var lw = arr(l.workouts);
     // Joining: keep the account's generated split rather than ending up with two, but never drop a routine you wrote or are mid-way through.
     if (joining && arr(r.workouts).length) lw = lw.filter(function (w) { return w && (w.source !== 'build' || logged(w.id)); });
     var out = mergeFields(l, r, b, pref, {
       workouts: function (x, y, z) {
         return mergeById(lw, y, z, function (p, q, o) {
-          return mergeFields(p, q, o, pref, { exercises: function (e, f, g) { return mergeById(e, f, g, function (s, t, u) { return mergeFields(s, t, u, pref); }, pref); } });
-        }, pref);
+          return mergeFields(p, q, o, pref, { exercises: function (e, f, g) { return mergeById(e, f, g, function (s, t, u) { return mergeFields(s, t, u, pref); }, pref, function (e, side) { return worked(p.id, e, side); }); } });
+        }, pref, workedAny);
       },
-      sessions: perKey(mergeSession),
       steps: perKey(function (x, y, z) { return pick(x, y, z, pref); }),
       loads: perKey(function (x, y, z) { return pick(x, y, z, pref); }),
       customExercises: function (x, y, z) {
         x = arr(x); y = arr(y); z = arr(z); var u = y.concat(x), s = {};
         return u.filter(function (n) { if (s[n]) return false; s[n] = 1; return z.indexOf(n) < 0 || (x.indexOf(n) >= 0 && y.indexOf(n) >= 0); });
       }
+    });
+    var routines = byId(out.workouts), sess = perKey(function (x, y, z, wid) { return mergeSession(x, y, z, function (e) { return !routines[wid] || !!byId(routines[wid].exercises)[e]; }); })(l.sessions, r.sessions, b.sessions);
+    if (l.sessions || r.sessions) out.sessions = sess;
+    // Each exercise also stores how many sets it has. When both devices changed that, make it match the merged sets.
+    var count = function (d, wid, eid) { var w = byId(d.workouts)[wid], e = w && byId(w.exercises)[eid], rows = rowsOf(d, wid, eid); return !e || !Array.isArray(rows) || e.sets === rows.length; };
+    out.workouts = arr(out.workouts).map(function (w) {
+      if (!w || !sess[w.id] || !Array.isArray(w.exercises)) return w;
+      var fix = false, ex = w.exercises.map(function (e) { var rows = e && obj(sess[w.id].sets)[e.id]; if (!Array.isArray(rows) || e.sets === rows.length || !count(l, w.id, e.id) || !count(r, w.id, e.id)) return e; fix = true; return Object.assign({}, e, { sets: rows.length }); });
+      return fix ? Object.assign({}, w, { exercises: ex }) : w;
     });
     if (joining && r.activeId) out.activeId = r.activeId;
     // A blank session for a routine that no longer exists is just left-over state.
@@ -165,5 +229,5 @@
     return out;
   }
 
-  window.LiftlySync = { recId: recId, fnv: fnv, isList: isList, mergeRecords: mergeRecords, mergeList: mergeList, mergeObject: mergeObject, mergeLogger: mergeLogger, mergeDocs: mergeDocs };
+  window.LiftlySync = { nameSets: nameSets, mergeRows: mergeRows, recId: recId, fnv: fnv, isList: isList, mergeRecords: mergeRecords, mergeList: mergeList, mergeObject: mergeObject, mergeLogger: mergeLogger, mergeDocs: mergeDocs };
 })();

@@ -582,8 +582,18 @@
           return b;
         });
       }
+      S.nameSets(s.sets[e.id]); // so sync can tell sets apart
     });
     return s;
+  }
+  // Marks a set you changed yourself, so sync can tell which change came later.
+  function touchSet(x) { x.editedAt = new Date().toISOString(); }
+  // Sync can add or remove sets after a row was drawn: point the control at its own set again, or report that it is gone.
+  function aimSet(el) {
+    var d = el.dataset; if (!d.sid) return true;
+    var s = logger.sessions[logger.activeId], rows = s && s.sets && s.sets[d.eid || d.stepFor] || [], i = rows.findIndex(function (x) { return x.id === d.sid; });
+    if (i >= 0) { if (Number(d.si) !== i) d.si = String(i); return true; }
+    toast('That set was changed on another device.'); setTimeout(renderTraining, 0); return false;
   }
   function sessionStats(w, s) {
     var sets = 0, volume = 0;
@@ -640,13 +650,13 @@
   function focusList(w, s) { var out = []; w.exercises.forEach(function (e, ei) { (s.sets[e.id] || []).forEach(function (x, si) { out.push({ e: e, ei: ei, si: si, x: x }); }); }); return out; }
   function focusAt(w, s) {
     var list = focusList(w, s); if (!list.length) return null;
-    var p = (viewPrefs().ptr || {})[w.id], k = p ? list.findIndex(function (o) { return o.e.id === p.eid && o.si === p.si; }) : -1;
+    var p = (viewPrefs().ptr || {})[w.id], k = p ? list.findIndex(function (o) { return o.e.id === p.eid && (p.sid ? o.x.id === p.sid : o.si === p.si); }) : -1;
     if (k < 0) { k = list.findIndex(function (o) { return !o.x.done; }); if (k < 0) k = list.length - 1; }
     return { list: list, k: k, cur: list[k] };
   }
-  function focusKey(o) { return o.e.id + '|' + o.si; }
+  function focusKey(o) { return o.e.id + '|' + o.x.id; }
   function setFocus(w, o) {
-    var v = viewPrefs(); v.ptr = v.ptr || {}; v.ptr[w.id] = { eid: o.e.id, si: o.si }; saveViewPrefs(v);
+    var v = viewPrefs(); v.ptr = v.ptr || {}; v.ptr[w.id] = { eid: o.e.id, si: o.si, sid: o.x && o.x.id }; saveViewPrefs(v);
     ui.focusStarted = null; ui.focusMore = false; ui.focusFx = 'move';
   }
   function clearFocus(w) { var v = viewPrefs(); if (v.ptr && w) { delete v.ptr[w.id]; saveViewPrefs(v); } ui.focusStarted = null; }
@@ -667,7 +677,7 @@
     if (!at) { host.innerHTML = '<div class="fx" data-focus><div class="fx-top">' + viewSwitch('focus') + '</div><div class="hl-empty">This workout has no sets yet. Switch to Table to add exercises.</div></div>'; return; }
     var o = at.cur, e = o.e, si = o.si, x = o.x, rows = s.sets[e.id] || [], state = focusStateOf(o);
     var recs = prRecords(), live = R.liveRecords(recs, e.name, rows), vs = exerciseVerdicts(e, rows, recs);
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + si + '"', nEx = w.exercises.length, last = at.k === at.list.length - 1;
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + si + '" data-sid="' + esc(x.id) + '"', nEx = w.exercises.length, last = at.k === at.list.length - 1;
     var block = R.blockInfo(app.goal, research.blockStart), plan = repPlanFor(e), rest = restLeft(s);
     var exDone = function (q) { var r = s.sets[q.id] || []; return r.length && r.every(function (y) { return y.done; }); };
     var setsLeft = at.list.filter(function (q) { return !q.x.done; }).length;
@@ -686,7 +696,7 @@
       var v = vs.by[i], kind = v ? v.kind : '', lab = /warm/i.test(y.type || '') ? 'W' : y.type === 'Drop' ? 'D' : String(i + 1);
       var mark = y.done ? (kind === 'stronger' ? '▲' : kind === 'under' ? '▼' : '✓') : '';
       var said = 'Set ' + (i + 1) + (lab === 'W' ? ', warm-up' : lab === 'D' ? ', drop set' : '') + (y.done ? ', done' + (v ? ', ' + VERDICT_LABEL[kind] : '') : ', not done');
-      return '<button type="button" class="fx-dot' + (y.done ? ' done' : '') + (kind ? ' v-' + kind : '') + (i === si ? ' cur' : '') + '" data-action="focus-go" data-eid="' + esc(e.id) + '" data-si="' + i + '" aria-label="' + said + '"' + (i === si ? ' aria-current="step"' : '') + '>' + lab + mark + '</button>';
+      return '<button type="button" class="fx-dot' + (y.done ? ' done' : '') + (kind ? ' v-' + kind : '') + (i === si ? ' cur' : '') + '" data-action="focus-go" data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(y.id) + '" aria-label="' + said + '"' + (i === si ? ' aria-current="step"' : '') + '>' + lab + mark + '</button>';
     }).join('') + '</div>' + restHtml + '</div>';
     var card, main;
     if (state === 'ready' || state === 'inset') {
@@ -860,13 +870,13 @@
   function fmtKg(v) { v = num(v); return v > 0 ? (Math.round(v * 100) / 100) + ' kg' : 'bodyweight'; }
   function rirPromptRow(e, x, i) {
     if (!x.done || !workingForNext(x) || rirOf(x) != null || x.rirSkipped) return '';
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(x.id) + '"';
     return '<tr class="hl-rir-row"><td colspan="9"><div class="hl-rir" role="group" aria-label="Reps left after set ' + (i + 1) + ' of ' + esc(e.name) + '"><span>Reps left?</span>' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<button type="button" class="hl-rir-btn" data-action="set-rir" data-rir="' + n + '" ' + a + ' aria-label="' + (n === 5 ? '5 or more' : n) + ' reps left">' + (n === 5 ? '5+' : n) + '</button>'; }).join('') + '<button type="button" class="hl-link hl-rir-skip" data-action="skip-rir" ' + a + '>Skip</button><small>Same as RPE: 2 left = RPE 8. Fill RPE instead and this is not asked.</small></div></td></tr>';
   }
   function suggestionRow(e, rows, j) {
     var y = rows[j], g = y && y.suggestion; if (!g || g.status !== 'pending' || y.done) return '';
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + j + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
-    var step = g.basis && g.basis.step ? '<label class="hl-step">step <select class="hl-select" data-step-for="' + esc(e.id) + '" data-si="' + j + '" aria-label="Weight step for ' + esc(e.name) + '">' + [1, 1.25, 2, 2.5, 5, 10].map(function (v) { return '<option value="' + v + '"' + (v === g.basis.step ? ' selected' : '') + '>' + v + ' kg</option>'; }).join('') + '</select></label>' : '';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + j + '" data-sid="' + esc(y.id) + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
+    var step = g.basis && g.basis.step ? '<label class="hl-step">step <select class="hl-select" data-step-for="' + esc(e.id) + '" data-si="' + j + '" data-sid="' + esc(y.id) + '" aria-label="Weight step for ' + esc(e.name) + '">' + [1, 1.25, 2, 2.5, 5, 10].map(function (v) { return '<option value="' + v + '"' + (v === g.basis.step ? ' selected' : '') + '>' + v + ' kg</option>'; }).join('') + '</select></label>' : '';
     return '<tr class="hl-sug-row"><td colspan="9"><div class="hl-sug" data-suggestion="' + esc(e.id) + '-' + j + '"><div><span class="dash-kicker">SET ' + (j + 1) + ' · SUGGESTED</span><b>' + (num(g.weight) > 0 ? fmtKg(g.weight) + ' × ' : '') + g.reps + ' reps' + (g.lowerBound ? ' (at least)' : '') + '</b><small>' + esc(g.reason) + '</small></div><div class="hl-sug-actions">' + (same ? '<button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>OK</button>' : '<button type="button" class="hl-btn primary" data-action="sug-accept" ' + a + '>Use it</button><button type="button" class="hl-btn" data-action="sug-dismiss" ' + a + '>Keep mine</button>') + step + '</div></div></td></tr>';
   }
 
@@ -1296,7 +1306,7 @@
   function targetHtml(e, x, i) { return acceptedHere(x) ? '<span class="hl-target adj" title="Adjusted from your last set: ' + esc(x.suggestion.reason) + '">' + x.suggestion.reps + '<i aria-hidden="true">↻</i><span class="sr-only"> reps target, adjusted from your last set</span></span>' : targetCell(setTarget(e, i, x.weight, x.type)); }
   function setRow(e, x, i, live, top, vs) {
     var prev = previousSet(e.name, i), isPr = !!(live && live[i]), isTop = !!(top && top.i === i), v = vs && vs.by[i];
-    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '"';
+    var a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(x.id) + '"';
     return '<tr class="' + (x.done ? 'hl-row-done' : '') + (isPr ? ' hl-row-pr' : '') + (isTop ? ' hl-row-top' : '') + (v ? ' hl-v-' + v.kind : '') + '"><td>' + (x.type === 'Warm-up' ? 'W' : i + 1) + (isTop ? '<span class="hl-topset" title="Strongest completed set of this exercise today, by estimated 1RM">TOP SET</span>' : '') + (v ? '<span class="sr-only"> ' + esc(VERDICT_LABEL[v.kind]) + '</span>' : '') + '</td><td class="hl-prev">' + (prev ? esc(prev.weight || '—') + ' × ' + esc(prev.reps || '—') : '—') + '</td>' +
       '<td class="hl-target-cell" data-target="' + esc(e.id) + '-' + i + '">' + targetHtml(e, x, i) + '</td>' +
       '<td><input class="hl-input" type="number" inputmode="decimal" min="0" step="0.5" aria-label="' + esc(e.name) + ' set ' + (i + 1) + ' weight in kg" data-set-field="weight" ' + a + ' value="' + esc(x.weight) + '" placeholder="kg"></td>' +
@@ -1370,7 +1380,7 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); delete c.id; delete c.editedAt; if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
     delete logger.sessions[w.id];
     clearFocus(w);
     save(); renderTraining();
@@ -3185,23 +3195,24 @@
     if (!el || el.disabled) return;
     var act = el.dataset.action, w = activeWorkout(), s = w ? session(w) : null, eid = el.dataset.eid;
     var exIdx = w && eid ? w.exercises.findIndex(function (x) { return x.id === eid; }) : -1;
+    if (!aimSet(el)) return;
     if (el.dataset.fx) ui.focusFx = act;   // Focus: move keyboard focus / announce after the shared action re-renders
-    if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si) }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
+    if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si), sid: el.dataset.sid }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
     if (act === 'toggle-set' || act === 'set-rir' || act === 'skip-rir') { ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; }
     switch (act) {
       case 'view-mode': { var vp = viewPrefs(); vp.mode = el.dataset.mode === 'focus' ? 'focus' : 'table'; saveViewPrefs(vp); ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; renderTraining(); var vt = $('#view-training'); if (vt && vt.scrollIntoView) try { vt.scrollIntoView({ block: 'start' }); } catch (_) {} break; }
-      case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si) }); renderTraining(); } break;
+      case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si), x: s.sets[eid][Number(el.dataset.si)] }); renderTraining(); } break;
       case 'focus-prev': case 'focus-next': if (w) { var fa = focusAt(w, s); if (fa) { var nk = fa.k + (act === 'focus-next' ? 1 : -1); if (fa.list[nk]) setFocus(w, fa.list[nk]); } renderTraining(); } break;
-      case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = nr.findIndex(function (y) { return !y.done; }); setFocus(w, { e: ne, si: ni < 0 ? 0 : ni }); } renderTraining(); } break;
-      case 'focus-start': if (w && exIdx >= 0) { ui.focusStarted = eid + '|' + Number(el.dataset.si); ui.focusStartAt = Date.now(); if (!s.startedAt) { s.startedAt = Date.now(); save(); } ui.focusFx = 'start'; renderTraining(); } break;
+      case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = Math.max(0, nr.findIndex(function (y) { return !y.done; })); setFocus(w, { e: ne, si: ni, x: nr[ni] }); } renderTraining(); } break;
+      case 'focus-start': if (w && exIdx >= 0) { ui.focusStarted = eid + '|' + el.dataset.sid; ui.focusStartAt = Date.now(); if (!s.startedAt) { s.startedAt = Date.now(); save(); } ui.focusFx = 'start'; renderTraining(); } break;
       case 'focus-pick': {
-        ui.focusPick = { key: eid + '|' + Number(el.dataset.si), v: Number(el.dataset.rir) };
+        ui.focusPick = { key: eid + '|' + el.dataset.sid, v: Number(el.dataset.rir) };
         $$('[data-action="focus-pick"]').forEach(function (b) { b.setAttribute('aria-checked', String(b === el)); });
         var sb = $('.fx-bar [data-action="set-rir"]'); if (sb) { sb.dataset.rir = el.dataset.rir; sb.disabled = false; sb.textContent = 'Submit set'; }
         break;
       }
       case 'focus-step': {
-        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-si="' + el.dataset.si + '"]'); if (!fin || exIdx < 0) break;
+        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-sid="' + el.dataset.sid + '"]'); if (!fin || exIdx < 0) break;
         var fcur = num(fin.value), fd = Number(el.dataset.dir);
         var fnv = el.dataset.field === 'weight' ? Math.max(0, Math.round((fcur + fd * stepFor(w.exercises[exIdx])) * 100) / 100) : Math.max(0, Math.round(fcur) + fd);
         fin.value = fnv ? String(fnv) : (el.dataset.field === 'weight' ? '' : '0');
@@ -3223,7 +3234,7 @@
       }
       case 'toggle-set': {
         var x = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!x) break;
-        x.done = !x.done;
+        x.done = !x.done; touchSet(x);
         var tex = w.exercises[exIdx], si = Number(el.dataset.si), rowsT = s.sets[eid];
         if (x.done) {
           if (!s.startedAt) s.startedAt = Date.now();
@@ -3242,24 +3253,24 @@
       case 'set-rir': {
         var xr = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!xr || exIdx < 0) break;
         var rv = Math.max(0, Math.min(5, Number(el.dataset.rir)));
-        xr.rir = rv; delete xr.rirSkipped;
+        xr.rir = rv; delete xr.rirSkipped; touchSet(xr);
         if (xr.rpe === '' || xr.rpe == null) { xr.rpe = String(10 - rv); xr.rpeFromRir = true; }
         suggestNext(w.exercises[exIdx], s.sets[eid], Number(el.dataset.si));
         save(); renderTraining(); break;
       }
-      case 'skip-rir': { var xk = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (xk) { xk.rirSkipped = true; save(); renderTraining(); } break; }
+      case 'skip-rir': { var xk = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (xk) { xk.rirSkipped = true; touchSet(xk); save(); renderTraining(); } break; }
       case 'sug-accept': {
         var ya = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!ya || !ya.suggestion) break;
         if (num(ya.suggestion.weight) > 0) ya.weight = String(ya.suggestion.weight);
-        ya.reps = String(ya.suggestion.reps); ya.suggestion.status = 'accepted'; ya.suggestion.decidedAt = new Date().toISOString();
+        ya.reps = String(ya.suggestion.reps); ya.suggestion.status = 'accepted'; ya.suggestion.decidedAt = new Date().toISOString(); touchSet(ya);
         save(); renderTraining(); break;
       }
       case 'sug-dismiss': {
         var yd = s && s.sets[eid] && s.sets[eid][Number(el.dataset.si)]; if (!yd || !yd.suggestion) break;
-        yd.suggestion.status = 'dismissed'; yd.suggestion.decidedAt = new Date().toISOString();
+        yd.suggestion.status = 'dismissed'; yd.suggestion.decidedAt = new Date().toISOString(); touchSet(yd);
         save(); renderTraining(); break;
       }
-      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
+      case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false, id: uid('s') }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
       case 'remove-set': if (exIdx >= 0) { var rs = s.sets[eid]; if (rs.length <= 1) { toast('An exercise needs at least one set. Remove the exercise instead.'); break; } rs.splice(Number(el.dataset.si), 1); w.exercises[exIdx].sets = rs.length; save(); renderTraining(); } break;
       case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var i2 = w.exercises.findIndex(function (x) { return x.id === eid; }); if (i2 < 0) return; w.exercises.splice(i2, 1); delete s.sets[eid]; delete s.notes[eid]; save(); renderTraining(); }; if (logged) askConfirm('Remove ' + ex.name + ' and its logged sets from this session?', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
       case 'move-ex': { var to = exIdx + Number(el.dataset.dir); if (exIdx >= 0 && to >= 0 && to < w.exercises.length) { var tmp = w.exercises[exIdx]; w.exercises[exIdx] = w.exercises[to]; w.exercises[to] = tmp; save(); renderTraining(); } break; }
@@ -3353,9 +3364,10 @@
     if (t.id === 'sl-text') { ui.parse.text = t.value; return; }
     if (t.matches('[data-sl-answer]')) { var q = ui.parse.questions[Number(t.dataset.slAnswer)]; if (q) ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = t.value; return; }
     if (t.matches('[data-set-field]')) {
+      if (!aimSet(t)) return;
       var w = activeWorkout(), s = session(w), x = s && s.sets[t.dataset.eid] && s.sets[t.dataset.eid][Number(t.dataset.si)];
       if (!x) return;
-      x[t.dataset.setField] = t.value;
+      x[t.dataset.setField] = t.value; touchSet(x);
       if (!s.startedAt && t.value !== '') s.startedAt = Date.now();
       if (t.dataset.setField === 'weight') {
         var we = w.exercises.find(function (q) { return q.id === t.dataset.eid; });
@@ -3396,10 +3408,11 @@
     if (t.matches('[data-action-change="focus-jump"]')) {
       var wj = activeWorkout(), jv = String(t.value);
       if (jv.indexOf('w:') === 0) { logger.activeId = jv.slice(2); save(); }
-      else if (wj) { var ej = wj.exercises.find(function (q) { return q.id === jv.slice(2); }), rj = ej ? session(wj).sets[ej.id] || [] : [], ij = rj.findIndex(function (y) { return !y.done; }); if (ej) setFocus(wj, { e: ej, si: ij < 0 ? 0 : ij }); }
+      else if (wj) { var ej = wj.exercises.find(function (q) { return q.id === jv.slice(2); }), rj = ej ? session(wj).sets[ej.id] || [] : [], ij = Math.max(0, rj.findIndex(function (y) { return !y.done; })); if (ej) setFocus(wj, { e: ej, si: ij, x: rj[ij] }); }
       renderTraining(); return;
     }
-    if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; save(); renderTraining(); return; }
+    if (t.matches('[data-set-field], [data-step-for]') && !aimSet(t)) return;
+    if (t.matches('[data-set-field="type"]')) { var w = activeWorkout(), x = session(w).sets[t.dataset.eid][Number(t.dataset.si)]; x.type = t.value; touchSet(x); save(); renderTraining(); return; }
     if (t.matches('[data-step-for]')) {
       var wsx = activeWorkout(), ssx = wsx && session(wsx), exs = wsx && wsx.exercises.find(function (q) { return q.id === t.dataset.stepFor; });
       if (!exs) return;

@@ -64,6 +64,9 @@ const data = ({ meals = [], workouts = [], foodDays = {} } = {}) => ({
 const cloudMeals = (c) => Object.keys(c.rows).filter((k) => /^meals/.test(k)).flatMap((k) => JSON.parse(c.rows[k].json)).map((m) => m.name + ' ' + m.kcal).sort();
 const pair = async (b, u, seed, view, opt = {}) => { const c = cloud(), A = await device(b, u, c, { local: data(seed), ...opt }); await A.go(view); await A.settled(); const B = await device(b, u, c, opt); await B.go(view); return [c, A, B]; };
 const ticked = (l) => (((l.sessions || {}).w1 || { sets: {} }).sets['w1-e0'] || []).filter((x) => x.done).length;
+const sets = (l, eid) => (((l.sessions || {}).w1 || { sets: {} }).sets[eid] || []);
+const field = (d, eid, si, f, v) => d.pg.fill(`[data-set-field="${f}"][data-eid="${eid}"][data-si="${si}"]`, String(v));
+const tickSet = async (d, eid, si) => { await d.pg.click(`[data-action="toggle-set"][data-eid="${eid}"][data-si="${si}"]`); await sleep(150); };
 const PUSH = [routine('w1', 'Push', ['Bench Press']), routine('w2', 'Pull', ['Row'])];
 
 const S = {
@@ -84,6 +87,31 @@ const S = {
     await A.pg.click('[data-action="toggle-set"] >> nth=0'); await sleep(200); await A.pg.click('[data-action="toggle-set"] >> nth=1'); await A.settled();
     await B.pg.selectOption('[data-action-change="select-workout"]', 'w2'); await B.settled(); await A.wake(); await A.pg.evaluate(() => __liftlyTest.sync.onSnap && window.__rt.forEach((f) => f())); await sleep(900);
     eq(t + 'sets ticked on the phone survive a workout switch on a stale laptop', [ticked(JSON.parse(c.rows.logger.json)), ticked((await A.st()).l)], [2, 2]);
+  },
+  async 'extra-sets'(b, u, t) { // both devices add and complete their own set, offline from each other
+    const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press', 'Row', 'Dips'])] }, 'training'), all = (l) => sets(l, 'w1-e0').map((x) => x.weight + (x.done ? '*' : '')).join(' ');
+    const extra = async (d, kg, reps) => { await d.pg.click('[data-action="add-set"][data-eid="w1-e0"]'); await sleep(150); await field(d, 'w1-e0', 3, 'weight', kg); await field(d, 'w1-e0', 3, 'reps', reps); await tickSet(d, 'w1-e0', 3); await d.pg.click('[data-action="set-rir"][data-eid="w1-e0"][data-si="3"][data-rir="' + (reps % 4) + '"]'); await sleep(150); };
+    A.online = false; await extra(A, 61, 9); await B.pg.click('[data-action="move-ex"][data-eid="w1-e2"][data-dir="-1"]'); await extra(B, 63, 7); await B.settled(); c.loseKey = 'logger'; await A.wake(); await until(() => !A.online); await A.wake(); await A.settled(); await sleep(500);
+    const a = (await A.st()).l, bb = (await B.st()).l, k = JSON.parse(c.rows.logger.json), done = (l) => sets(l, 'w1-e0').filter((x) => x.done).map((x) => [x.weight, x.reps, x.rir].join('/'));
+    eq(t + 'both extra sets are kept once, with weight, reps and reps left', [done(a), done(bb), done(k)], Array(3).fill(['61/9/1', '63/7/3'])); eq(t + 'five sets everywhere', [a, bb, k].map((l) => sets(l, 'w1-e0').length), [5, 5, 5]);
+    eq(t + 'the new exercise order is kept', [a, bb, k].map((l) => l.workouts[0].exercises.map((e) => e.name).join()), Array(3).fill('Bench Press,Dips,Row'));
+    await A.pg.click('[data-action="finish"]'); await A.settled(); await until(async () => (await B.st()).l.history.length === 1); const h = (await B.st()).l.history[0], ex = h.exercises[0];
+    eq(t + 'finishing saves both, in the usual history format', [h.sets, ex.sets.filter((x) => x.done).map((x) => x.weight), ex.sets.some((x) => x.id || x.editedAt)], [2, ['61', '63'], false]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
+  },
+  async 'removed-while-training'(b, u, t) {
+    const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press', 'Row'])] }, 'training');
+    A.online = false; await field(A, 'w1-e0', 2, 'weight', 77); await tickSet(A, 'w1-e0', 2); await field(A, 'w1-e1', 0, 'weight', 44); await tickSet(A, 'w1-e1', 0);
+    await B.pg.click('[data-action="remove-set"][data-eid="w1-e0"][data-si="2"]'); await sleep(150); await B.pg.click('[data-action="remove-set"][data-eid="w1-e0"][data-si="1"]'); await sleep(150); await B.pg.click('[data-action="remove-ex"][data-eid="w1-e1"]'); await B.settled(); await A.wake(); await A.settled(); await sleep(500);
+    const v = (l) => ['w1-e0', 'w1-e1'].map((e) => sets(l, e).filter((x) => x.done).map((x) => x.weight).join()).join('|') + ' sets ' + sets(l, 'w1-e0').length;
+    eq(t + 'completed sets survive the set and the exercise being removed elsewhere', [v((await A.st()).l), v((await B.st()).l), v(JSON.parse(c.rows.logger.json))], Array(3).fill('77|44 sets 2'));
+  },
+  async 'sets-shift-while-typing'(b, u, t) {
+    const [, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press'])] }, 'training'), kg = '[data-set-field="weight"][data-eid="w1-e0"][data-si="2"]';
+    await A.pg.click(kg); await A.pg.keyboard.press('Control+A'); await A.pg.keyboard.type('8'); await A.settled(); await B.pg.click('[data-action="remove-set"][data-eid="w1-e0"][data-si="0"]'); await B.settled(); await until(async () => sets((await A.st()).l, 'w1-e0').length === 2); await A.pg.keyboard.type('5'); await sleep(300);
+    eq(t + 'what you type goes to the set you are typing in', sets((await A.st()).l, 'w1-e0').map((x) => x.weight), ['50', '85']);
+    await A.pg.evaluate(() => document.activeElement.blur()); await sleep(300); await A.settled(); await sleep(400);
+    await A.pg.evaluate(() => { const x = document.createElement('button'); x.dataset.action = 'toggle-set'; x.dataset.eid = 'w1-e0'; x.dataset.si = '1'; x.dataset.sid = 'gone'; document.querySelector('#view-training').appendChild(x); x.click(); }); await sleep(200);
+    eq(t + 'a button for a set that is gone changes nothing', ticked((await A.st()).l), 0);
   },
   async 'slow-read'(b, u, t) { // 2
     const [c, A] = await pair(b, u, {}, 'today', { live: false }); await A.add('m1', 1); await A.settled();
@@ -149,6 +177,6 @@ const S = {
 };
 (async () => {
   const s = await serve(), b = await chromium.launch(), todo = Object.keys(S).filter((k) => !only || only.includes(k));
-  await Promise.all([0, 1, 2, 3].map(async () => { while (todo.length) { const k = todo.shift(); try { await S[k](b, s.url, k + ': '); } catch (e) { fail++; console.log('FAIL ' + k + ': ' + String(e).slice(0, 300)); } } }));
+  await Promise.all([0, 1, 2, 3, 4].map(async () => { while (todo.length) { const k = todo.shift(); try { await S[k](b, s.url, k + ': '); } catch (e) { fail++; console.log('FAIL ' + k + ': ' + String(e).slice(0, 300)); } } }));
   await b.close(); s.close(); console.log(pass + ' passed, ' + fail + ' failed'); process.exit(fail ? 1 : 0);
 })();

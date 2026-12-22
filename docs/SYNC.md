@@ -15,10 +15,8 @@ Code: `liftly-sync.js` (merge rules), `liftly-cloud.js` (account reads and write
 | Food entry edited on both | One entry: the later edit, whole. Fields are never mixed |
 | Entry edited on one, deleted on the other | Kept, with the edit |
 | Entry deleted on both, or deleted on one and untouched on the other | Deleted |
-| Different sets ticked | Both kept |
-| Same set changed on both | A ticked set beats an unticked one. Both ticked: the later tick, whole |
-| A set removed on one while sets changed on the other | The copy with more ticked sets is used for that exercise |
-| Session finished or discarded on one, more logged on the other | The history entry is kept, and so is the open session |
+| Sets and exercises in an open workout | See [Workout sets](#workout-sets) |
+| Session finished or discarded on one, more logged on the other | The history entry is kept. The newly completed sets stay in the open session; the finished ones do not come back |
 | Same profile, target or setting field changed on both | The device that saves last wins that field. Targets are taken whole |
 | Recipes | Their own version-aware merge (`liftly-food.js`) |
 | First sign-in on a device that already has data | Lists, routines and food-day marks are combined; profile and targets come from the account. A safety copy is saved first |
@@ -26,14 +24,47 @@ Code: `liftly-sync.js` (merge rules), `liftly-cloud.js` (account reads and write
 Limits: "later" uses each device's clock. The losing edit is not kept. Records saved before ids existed are not rewritten;
 one gets an id only when you edit it. A device still running an older Liftly can overwrite newer data until it is reloaded.
 
+## Workout sets
+
+Every set in an open workout has an id. The sets a workout starts with are named by slot (`p1`, `p2`, …), so two devices
+that open the same workout agree on them. A set you add gets an id of its own. Sets are matched by id, never by position.
+Sets already open when Liftly is updated are named by their position at that moment.
+
+Each set is handled as follows, comparing this device, the account and the last version both agreed on:
+
+| Situation | Result |
+|---|---|
+| Added on one device, or different sets added on both | All kept |
+| Changed on one device only | That change |
+| Removed on one, untouched on the other (completed or not) | Removed |
+| Removed on one, completed or corrected-while-completed on the other since they last synced | Kept |
+| Removed on one, only retyped (not completed) on the other | Removed |
+| Every set removed between the two devices | The first one is kept: an exercise always has a set |
+| Same set changed on both, completed on only one | The completed one |
+| Same set changed on both otherwise | The later change (`editedAt`). At the same instant, a fixed comparison of the contents |
+
+- **Values stay together.** Weight, reps, RIR, RPE, type, target and tick are always taken from one device as a whole.
+- **Same answer everywhere.** Whichever device merges, the result is the same. A retried save adds nothing.
+- **Set order.** Existing order is kept. Sets added on both devices at the same place are put in the order they were added.
+- **Exercise order.** If one device moved exercises, its order is used, and exercises added on the other go after the one they followed. If both moved them, the device that saves last wins.
+- **Removed exercises and routines.** Kept if the other device completed or added a set there since they last synced.
+- **Suggestions.** An open next-set suggestion follows the set it was based on. It is dropped if that set is gone, no longer completed, or ended up with other values. How suggestions are calculated is unchanged.
+- **On screen.** Buttons and inputs name their set (`data-sid`), so a sync while you train cannot redirect a tap or typing to another set.
+- **History.** Set ids and `editedAt` exist only in the open workout. Finished workouts are saved in the same format as before, and existing history is not touched.
+
+Trade-offs: if both devices complete the *same* planned set with different numbers, that is one set edited twice, so only the
+later numbers are kept. Pressing Finish for the same workout on two devices while they are out of sync saves two history
+entries; delete the extra one.
+
 ## Automated tests (never touch the real Supabase)
 
 ```
 node verify/sync_unit_test.js
+node verify/sets_unit_test.js            # includes 3,000 random three-device histories; SEED=123 replays one
 node verify/cloud_unit_test.js
 ```
 
-Both also run in `verify-live.yml`. The browser test runs the real app on two simulated devices with a simulated account.
+These also run in `verify-live.yml`. The browser test runs the real app on two simulated devices with a simulated account.
 It is run by hand, takes about 30 seconds, and needs Node and Playwright:
 
 ```
@@ -54,4 +85,5 @@ Use a separate test account, not your own. Reload Liftly on both devices first, 
 2. **Offline:** put the phone in airplane mode, log one food there and another on the laptop. Turn airplane mode off. Both devices show both foods, once each.
 3. **Same entry:** with the phone offline, edit one food on the phone, then edit the same food on the laptop. Reconnect. One entry remains, with the laptop's (later) values.
 4. **Workout:** tick two sets on the phone, then switch workout on the laptop. The ticks are still there on both.
-5. **Edit during sync:** open a food for editing on the phone and delete a different food on the laptop. Save on the phone. Only the food you opened changes.
+5. **Extra sets:** with the phone offline, add and tick a set on the phone, then add and tick one in the same exercise on the laptop. Reconnect. Both sets are there, each with its own numbers.
+6. **Edit during sync:** open a food for editing on the phone and delete a different food on the laptop. Save on the phone. Only the food you opened changes.
