@@ -6,6 +6,7 @@
      rewritten: they are recognised by their exact content, and get an id only when you edit them yourself. That id is
      derived from the old content, so two devices editing the same old record arrive at the same id.
      Changed on one side: that side wins. Edited on both: the later edit wins. Deleted on one, edited on the other: kept.
+     One workout finished on two devices becomes one entry with every completed set.
    Workout document (routines, sets in progress)
      Merged per routine, per exercise and per set, so ticking a set on one device survives a change on another. */
 (function () {
@@ -49,7 +50,7 @@
         return;
       }
       var x = l.ids[k], y = r.ids[k], z = b.ids[k];
-      if (x && y) out.push(eq(x, z) ? y : eq(y, z) ? x : later(x, y));
+      if (x && y) { if (eq(x, y) || eq(x, z)) out.push(y); else if (eq(y, z)) out.push(x); else if (traceable(x) && traceable(y)) out.push(x, y); /* combined by foldDocs */ else out.push(later(x, y)); }
       else if (x ? !eq(x, z) : !eq(y, z)) out.push(x || y); // new, or edited here and deleted there
     });
     return out;
@@ -163,11 +164,14 @@
     }
     b = obj(b);
     var each = function (fn) { return function (x, y, z) { x = obj(x); y = obj(y); z = obj(z); var o = {}; keysOf(x, y).forEach(function (k) { var v = fn(x[k], y[k], z[k], k); if (v !== undefined) o[k] = v; }); return o; }; };
-    return mergeFields(l, r, b, 'l', {
+    var out = mergeFields(l, r, b, 'l', {
       sets: each(function (x, y, z, e) { return Array.isArray(x) && Array.isArray(y) ? mergeRows(x, y, z) : !z || has(e) ? x || y : undefined; }),
       notes: each(function (x, y, z) { return eq(x, y) || eq(y, z) ? x : eq(x, z) ? y : x || y; }),
       startedAt: function (x, y, z) { return eq(y, z) ? x : eq(x, z) ? y : x && y ? Math.min(x, y) : x || y; }
     });
+    // Finished on one side, sets completed since on the other: those still belong to the workout that was started then.
+    if (!out.startedAt && Object.keys(obj(out.sets)).some(function (e) { return ticked(out.sets[e]) > 0; })) out.startedAt = l.startedAt || r.startedAt || null;
+    return out;
   }
   // joining: this device already had data when it first met this account, so there is no base.
   function mergeLogger(L, R, B, joining) {
@@ -208,8 +212,94 @@
     return js(out);
   }
 
+  /* ---------- The same workout finished on two devices ----------
+     A finished workout remembers when it was started (`run`) and keeps the ids of its exercises and sets. Two entries of
+     one routine are the same workout if they were started at the same instant (that time is synced while the workout is
+     open) or share a set ticked at the same instant. Name, date or similar numbers are never taken as proof, and entries
+     saved without `run` are never touched. */
+  var APART = 12 * 36e5;
+  function when(s) { return String(s.doneAt || s.editedAt || ''); }
+  function sameNum(a, b) { return String(a) === String(b) || Number(a) === Number(b); }
+  function given(v) { return v != null && v !== ''; }
+  function traceable(h) {
+    return !!h && typeof h.run === 'number' && !!h.id && !!h.workoutId && Array.isArray(h.exercises) && h.exercises.every(function (e) {
+      var seen = {}; return e && e.id && Array.isArray(e.sets) && e.sets.every(function (s) { if (!s || !s.id || seen[s.id]) return false; return seen[s.id] = 1; });
+    });
+  }
+  function proofs(h) {
+    var out = h.run ? [h.workoutId + '|' + h.run] : [];
+    h.exercises.forEach(function (e) { e.sets.forEach(function (s) { if (s.done && s.doneAt) out.push([h.workoutId, e.id, s.id, s.doneAt].join('|')); }); });
+    return out;
+  }
+  function doneIn(h) { return h.exercises.reduce(function (n, e) { return n + ticked(e.sets); }, 0); }
+  // One set in both entries. null: completed twice with different numbers or far apart, which could be two real efforts.
+  function finishedSet(x, y) {
+    if (!!x.done !== !!y.done) return x.done ? x : y;
+    var a = when(x), b = when(y), ex = String(x.editedAt || ''), ey = String(y.editedAt || '');
+    if (x.done && a !== b) {
+      var differ = !sameNum(x.weight, y.weight) || !sameNum(x.reps, y.reps) || x.type !== y.type || ['rir', 'rpe'].some(function (k) { return given(x[k]) && given(y[k]) && !sameNum(x[k], y[k]); });
+      if (differ || Math.abs(Date.parse(a) - Date.parse(b)) > APART) return null;
+      return given(x.rir) !== given(y.rir) ? (given(x.rir) ? x : y) : a < b ? x : y;
+    }
+    return ex !== ey ? (ex > ey ? x : y) : js(x) > js(y) ? x : y;
+  }
+  // Both entries as one, holding every completed set of either; null if that could lose or misplace one.
+  // stats(exercises) is the app's own count of sets and volume.
+  function combineFinished(x, y, stats) {
+    var nx = doneIn(x), ny = doneIn(y), lead = nx !== ny ? (nx > ny ? x : y) : x.id !== y.id ? (x.id < y.id ? x : y) : js(x) > js(y) ? x : y, other = lead === x ? y : x;
+    var le = byId(lead.exercises), oe = byId(other.exercises), ids = function (a) { return a.map(function (o) { return o.id; }); }, ok = true, keep = {}, last = '';
+    // A set only one entry has must belong to the same training day as the other entry.
+    var near = function (s, h) { if (s.done && Date.parse(when(s)) - Date.parse(h.date) > APART) ok = false; return s; };
+    keysOf(le, oe).forEach(function (id) {
+      var a = le[id], b = oe[id], as = byId(a && a.sets), bs = byId(b && b.sets), rows = {};
+      keysOf(as, bs).forEach(function (k) {
+        var s = as[k] && bs[k] ? finishedSet(as[k], bs[k]) : near(as[k] || bs[k], as[k] ? other : lead);
+        if (!s) ok = false; else if (as[k] || s.done) rows[k] = s;
+        if (s && s.done && when(s) > last) last = when(s);
+      });
+      if (a || ticked(b.sets)) keep[id] = Object.assign({}, a || b, { sets: mergeOrder(ids(a ? a.sets : []), ids(b ? b.sets : []), [], rows, 'l').map(function (k) { return rows[k]; }) });
+    });
+    if (!ok) return null;
+    // It ended at the first Finish pressed after its last set.
+    var early = Date.parse(x.date) <= Date.parse(y.date) ? x : y, late = early === x ? y : x, end = Date.parse(early.date) >= Date.parse(last || early.date) ? early : late;
+    var exercises = mergeOrder(ids(lead.exercises), ids(other.exercises), [], keep, 'l').map(function (k) { return keep[k]; });
+    return { h: Object.assign({}, lead, { id: x.id < y.id ? x.id : y.id, date: end.date, duration: end.duration }, stats(exercises), { exercises: exercises }), end: end };
+  }
+  // list: [{h: entry, k: the document it is in}] → the same, with entries of one workout combined. Returns the input if there are none.
+  function foldEntries(list, stats) {
+    var order = function (a, b) { return a.h.id !== b.h.id ? (a.h.id < b.h.id ? -1 : 1) : js(a.h) < js(b.h) ? -1 : 1; };
+    var todo = list.filter(function (o) { return traceable(o.h); }).sort(order), kept = [], changed = false;
+    while (todo.length) {
+      var o = todo.shift(), mine = {}, hit = false; proofs(o.h).forEach(function (p) { mine[p] = 1; });
+      for (var i = 0; i < kept.length && !hit; i++) {
+        var q = kept[i]; if (q.h.workoutId !== o.h.workoutId || !proofs(q.h).some(function (p) { return mine[p]; })) continue;
+        var c = combineFinished(q.h, o.h, stats); if (!c) continue;
+        hit = changed = true; kept.splice(i, 1); todo.unshift({ h: c.h, k: c.end === q.h ? q.k : o.k });
+      }
+      if (!hit) kept.push(o);
+    }
+    var used = {}; kept.sort(order).forEach(function (o) { if (used[o.h.id]) { changed = true; o.h = Object.assign({}, o.h, { id: o.h.id + '-' + fnv(js(o.h)) }); } used[o.h.id] = 1; });
+    return changed ? list.filter(function (o) { return !traceable(o.h); }).concat(kept) : list;
+  }
+  function newestFirst(a, b) { return String(b.date).localeCompare(String(a.date)); }
+  function foldHistory(list, stats) {
+    var all = arr(list).map(function (h) { return { h: h }; }), out = foldEntries(all, stats);
+    return out === all ? list : out.map(function (o) { return o.h; }).sort(newestFirst);
+  }
+  // Across the monthly history documents: two finishes can fall either side of midnight on the last of the month.
+  function foldDocs(docs, stats) {
+    var keys = Object.keys(docs).filter(function (k) { return /^hist-/.test(k) && docs[k].indexOf('"run":') >= 0; }), all = [];
+    keys.forEach(function (k) { arr(parse(docs[k], [])).forEach(function (h) { all.push({ h: h, k: k }); }); });
+    var out = foldEntries(all, stats); if (out === all) return;
+    keys.forEach(function (k) {
+      var list = out.filter(function (o) { return o.k === k; }).map(function (o) { return o.h; }).sort(newestFirst), was = arr(parse(docs[k], []));
+      if (!list.length) delete docs[k]; else if (js(list.map(js).sort()) !== js(was.map(js).sort())) docs[k] = js(list);
+    });
+  }
+
   /* ---------- All documents ---------- */
-  function mergeDocs(local, remote, base, mergeRecipes) {
+  // historyStats: the app's own count of sets and volume; without it, finished workouts are not combined.
+  function mergeDocs(local, remote, base, mergeRecipes, historyStats) {
     var out = {}, joining = !base; base = base || {};
     keysOf(remote, local).forEach(function (k) {
       var L = local[k], R = remote[k], B = base[k], v;
@@ -226,8 +316,9 @@
       else v = R; // profile, targets and proposals: the account's
       if (v != null && !(isList(k) && v === '[]')) out[k] = v;
     });
+    if (historyStats) foldDocs(out, historyStats);
     return out;
   }
 
-  window.LiftlySync = { nameSets: nameSets, mergeRows: mergeRows, recId: recId, fnv: fnv, isList: isList, mergeRecords: mergeRecords, mergeList: mergeList, mergeObject: mergeObject, mergeLogger: mergeLogger, mergeDocs: mergeDocs };
+  window.LiftlySync = { foldHistory: foldHistory, nameSets: nameSets, mergeRows: mergeRows, recId: recId, fnv: fnv, isList: isList, mergeRecords: mergeRecords, mergeList: mergeList, mergeObject: mergeObject, mergeLogger: mergeLogger, mergeDocs: mergeDocs };
 })();

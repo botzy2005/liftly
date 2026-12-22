@@ -50,16 +50,40 @@ Each set is handled as follows, comparing this device, the account and the last 
 - **Removed exercises and routines.** Kept if the other device completed or added a set there since they last synced.
 - **Suggestions.** An open next-set suggestion follows the set it was based on. It is dropped if that set is gone, no longer completed, or ended up with other values. How suggestions are calculated is unchanged.
 - **On screen.** Buttons and inputs name their set (`data-sid`), so a sync while you train cannot redirect a tap or typing to another set.
-- **History.** Set ids and `editedAt` exist only in the open workout. Finished workouts are saved in the same format as before, and existing history is not touched.
+- **History.** Finished workouts keep their exercise and set ids (see [below](#one-workout-finished-on-two-devices)). Existing history is not touched.
 
 Trade-offs: if both devices complete the *same* planned set with different numbers, that is one set edited twice, so only the
-later numbers are kept. Pressing Finish for the same workout on two devices while they are out of sync saves two history
-entries; delete the extra one.
+later numbers are kept.
+
+## One workout finished on two devices
+
+A finished workout is saved with three extra details: when it was started (`run`), and the ids of its exercises and sets.
+If the same workout is finished on two devices, sync combines the two entries into one.
+
+**When two entries count as the same workout.** Same routine, and either started at the same instant (the start time syncs
+while a workout is open) or sharing a set that was ticked at the same instant. Names, dates and similar numbers are never
+used as proof.
+
+**What the combined entry holds.** Every completed set from both. A set both have is kept once, with its later correction, or
+with its RIR if only one has it. Unticked sets follow the entry with more completed sets. Set count and volume are counted
+again with the app's own function. The end time and duration come from the first Finish pressed after the last completed set.
+
+**When both entries are kept on purpose:**
+
+- The same set was completed separately on each device with different numbers.
+- A set was completed more than 12 hours after the other entry was finished, so it is probably another day's training.
+- The routine was started separately on each device before they had synced.
+- Either entry was saved before this change, or by a device still running an older Liftly.
+
+Finishing on one device and then ticking more sets in the same workout on another adds those sets to the finished entry once
+you press Finish there. Deleting a combined entry deletes it everywhere. If one device deletes an entry while another adds
+sets to it, it is kept.
 
 ## Automated tests (never touch the real Supabase)
 
 ```
 node verify/sync_unit_test.js
+node verify/finish_unit_test.js          # includes 4,000 random three-device workouts
 node verify/sets_unit_test.js            # includes 3,000 random three-device histories; SEED=123 replays one
 node verify/cloud_unit_test.js
 ```
@@ -86,4 +110,5 @@ Use a separate test account, not your own. Reload Liftly on both devices first, 
 3. **Same entry:** with the phone offline, edit one food on the phone, then edit the same food on the laptop. Reconnect. One entry remains, with the laptop's (later) values.
 4. **Workout:** tick two sets on the phone, then switch workout on the laptop. The ticks are still there on both.
 5. **Extra sets:** with the phone offline, add and tick a set on the phone, then add and tick one in the same exercise on the laptop. Reconnect. Both sets are there, each with its own numbers.
-6. **Edit during sync:** open a food for editing on the phone and delete a different food on the laptop. Save on the phone. Only the food you opened changes.
+6. **Finish twice:** start a workout and let both devices show it. Turn on airplane mode on the phone, tick a set there and finish. Tick a different set on the laptop and finish. Reconnect. History shows one workout with both sets.
+7. **Edit during sync:** open a food for editing on the phone and delete a different food on the laptop. Save on the phone. Only the food you opened changes.

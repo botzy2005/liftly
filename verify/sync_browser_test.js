@@ -57,9 +57,9 @@ const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).for
 const meal = (name, kcal, x = {}) => ({ name, amount: 1, unit: 'serving', kcal, p: 20, c: 20, f: 5, date: today, slot: 'lunch', source: 'manual', ...x });
 const routine = (id, name, ex) => ({ id, name, day: '', type: 'Strength', minutes: 60, source: 'custom', exercises: ex.map((n, i) => ({ id: id + '-e' + i, name: n, sets: 3, reps: '6-10', weight: '50' })) });
 const build = { sex: 'male', age: 28, height: 176, weight: 78, targetWeight: 74, goal: 'lose', pace: 'balanced', protein: 'high', steps: 8000, days: 4, experience: 'regular', equipment: 'Full gym', savedAt: '2026-10-01T05:00:00.000Z' };
-const data = ({ meals = [], workouts = [], foodDays = {} } = {}) => ({
+const data = ({ meals = [], workouts = [], foodDays = {}, history = [] } = {}) => ({
   'liftly-functional-v1': { name: 'Tester', profileCompletedAt: '2026-01-01', goal: 'recomp', days: 4, equipment: 'Full gym', meals, weights: [], activities: [], logs: {}, readiness: 'Ready', build, readinessLog: [], targetLog: [], yesterdayCheck: today },
-  'liftly-hevy-v1': { workouts, history: [], sessions: {}, customExercises: [], restSeconds: 90, steps: {}, loads: {}, activeId: workouts[0] && workouts[0].id },
+  'liftly-hevy-v1': { workouts, history, sessions: {}, customExercises: [], restSeconds: 90, steps: {}, loads: {}, activeId: workouts[0] && workouts[0].id },
   'liftly-research-v1': { confirmedFood: {}, blockStart: '2026-12-01', recipes: {}, foodDays, proposals: {} } });
 const cloudMeals = (c) => Object.keys(c.rows).filter((k) => /^meals/.test(k)).flatMap((k) => JSON.parse(c.rows[k].json)).map((m) => m.name + ' ' + m.kcal).sort();
 const pair = async (b, u, seed, view, opt = {}) => { const c = cloud(), A = await device(b, u, c, { local: data(seed), ...opt }); await A.go(view); await A.settled(); const B = await device(b, u, c, opt); await B.go(view); return [c, A, B]; };
@@ -96,7 +96,23 @@ const S = {
     eq(t + 'both extra sets are kept once, with weight, reps and reps left', [done(a), done(bb), done(k)], Array(3).fill(['61/9/1', '63/7/3'])); eq(t + 'five sets everywhere', [a, bb, k].map((l) => sets(l, 'w1-e0').length), [5, 5, 5]);
     eq(t + 'the new exercise order is kept', [a, bb, k].map((l) => l.workouts[0].exercises.map((e) => e.name).join()), Array(3).fill('Bench Press,Dips,Row'));
     await A.pg.click('[data-action="finish"]'); await A.settled(); await until(async () => (await B.st()).l.history.length === 1); const h = (await B.st()).l.history[0], ex = h.exercises[0];
-    eq(t + 'finishing saves both, in the usual history format', [h.sets, ex.sets.filter((x) => x.done).map((x) => x.weight), ex.sets.some((x) => x.id || x.editedAt)], [2, ['61', '63'], false]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
+    eq(t + 'finishing saves both', [h.sets, ex.sets.filter((x) => x.done).map((x) => x.weight)], [2, ['61', '63']]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
+  },
+  async 'finished-twice'(b, u, t) { // both press Finish while apart; the save that meets the other one loses its reply
+    const old = { name: 'Push', workoutId: 'w1', date: '2026-12-01T10:00:00.000Z', duration: 60, sets: 1, volume: 400, exercises: [{ name: 'Bench Press', sets: [{ weight: '50', reps: '8', rpe: '', type: 'Normal', done: true }] }] };
+    const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press', 'Row'])], history: [old, old] }, 'training'), hist = (l) => l.history || Object.keys(c.rows).filter((k) => /^hist/.test(k)).flatMap((k) => JSON.parse(c.rows[k].json)), fresh = (l) => hist(l).filter((h) => h.id);
+    const v = (l) => fresh(l).map((h) => h.sets + ' sets ' + h.volume + ' kg: ' + h.exercises.map((e) => e.sets.filter((x) => x.done).map((x) => x.weight + 'x' + x.reps + '@' + x.rir).join(' ')).join(' | '));
+    const log = async (d, eid, si, kg, reps, rir) => { await field(d, eid, si, 'weight', kg); await field(d, eid, si, 'reps', reps); await tickSet(d, eid, si); await d.pg.click(`[data-action="set-rir"][data-eid="${eid}"][data-si="${si}"][data-rir="${rir}"]`); await sleep(150); };
+    const finish = async (d) => { await d.pg.click('[data-action="finish"]'); await sleep(250); const yes = d.pg.locator('[data-lc="yes"]'); if (await yes.count()) await yes.first().click(); await until(async () => !sets((await d.st()).l, 'w1-e0').some((x) => x.done)); };
+    await log(A, 'w1-e0', 0, 60, 8, 2); await A.settled(); await until(async () => sets((await B.st()).l, 'w1-e0').some((x) => x.done));
+    A.online = false; await log(A, 'w1-e0', 1, 62, 7, 1); await finish(A); await log(B, 'w1-e1', 0, 40, 10, 3); await finish(B); await B.settled(); c.loseKey = 'hist'; await A.wake(); await until(() => !A.online); await A.wake(); await A.settled(); await B.settled();
+    const want = ['3 sets 1314 kg: 60x8@2 62x7@1 | 40x10@3']; eq(t + 'one entry on both devices and in the account, with every set', [v((await A.st()).l), v((await B.st()).l), v({})], [want, want, want]);
+    eq(t + 'older entries are untouched, even identical ones', hist({}).filter((h) => !h.id), [old, old]);
+    await A.pg.evaluate(() => { location.hash = '#/progress'; }); await sleep(500); eq(t + 'shown once', await A.pg.locator('.progress-history .hl-history-item').count(), 3);
+    // Finish here, one more set there afterwards: still the same workout
+    await A.pg.evaluate(() => { location.hash = '#/training'; }); await sleep(400); await log(A, 'w1-e0', 0, 70, 5, 2); await A.settled(); await until(async () => sets((await B.st()).l, 'w1-e0').some((x) => x.done));
+    B.online = false; await log(B, 'w1-e0', 2, 71, 5, 0); await finish(A); await A.settled(); await B.wake(); await B.settled(); eq(t + 'the extra set waits in the open workout', sets((await B.st()).l, 'w1-e0').some((x) => x.done && x.weight === '71'), true);
+    await finish(B); await B.settled(); await A.settled(); const two = ['2 sets 705 kg: 70x5@2 71x5@0 | ', ...want]; eq(t + 'finishing it adds it to that workout', [v((await A.st()).l), v((await B.st()).l)], [two, two]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
   },
   async 'removed-while-training'(b, u, t) {
     const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press', 'Row'])] }, 'training');

@@ -600,6 +600,8 @@
     w.exercises.forEach(function (e) { (s.sets[e.id] || []).forEach(function (x) { if (x.done) { sets++; if (!/warm/i.test(x.type || '')) volume += num(x.weight) * num(x.reps); } }); });
     return { sets: sets, volume: Math.round(volume) };
   }
+  // The same count for a finished workout, used when sync combines two halves of one.
+  function historyStats(exs) { var m = {}; exs.forEach(function (e) { m[e.id] = e.sets; }); return sessionStats({ exercises: exs }, { sets: m }); }
   function previousSet(name, index) {
     var n = String(name).toLowerCase();
     for (var i = 0; i < logger.history.length; i++) {
@@ -1380,11 +1382,12 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); delete c.id; delete c.editedAt; if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { return { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }; }) });
+    var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
     delete logger.sessions[w.id];
     clearFocus(w);
     save(); renderTraining();
-    toast('Workout saved to your history.');
+    toast(logger.history.length < n ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.');
   }
 
   /* ---------- Exercise picker (search filters an array and renders one list only) ---------- */
@@ -2791,7 +2794,7 @@
           if (base) Object.keys(sync.maybe).forEach(function (k) { if (remote[k] != null && sync.maybe[k].indexOf(remote[k]) >= 0) { base = Object.assign({}, base); base[k] = remote[k]; } });
           // This device already had data when it first met this account: keep a safety copy of it before combining the two.
           if (!base && Object.keys(remote).length && hasMeaningfulData()) copyBeforeJoining();
-          var local = chunkState(), merged = S.mergeDocs(local, remote, base, mergeRecipesDoc);
+          var local = chunkState(), merged = S.mergeDocs(local, remote, base, mergeRecipesDoc, historyStats);
           merged = keepAgainstMassLoss(merged, remote);
           sync.lastSent = Object.assign({}, remote); sync.known = Object.assign({}, remote); sync.maybe = {}; sync.needPull = false; sync.gen++; sync.ready = true; saveBase();
           if (!sameDocs(merged, local)) {
