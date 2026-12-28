@@ -298,11 +298,12 @@
   };
 
   /* ---------- Sign-in screen ---------- */
-  var gate = null;
+  var gate = null, X_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>';
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && gateOpen() && gateDismissible) { var b = gate.querySelector('[data-lg="skip"]'); if (b) b.click(); } });
   function gateOpen() { return !!(gate && gate.isConnected); }
   function whenReady(fn) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', fn, { once: true }); else fn(); }
-  function closeGate() { if (gate) { gate.remove(); gate = null; document.documentElement.classList.remove('lg-locked'); } }
+  function calm() { return document.hidden || !Element.prototype.animate || !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+  function closeGate() { if (!gate) return; var g = gate; gate = null; document.documentElement.classList.remove('lg-locked'); if (calm()) { g.remove(); return; } g.removeAttribute('id'); g.inert = true; g.classList.add('leaving'); setTimeout(function () { g.remove(); }, 170); }
   var pendingEmail = '';
   // A confirmation or reset link that failed (expired, already used) comes back with the error in the URL.
   var linkError = (function () { try { var h = new URLSearchParams(String(location.hash || '').replace(/^#/, '') + '&' + String(location.search || '').replace(/^\?/, '')); return h.get('error_description') || ''; } catch (_) { return ''; } })();
@@ -311,23 +312,44 @@
   function showGate(mode, dismissible) {
     if (dismissible != null) gateDismissible = !!dismissible;
     whenReady(function () {
-      if (!gate) { gate = document.createElement('div'); gate.id = 'liftly-gate'; gate.className = 'lg-backdrop'; document.body.appendChild(gate); }
+      var first = !gate, was = gate ? gate.dataset.mode : '';
+      if (first) { gate = document.createElement('div'); gate.id = 'liftly-gate'; gate.className = 'lg-backdrop'; document.body.appendChild(gate); }
+      gate.dataset.mode = mode;
       document.documentElement.classList.add('lg-locked');
-      var titles = { signin: 'Sign in', signup: 'Create your account', forgot: 'Reset your password', reset: 'Choose a new password', check: 'Check your email' };
+      var kept = (gate.querySelector('input[name=email]') || {}).value || ''; // going between the screens keeps the email you typed
+      var titles = { signin: ['Sign in'], signup: ['Create', 'your', 'account'], forgot: ['Reset your', 'password'], reset: ['Choose', 'a new', 'password'], check: ['Check', 'your email'] };
+      var kicker = { signin: 'Welcome back', signup: 'New here', forgot: 'No problem', reset: 'Almost there', check: 'One more step' };
+      var email = '<div class="lg-field"><label for="lg-email">Email</label><input id="lg-email" name="email" type="email" autocomplete="email" value="' + esc(kept) + '" required></div>';
+      var pass = function (label, auto, min) { return '<div class="lg-field"><label for="lg-pass">' + label + (min > 1 ? ' <small>8 or more characters</small>' : '') + '</label><input id="lg-pass" name="password" type="password" autocomplete="' + auto + '" minlength="' + min + '" required></div>'; };
+      var msg = '<p class="lg-msg" id="lg-msg" role="alert"></p>', go = function (t) { return '<button class="lx-b wide" type="submit">' + t + '</button>'; };
       var body = '';
-      if (mode === 'check') body = '<p class="lg-lead">We sent a confirmation link to <b>' + esc(pendingEmail || 'your email') + '</b>. Your account is not active until you open it. After that you are signed in and Liftly asks a few questions to set up your profile.</p><button type="button" class="button lime" data-lg="to-signin">I’ve confirmed · sign in</button><button type="button" class="lg-link" data-lg="resend">Resend the email</button>';
-      else if (mode === 'forgot') body = '<p class="lg-lead">Enter your email and we’ll send a link to set a new password.</p><form data-lg-form="forgot"><label class="lg-field">Email<input name="email" type="email" autocomplete="email" required></label><button class="button lime" type="submit">Send reset link</button></form><button type="button" class="lg-link" data-lg="to-signin">Back to sign in</button>';
-      else if (mode === 'reset') body = '<form data-lg-form="reset"><label class="lg-field">New password <small>8+ characters</small><input name="password" type="password" autocomplete="new-password" minlength="8" required></label><button class="button lime" type="submit">Save password</button></form>';
-      else body = '<form data-lg-form="' + mode + '"><label class="lg-field">Email<input name="email" type="email" autocomplete="email" required></label><label class="lg-field">Password' + (mode === 'signup' ? ' <small>8+ characters</small>' : '') + '<input name="password" type="password" autocomplete="' + (mode === 'signup' ? 'new-password' : 'current-password') + '" minlength="' + (mode === 'signup' ? 8 : 1) + '" required></label><button class="button lime" type="submit">' + (mode === 'signup' ? 'Create account' : 'Sign in') + '</button></form>' +
-        '<div class="lg-row">' + (mode === 'signup' ? '<button type="button" class="lg-link" data-lg="to-signin">I already have an account</button>' : '<button type="button" class="lg-link" data-lg="to-signup">Create an account</button><button type="button" class="lg-link" data-lg="to-forgot">Forgot password?</button>') + '</div>' +
-        '<button type="button" class="lg-skip" data-lg="skip">' + (gateDismissible ? 'Not now · keep using this device only' : 'Use without an account (this device only)') + '</button>';
-      gate.innerHTML = '<div class="lg-card" role="dialog" aria-modal="true" aria-labelledby="lg-title">' + (gateDismissible ? '<button type="button" class="lg-close" data-lg="skip" aria-label="Close">×</button>' : '') + '<div class="lg-brand"><span class="brand-mark">L</span><span>LIFTLY</span></div><span class="dash-kicker">' + (mode === 'signup' ? 'NEW ACCOUNT' : mode === 'reset' || mode === 'forgot' ? 'PASSWORD' : 'WELCOME BACK') + '</span><h2 id="lg-title">' + titles[mode] + '</h2>' + body + '<p class="lg-msg" role="alert"></p><p class="lg-fine">Your training, food and weight logs sync privately to your account. Only you can read them.</p></div>';
-      var first = gate.querySelector('input,button'); if (first) first.focus();
+      if (mode === 'check') body = '<p class="lg-lead">We sent a confirmation link to <b>' + esc(pendingEmail || 'your email') + '</b>.</p><p class="lg-sub">Your account is not active until you open it. After that you are signed in, and Liftly asks a few questions to set up your profile.</p><button type="button" class="lx-b wide" data-lg="to-signin">I’ve confirmed, sign in</button>' + msg + '<button type="button" class="lx-a" data-lg="resend">Resend the email</button>';
+      else if (mode === 'forgot') body = '<form data-lg-form="forgot"><p>Enter your email and we’ll send a link to set a new password.</p>' + email + msg + go('Send reset link') + '</form><button type="button" class="lx-a" data-lg="to-signin">Back to sign in</button>';
+      else if (mode === 'reset') body = '<form data-lg-form="reset">' + pass('New password', 'new-password', 8) + msg + go('Save password') + '</form>';
+      else body = '<form data-lg-form="' + mode + '">' + email + (mode === 'signup' ? pass('Password', 'new-password', 8) : pass('Password', 'current-password', 1)) + msg + go(mode === 'signup' ? 'Create account' : 'Sign in') + '</form>' +
+        '<div class="lg-row">' + (mode === 'signup' ? '<button type="button" class="lx-a" data-lg="to-signin">I already have an account</button>' : '<button type="button" class="lx-a" data-lg="to-signup">Create an account</button><button type="button" class="lx-a" data-lg="to-forgot">Forgot password?</button>') + '</div>' +
+        '<div class="lg-alt"><button type="button" class="lx-b quiet wide" data-lg="skip">' + (gateDismissible ? 'Not now, keep using this device only' : 'Use without an account') + '</button><p class="lg-fine">Without an account, your logs stay on this device only. With one, they sync privately and only you can read them.</p></div>';
+      var L = window.LiftlyApp, lit = { signin: 16, signup: 0, forgot: 8, check: 12, reset: 14 }[mode] || 0;
+      gate.innerHTML = '<div class="lx-two lg-card" role="dialog" aria-modal="true" aria-labelledby="lg-title"><div class="lx-l"><span class="lx-logo">Liftly</span>' + (L && L.plate ? L.plate(null, lit, 16) : '') + '<p class="lx-k' + (titles[mode].length > 1 ? ' long' : '') + '">' + kicker[mode] + '</p><h2 id="lg-title" class="lx-n' + (titles[mode].length > 1 ? ' long' : '') + '" aria-label="' + titles[mode].join(' ') + '">' + titles[mode].map(function (t) { return '<span>' + t + '</span>'; }).join('') + '</h2></div>' +
+        '<div class="lx-f">' + (gateDismissible ? '<button type="button" class="lx-x lg-close" data-lg="skip" aria-label="Close">' + X_ICON + '</button>' : '') + body + '</div></div>';
+      var focus = gate.querySelector('input') || gate.querySelector('.lx-f .lx-b'); if (focus) focus.focus({ preventScroll: true });
+      gate.scrollTop = 0;
+      if (!calm() && was !== mode) { // the plate is the session: it turns to the next one. The form itself never moves.
+        var svg = gate.querySelector('.plate svg'), back = !first && (mode === 'signin'), ease = 'cubic-bezier(.2,0,0,1)';
+        if (svg) svg.animate([{ transform: 'rotate(' + (back ? 38 : -38) + 'deg)' }, { transform: 'none' }], { duration: 480, easing: ease });
+        Array.prototype.forEach.call(gate.querySelectorAll('#lg-title span'), function (s, i) { s.animate([{ transform: 'translateY(32px)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: i * 45, easing: ease, fill: 'backwards' }); });
+      }
       if (linkError && mode === 'signin') { notice('That link didn’t work (' + linkError.replace(/\+/g, ' ') + '). Sign in, or create the account again to get a new link.'); linkError = ''; }
     });
   }
   function appUrl() { return location.origin + location.pathname.replace(/[^/]*$/, ''); }
-  function notice(msg) { var el = gate && gate.querySelector('.lg-msg'); if (el) el.textContent = msg; else if (window.LiftlyToast) window.LiftlyToast(msg); }
+  // good: news, not an error. field: the box to correct.
+  function notice(msg, good, field) {
+    var el = gate && gate.querySelector('.lg-msg'); if (!el) { if (msg && window.LiftlyToast) window.LiftlyToast(msg); return; }
+    el.textContent = msg; el.classList.toggle('good', !!good);
+    Array.prototype.forEach.call(gate.querySelectorAll('.lg-field input'), function (x) { var bad = !!(msg && field && x.name === field); x.parentNode.classList.toggle('bad', bad); if (bad) { x.setAttribute('aria-invalid', 'true'); x.setAttribute('aria-describedby', 'lg-msg'); } else { x.removeAttribute('aria-invalid'); x.removeAttribute('aria-describedby'); } });
+  }
+  function fieldOf(err) { var m = String(err && err.message || err || ''); return /invalid login|password/i.test(m) ? 'password' : /already registered|already exists|email not confirmed|invalid.*email|email.*invalid/i.test(m) ? 'email' : ''; }
   function busy(form, on) { Array.prototype.forEach.call(form.querySelectorAll('button,input'), function (x) { x.disabled = on; }); }
   function friendly(err) {
     var m = String(err && err.message || err || '');
@@ -344,7 +366,7 @@
     var a = b.dataset.lg;
     if (a === 'to-signin') showGate('signin'); else if (a === 'to-signup') showGate('signup'); else if (a === 'to-forgot') showGate('forgot');
     else if (a === 'skip') { lsSet(SKIP, '1'); gateDismissible = false; closeGate(); resolveAuth(null); if (window.LiftlyApp && window.LiftlyApp.refreshAccount) window.LiftlyApp.refreshAccount(); }
-    else if (a === 'resend' && client && pendingEmail) { b.disabled = true; client.auth.resend({ type: 'signup', email: pendingEmail, options: { emailRedirectTo: appUrl() } }).then(function (r) { if (r && r.error) throw r.error; notice('Sent again. Check your inbox and spam folder.'); }).catch(function (err) { notice(friendly(err)); }).then(function () { b.disabled = false; }); }
+    else if (a === 'resend' && client && pendingEmail) { b.disabled = true; client.auth.resend({ type: 'signup', email: pendingEmail, options: { emailRedirectTo: appUrl() } }).then(function (r) { if (r && r.error) throw r.error; notice('Sent again. Check your inbox and spam folder.', true); }).catch(function (err) { notice(friendly(err)); }).then(function () { b.disabled = false; }); }
   });
   document.addEventListener('submit', function (e) {
     var form = e.target; if (!form.dataset || !form.dataset.lgForm) return;
@@ -359,9 +381,9 @@
       // With "Confirm email" on, Supabase returns no session yet: nothing is saved until the user confirms and signs in.
       if (r.data && r.data.session) onSignedIn(r.data.session); else { pendingEmail = email; showGate('check'); }
     });
-    else if (kind === 'forgot') p = client.auth.resetPasswordForEmail(email, { redirectTo: appUrl() }).then(function (r) { if (r.error) throw r.error; notice('If that email has an account, a reset link is on its way.'); });
+    else if (kind === 'forgot') p = client.auth.resetPasswordForEmail(email, { redirectTo: appUrl() }).then(function (r) { if (r.error) throw r.error; notice('If that email has an account, a reset link is on its way.', true); });
     else if (kind === 'reset') p = client.auth.updateUser({ password: pw }).then(function (r) { if (r.error) throw r.error; closeGate(); if (session) onSignedIn(session); if (window.LiftlyToast) window.LiftlyToast('Password updated.'); });
-    p.catch(function (err) { notice(friendly(err)); }).then(function () { if (form.isConnected) busy(form, false); });
+    p.catch(function (err) { notice(friendly(err), false, fieldOf(err)); }).then(function () { if (!form.isConnected) return; busy(form, false); var bad = form.querySelector('[aria-invalid=true]'); if (bad) bad.focus({ preventScroll: true }); });
   });
 
   /* ---------- Install as an app ---------- */
@@ -375,16 +397,16 @@
     whenReady(function () {
       if (document.getElementById('liftly-install')) return;
       var bar = document.createElement('div'); bar.id = 'liftly-install'; bar.className = 'li-bar';
-      bar.innerHTML = deferred
-        ? '<span><b>Install Liftly</b> Add it to your home screen. It opens full-screen and works offline.</span><button type="button" class="button lime small" data-li="install">Install</button><button type="button" class="li-x" data-li="close" aria-label="Dismiss">×</button>'
-        : '<span><b>Install Liftly</b> Tap <b>Share</b> <span aria-hidden="true">⎋</span>, then <b>Add to Home Screen</b>.</span><button type="button" class="li-x" data-li="close" aria-label="Dismiss">×</button>';
+      bar.innerHTML = (deferred
+        ? '<p><b>Install Liftly.</b> It opens full screen and works offline.</p><button type="button" class="lx-b dark small" data-li="install">Install</button>'
+        : '<p><b>Install Liftly.</b> Tap <b>Share</b>, then <b>Add to Home Screen</b>.</p>') + '<button type="button" class="lx-x" data-li="close" aria-label="Dismiss">' + X_ICON + '</button>';
       document.body.appendChild(bar);
     });
   }
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-li]'); if (!b) return;
     var bar = document.getElementById('liftly-install');
-    if (b.dataset.li === 'close') { lsSet('liftly-install-dismissed', '1'); if (bar) bar.remove(); }
+    if (b.dataset.li === 'close') { lsSet('liftly-install-dismissed', '1'); if (bar && !calm()) { bar.removeAttribute('id'); bar.inert = true; bar.classList.add('leaving'); setTimeout(function () { bar.remove(); }, 170); } else if (bar) bar.remove(); }
     if (b.dataset.li === 'install' && deferred) { deferred.prompt(); deferred.userChoice.finally(function () { deferred = null; if (bar) bar.remove(); }); }
   });
   if (isIOS() && !standalone()) setTimeout(showInstall, 4000);
