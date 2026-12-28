@@ -2249,11 +2249,13 @@
     var ranges = '<div class="range-chips" role="group" aria-label="Chart range">' + [[7, '7 d', '7 days'], [28, '28 d', '28 days'], [90, '90 d', '90 days'], [365, '1 y', '1 year']].map(function (r) { return '<button type="button" data-action="range" data-range="' + r[0] + '" class="' + (range === r[0] ? 'selected' : '') + '" aria-pressed="' + (range === r[0]) + '" aria-label="' + r[2] + '">' + r[1] + '</button>'; }).join('') + '</div>';
     var moved = chart.change != null, big = a.latest ? '<div class="pg-big" data-roll="pg:' + (moved ? 'change' : 'kg') + '" data-to="' + (moved ? chart.change.toFixed(2) + '" data-dec="2" data-sign="1">' + signed(chart.change, 2) : a.latest.kg.toFixed(1) + '" data-dec="1">' + a.latest.kg.toFixed(1)) + '</div>' : '';
     var was = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null, back = was && was.dataset.action === 'range' ? '[data-range="' + was.dataset.range + '"]' : was && was.dataset.action === 'lift' ? '[data-action="lift"][data-key="' + (window.CSS && CSS.escape ? CSS.escape(was.dataset.key) : was.dataset.key) + '"]' : '';
+    var kept = arriving ? null : readingNow(host);
     host.innerHTML = '<div class="pg-page"><h3 class="sr-only">Your progress</h3><section class="pg-weight bw-panel' + (a.latest ? '' : ' none') + '"><div class="pg-top"><p><b>' + (moved ? 'Kilograms, ' + rangeName(range) : a.latest ? 'Kilograms, latest weigh-in' : 'Bodyweight') + '</b>' + (rate ? ' <span class="pg-rate">' + signed(rate.kgWeek, 2) + ' kg/wk, likely ' + signed(rate.lo, 2) + ' to ' + signed(rate.hi, 2) + '</span>' : a.latest ? ' <span class="pg-rate">The weekly rate needs more weigh-ins</span>' : '') + '</p>' + (a.latest ? ranges : '') + '</div>' +
       (a.latest ? big + weightHero(range, chart, a) : '<p class="pg-none">Log a morning weigh-in and your line starts here.</p>') + bwOverview(a, chart, range, weightRows) + '</section>' +
       strengthPanel() + '<div class="pg-three">' + consistencyCard(consistencyGrid(), weekStatus()) + musclesCard(weeklyMuscleSets()) + goalCard(g, energyBalance()) + '</div>' + goalCurvePanel(g) +
       historyHtml().replace('class="hl-history', 'class="progress-history hl-history') + '<div class="pg-end"><section class="pg-acts"><div class="pg-head"><h4>Steps and cardio</h4><button class="text-link" type="button" data-go="today">Log on Today</button></div>' + (acts || '<p class="pg-dim">No steps or cardio logged yet.</p>') + '</section>' + dataCard() + '</div></div>';
     fillSafetyList(); showVersion();
+    if (kept) keepReading(host, kept);
     if (back && $(back, host)) $(back, host).focus({ preventScroll: true });
     if (ui.view === 'progress') { settle(host); settleChart(host); if (!arriving) watch(host); }
   }
@@ -2409,7 +2411,7 @@
     var dots = days.map(function (w) { return 'M' + x(w.date).toFixed(1) + ' ' + y(w.kg).toFixed(1) + 'h0'; }).join('');
     var by = {}, eat = dailyIntake(); days.forEach(function (w) { if (w.date >= start) by[w.date] = { kg: w.kg }; }); avg.forEach(function (w) { if (by[w.date]) by[w.date].avg = w.kg; });
     Object.keys(eat).forEach(function (k) { if (k >= daysAgoKey(span) && k <= today() && eat[k] > 0) (by[k] = by[k] || {}).kcal = eat[k]; });
-    scrub = { span: span, by: {} }; Object.keys(by).forEach(function (k) { scrub.by[span - R.dayCount(today(), k)] = [fmtDateY(k), by[k]]; });
+    scrub = { span: span, end: today(), by: {} }; Object.keys(by).forEach(function (k) { scrub.by[span - R.dayCount(today(), k)] = [fmtDateY(k), by[k]]; });
     var near2 = window.innerWidth <= 760 ? 95 : 32, clear = Math.min.apply(null, pts.filter(function (p) { return end[0] - p[0] <= near2 + per; }).map(function (p) { return p[1]; })); // the number keeps clear of a line that comes from above
     var pc = function (v, of) { return (v / of * 100).toFixed(2) + '%'; }, on = last.date >= start;
     var said = 'Average weight, ' + rangeName(range) + (first && last !== first && on ? ': from ' + first.kg.toFixed(1) + ' to ' + last.kg.toFixed(1) + ' kg' : ': ' + last.kg.toFixed(1) + ' kg');
@@ -2429,6 +2431,12 @@
     i = way.reduce(function (b, k) { return Math.abs(k - i) < Math.abs(b - i) ? k : b; }, way[0]); box.dataset.i = i;
     var r = $('.pg-read', box), at = i / scrub.span; if (el.type === 'range') { el.value = i; el.setAttribute('aria-valuetext', readDay(i)); }
     r.hidden = false; r.style.setProperty('--x', at.toFixed(4)); r.classList.toggle('flip', at > 0.6); $('p', r).textContent = readDay(i); box.classList.add('reading');
+  }
+  // A redraw nobody asked for (sync, the automatic safety copy) must not take away the day you are reading, or your place on the page.
+  function readingNow(host) { var box = $('.pg-chart.reading', host); return box && scrub && box.dataset.i != null ? { day: daysAgoKey(R.dayCount(today(), scrub.end) + scrub.span - num(box.dataset.i)), focus: document.activeElement === $('.pg-scrub', box) } : null; }
+  function keepReading(host, kept) {
+    var el = $('.pg-scrub', host); if (!el || !scrub) return;
+    showDay(el, Math.max(0, Math.min(scrub.span, scrub.span - R.dayCount(today(), kept.day)))); if (kept.focus) el.focus({ preventScroll: true });
   }
   function hideDay(box) { var r = box && $('.pg-read', box); if (r) { r.hidden = true; box.classList.remove('reading'); } }
   function showLift() { // one lift open at a time; nothing else on the page is drawn again
