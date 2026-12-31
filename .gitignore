@@ -7,3 +7,11 @@ backup-*/
 supabase/.temp/
 supabase/.branches/
 supabase/functions/.env
+.taste-skill/
+
+# Local design tools and notes: kept off the public repository
+.claude/
+.mcp.json
+.impeccable/
+.playwright-mcp/
+PRODUCT.md
