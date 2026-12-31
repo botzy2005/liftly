@@ -3705,6 +3705,7 @@
       if (!Array.isArray(app.coachChat)) app.coachChat = [];
       app.coachChat.push({ role: 'user', text: question, at: Date.now() });
       app.coachChat = app.coachChat.slice(-40);
+      var sent = $('.coach-form textarea'); if (sent && sent.value.trim() === question) sent.value = ''; // sent, so not a draft any more
       save(); renderCoach();
       coach.busy = true;
       var log = $('#coach-log'), bubble = document.createElement('div');
