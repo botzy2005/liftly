@@ -2317,4 +2317,34 @@
   @keyframes unfold{from{transform:translateY(-10px);opacity:0}}
   html.look .lx-b{text-wrap:balance!important}
   /* ==== end of that part ==== */
+  /* ==== High contrast (Windows contrast themes, forced colours) ====
+     The browser drops our fills and shadows there, so edges and states are drawn with the person's own system colours.
+     By what a control is, not by its class, so a new one is covered too. Nothing here changes the normal look.
+     :is(..., #_#_) matches nothing extra; it only outranks the rules above.
+     Edge: thin line. Main action: thick line. Chosen: filled. Off: grey dashes. Pressed: inverted. Keyboard: thick ring with a gap. */
+  @media(forced-colors:active){
+    html.look :is(button,[role=button],a:is(.button,.lx-b),.sc-ix a,select,textarea,input:not([type=checkbox],[type=radio],[type=range],.lx-num input,.day-nav input),summary,label:is(.button,.photo-label),.lx-chip>span,.ob-option,.build-switch-ui,.day-nav label,.fx-jump,.lx-num,.pg-chart:has(.pg-scrub),#_#_){outline:1px solid ButtonText!important;outline-offset:-1px!important}
+    html.look :is(summary,.fx-set,.smart-log textarea,.fh-quick,.pg-lift button,button:is(.text-link,.lx-a,.hl-link,.fx-link,.fx-more),#_#_){padding-inline:10px!important} /* these start flush with the page: keep the words off their own edge */
+    html.look :is(.day-nav,.today-fuel-card .td-top,.weight-current>span,#_#_){position:relative!important;z-index:2!important} /* the backing behind big numbers would cover them */
+    html.look :is(.button.lime,.hl-btn.primary,.fx-btn,.lx-b:not(.quiet,.dark),.acct-btn.primary,#_#_){outline-width:3px!important;outline-offset:-3px!important}
+    html.look :is(.aw-days .rng,.fx-rir .aim,#_#_){outline:3px double ButtonText!important;outline-offset:-3px!important} /* days inside the vacation; the effort the plan aims for */
+
+    html.look :is([aria-pressed=true],[aria-checked=true],[aria-selected=true],[aria-current]:not([aria-current=false]),.lx-chip input:checked+span,.ob-option:has(input:checked),.build-switch input:checked+.build-switch-ui,#_#_){forced-color-adjust:none!important;background:Highlight!important;color:HighlightText!important;outline:1px solid ButtonText!important;outline-offset:-1px!important}
+    html.look :is([aria-pressed=true],[aria-checked=true],[aria-selected=true],[aria-current]:not([aria-current=false]),.ob-option:has(input:checked),#_#_) :is(*,#_#_){background-color:transparent!important;color:HighlightText!important}
+    html.look :is(.build-switch-ui,#_#_)::after{forced-color-adjust:none!important;background:ButtonText!important}
+    html.look :is(.build-switch input:checked+.build-switch-ui,#_#_)::after{background:HighlightText!important}
+
+    html.look :is(button:active,a:is(.button,.lx-b):active,summary:active,label:is(.button,.photo-label):active,.lx-chip:active>span,.ob-option:active,#_#_):not(:disabled){forced-color-adjust:none!important;background:ButtonText!important;color:ButtonFace!important}
+    html.look :is(button:active,a:is(.button,.lx-b):active,summary:active,.ob-option:active,#_#_):not(:disabled) :is(*,#_#_){color:ButtonFace!important}
+
+    html.look :is(:disabled,[aria-disabled=true],#_#_){color:GrayText!important;opacity:1!important;outline:1px dashed GrayText!important;outline-offset:-1px!important}
+    html.look :is(:disabled,[aria-disabled=true],#_#_) :is(*,#_#_){color:GrayText!important}
+
+    html.look :is(:focus-visible,.lx-chip input:focus-visible+span,.ob-option:has(input:focus-visible),.build-switch input:focus-visible+.build-switch-ui,.day-nav label:focus-within,.fx-jump:focus-within,.photo-label:focus-within,.lx-num:focus-within,.pg-chart:has(.pg-scrub:focus-visible),#_#_){outline:4px solid Highlight!important;outline-offset:2px!important}
+    html.look :is(:is(.fx-ord,.fx-sets,.app-sidebar,.pg-lift,.lp-chips) :focus-visible,:is(summary,.fh-quick,.text-link,.lx-a,.hl-link,.meal-remove,.sc-ix a):focus-visible,.pg-chart:has(.pg-scrub:focus-visible),#_#_){outline-offset:-4px!important}
+    html.look :is(.lx-num input,h2[tabindex="-1"],h3[tabindex="-1"],h4[tabindex="-1"],#_#_):focus-visible{outline:0!important}
+    html.look :is(.fx-ord,.fx-sets,.app-sidebar,.lp-chips,#_#_) :is([aria-current]:focus-visible,[aria-pressed=true]:focus-visible,#_#_){outline-color:HighlightText!important;outline-offset:-6px!important}
+
+    html.look :is(.modal,.lp-modal,.lc-dialog,.led-card,.yc-dialog,#liftly-toast,#_#_){outline:2px solid CanvasText!important;outline-offset:-2px!important}
+  }
 }

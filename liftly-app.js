@@ -3380,6 +3380,8 @@
   // Reading the weight chart: point at it, slide a finger along it, or use the arrow keys. It snaps to days with something in them.
   document.addEventListener('pointermove', function (e) { var s = e.target; if (!s.matches || !s.matches('.pg-scrub') || (e.pointerType !== 'mouse' && !e.buttons)) return; var r = s.getBoundingClientRect(); showDay(s, (e.clientX - r.left) / r.width * scrub.span); });
   document.addEventListener('input', function (e) { if (e.target.matches('.pg-scrub')) showDay(e.target, Number(e.target.value), true); });
+  // the browser leaves a half-hidden button where it is: bring the one the keyboard is on fully into the sideways list
+  document.addEventListener('focusin', function (e) { if (e.target.matches('.lp-chips button:focus-visible')) e.target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); });
   document.addEventListener('focusin', function (e) { if (e.target.matches('.pg-scrub') && e.target.matches(':focus-visible')) showDay(e.target, Number(e.target.value)); });
   document.addEventListener('focusout', function (e) { if (e.target.matches('.pg-scrub')) hideDay(e.target.closest('.pg-chart')); });
   document.addEventListener('pointerout', function (e) { if (e.target.matches && e.target.matches('.pg-scrub') && e.pointerType === 'mouse' && document.activeElement !== e.target) hideDay(e.target.closest('.pg-chart')); });
