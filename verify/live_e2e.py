@@ -428,7 +428,7 @@ with sync_playwright() as p:
     dl = json.loads(d1.evaluate("localStorage.getItem('liftly-hevy-v1')")); chk('session: …nor on the desktop', {k: len(v) for k, v in ((dl['sessions'].get(swid) or {}).get('sets') or {}).items()} == shape0)
     tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400)
     left = sum(1 for v in SL()['sessions'][swid]['sets'].values() for y in v if not y.get('done'))
-    chk('finish: Focus asks once, naming the unticked sets', sp.locator('.lc-dialog').count() == 1 and f' {left} set' in (sp.text_content('#lc-msg') or ''), sp.text_content('#lc-msg') if sp.locator('#lc-msg').count() else None)
+    chk('finish: Focus asks once, naming the unticked sets', sp.locator('.lc-dialog').count() == 1 and f' {left} set' in (sp.text_content('#lc-title') or ''), sp.text_content('#lc-title') if sp.locator('#lc-title').count() else None)
     tap(sp, '[data-lc="no"]'); sp.wait_for_timeout(400)
     chk('finish: “Cancel” returns to the workout with nothing saved to history', sp.locator('.lc-dialog').count() == 0 and len(SL().get('history', [])) == hist_n0 and SL()['sessions'][swid]['sets'][se][si_].get('done'))
     tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500)
