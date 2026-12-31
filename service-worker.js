@@ -1,8 +1,8 @@
 'use strict';
 // v3: app files are network-first so updates show up immediately; the cache keeps Liftly working offline.
-const SHELL_CACHE = 'liftly-shell-v7';
+const SHELL_CACHE = 'liftly-shell-v8';
 const AI_RUNTIME_CACHE = 'liftly-ai-runtime-v1';
-const APP_SHELL = ['./', './science.html', './liftly-app.js', './liftly-research.js', './liftly-food.js', './liftly-sync.js', './liftly-cloud.js', './manifest.webmanifest',
+const APP_SHELL = ['./', './science.html', './liftly-ui.css', './fonts/archivo-latin.woff2', './liftly-app.js', './liftly-research.js', './liftly-food.js', './liftly-sync.js', './liftly-cloud.js', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './icons/favicon-32.png'];
 const OPTIONAL = ['./vendor/supabase.js', './liftly-ai-worker.js', './liftly-config.js'];
 
@@ -43,7 +43,7 @@ self.addEventListener('fetch', event => {
         return response;
       }).catch(() => caches.match(request)));
     }
-    return; // Supabase, Google Fonts and everything else go straight to the network
+    return; // Supabase and everything else go straight to the network
   }
   if (/\/api\//.test(url.pathname) || url.pathname.startsWith('/.netlify/')) return;
   if (request.mode === 'navigate') {

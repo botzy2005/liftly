@@ -123,7 +123,7 @@ with sync_playwright() as p:
     d1.click(q('toggle-set', 0)); d1.wait_for_timeout(400)
     if d1.locator(q('skip-rir', 0)).count(): d1.click(q('skip-rir', 0)); d1.wait_for_timeout(300)
     pr_txt = d1.text_content(f'[data-pr="{e}-0"]') if d1.locator(f'[data-pr="{e}-0"]').count() else ''
-    chk('records: a new best is highlighted as a PR with the previous best', 'NEW e1RM PR' in pr_txt and 'previous best' in pr_txt, pr_txt)
+    chk('records: a new best is highlighted as a PR with the previous best', 'New e1RM PR' in pr_txt and 'previous best' in pr_txt, pr_txt)
     chk('records: the PR set is the TOP SET', d1.evaluate(f"document.querySelector('[data-action=\"toggle-set\"][data-eid=\"{e}\"][data-si=\"0\"]').closest('tr').className").count('hl-row-top') == 1)
     vk = d1.locator(f'[data-pr="{e}-0"] [data-verdict="{e}-0"]')
     chk('verdicts: 60 × 8 (reps left skipped) is STRONGER, shown inside the PR note', vk.count() == 1 and vk.get_attribute('data-verdict-kind') == 'stronger' and 'reps left skipped' not in vk.text_content(), vk.text_content() if vk.count() else '')
@@ -272,7 +272,7 @@ with sync_playwright() as p:
     d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
     gx = d1.evaluate("[...document.querySelectorAll('#view-training [data-load-line]')].map(x=>({id:x.dataset.loadLine,t:x.textContent}))")
     effs = d1.evaluate("[...document.querySelectorAll('#view-training [data-effort]')].map(x=>x.textContent)")
-    chk('guidance: every exercise shows WEEK · BLOCK · LEAVE n IN RESERVE (RPE 10−n) · REST m:ss', bool(effs) and all(re.match(r'^WEEK [1-4] OF 4 · (HYPERTROPHY|STRENGTH)( · DELOAD)? · LEAVE (\d) IN RESERVE \(RPE (\d+)\) · REST (3:00|1:30)$', t) and int(re.search(r'LEAVE (\d)', t).group(1)) + int(re.search(r'RPE (\d+)', t).group(1)) == 10 for t in effs), effs[:3])
+    chk('guidance: every exercise shows week, block, reps in reserve (RPE 10−n) and rest', bool(effs) and all(re.match(r'^Week [1-4] of 4 · (Hypertrophy|Strength)( · Deload)? · Leave (\d) in reserve \(RPE (\d+)\) · Rest (3:00|1:30)$', t) and int(re.search(r'Leave (\d)', t).group(1)) + int(re.search(r'RPE (\d+)', t).group(1)) == 10 for t in effs), effs[:3])
     chk('guidance: every exercise has a load line', bool(gx) and len(gx) == len(effs), len(gx))
     if gx:
         gid = next((x['id'] for x in gx if 'not set' in x['t']), gx[0]['id'])
@@ -300,7 +300,7 @@ with sync_playwright() as p:
         snap0 = LS(); hist0 = json.dumps(snap0.get('history', []), sort_keys=True); steps0 = json.dumps(snap0.get('steps', {}), sort_keys=True)
         wk = re.search(r'wk (\d)/4', pg_.text_content('#app-sub') or '')
         effs = pg_.evaluate("[...document.querySelectorAll('#view-training [data-effort]')].map(x=>x.textContent)")
-        chk(f'guidance {GW} px: effort lines show the same week as the app header', wk and all(t.startswith(f'WEEK {wk.group(1)} OF 4') for t in effs), (wk.group(0) if wk else None, effs[:2]))
+        chk(f'guidance {GW} px: effort lines show the same week as the app header', wk and all(t.startswith(f'Week {wk.group(1)} of 4') for t in effs), (wk.group(0) if wk else None, effs[:2]))
         def setload(e, typ, bar=None):
             tap(pg_, f'[data-action="load-open"][data-eid="{e}"]'); pg_.wait_for_timeout(300)
             pg_.locator(f'[data-load-form="{e}"] input[value="{typ}"]').check(); pg_.wait_for_timeout(100)
@@ -316,8 +316,8 @@ with sync_playwright() as p:
         chk(f'guidance {GW} px: different bar (15 kg) → per side 20 + 2.5 + 1.25', 'including the 15 kg bar · next set 62.5 kg: per side 20 + 2.5 + 1.25' in lod_(g0), lod_(g0))
         pg_.fill(f'[data-set-field="weight"][data-eid="{g0}"][data-si="{nxt}"]', '101'); pg_.wait_for_timeout(300)
         chk(f'guidance {GW} px: 101 kg on a 15 kg bar → 43 kg per side (no exact plate match)', 'per side 43 kg (no exact plate match)' in lod_(g0), lod_(g0))
-        setload(g1, 'dumbbell'); chk(f'guidance {GW} px: dumbbells → kg per dumbbell', lod_(g1) == 'LOADkg per dumbbell', lod_(g1))
-        setload(g1, 'dumbbell-pair'); chk(f'guidance {GW} px: dumbbells both together', lod_(g1) == 'LOADkg = both dumbbells together', lod_(g1))
+        setload(g1, 'dumbbell'); chk(f'guidance {GW} px: dumbbells → kg per dumbbell', lod_(g1) == 'Loadkg per dumbbell', lod_(g1))
+        setload(g1, 'dumbbell-pair'); chk(f'guidance {GW} px: dumbbells both together', lod_(g1) == 'Loadkg = both dumbbells together', lod_(g1))
         setload(g2, 'stack'); chk(f'guidance {GW} px: machine/cable → the number on the weight stack', 'kg = the number on the weight stack' in lod_(g2), lod_(g2))
         setload(g3, 'bodyweight')
         lw = pg_.evaluate("(()=>{const a=JSON.parse(localStorage.getItem('liftly-functional-v1')||'{}');const w=(a.weights||[]).filter(x=>x&&x.kg>0).sort((x,y)=>String(x.date).localeCompare(String(y.date)));return w.length?w[w.length-1]:null})()")
@@ -325,7 +325,7 @@ with sync_playwright() as p:
         if lw and (datetime.date.today() - datetime.date.fromisoformat(str(lw['date'])[:10])).days <= 30:
             chk(f'guidance {GW} px: bodyweight shows added weight and the recent weigh-in ({lw["kg"]} kg)', f'kg = added weight only (0 = just you; latest weigh-in {round(float(lw["kg"]) * 100) / 100:g} kg' in bwt, bwt)
         else:
-            chk(f'guidance {GW} px: bodyweight with no recent weigh-in shows no weight', bwt == 'LOADbodyweight · kg = added weight only (0 = just you)', bwt)
+            chk(f'guidance {GW} px: bodyweight with no recent weigh-in shows no weight', bwt == 'Loadbodyweight · kg = added weight only (0 = just you)', bwt)
         m = pg_.evaluate("""()=>({doc:document.documentElement.scrollWidth<=innerWidth+1,
           guides:[...document.querySelectorAll('#view-training .hl-guide')].every(g=>g.scrollWidth<=g.clientWidth+1&&g.getBoundingClientRect().right<=innerWidth+1),
           wraps:[...document.querySelectorAll('#view-training .hl-table-wrap')].every(w=>w.scrollWidth<=w.clientWidth+1)})""")
@@ -335,14 +335,14 @@ with sync_playwright() as p:
         tap(pg_, f'[data-action="toggle-set"][data-eid="{g0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(600)
         ef0 = pg_.text_content(f'[data-effort="{g0}"]') or ''
         st = LS(); w_ = next(w for w in st['workouts'] if any(e['id'] == g0 for e in w['exercises'])); x_ = st['sessions'][w_['id']]['sets'][g0][nxt]
-        rir_s, rest_s = re.search(r'LEAVE (\d)', ef0), re.search(r'REST (\d):(\d\d)', ef0)
-        chk(f'guidance {GW} px: effort line LEAVE n = the target stored on the ticked set', rir_s and x_.get('target') and int(rir_s.group(1)) == x_['target']['rir'], (ef0, x_.get('target')))
-        chk(f'guidance {GW} px: effort line REST = the timer the tick started', rest_s and int(rest_s.group(1)) * 60 + int(rest_s.group(2)) == st.get('restSeconds'), (ef0, st.get('restSeconds')))
+        rir_s, rest_s = re.search(r'Leave (\d)', ef0), re.search(r'Rest (\d):(\d\d)', ef0)
+        chk(f'guidance {GW} px: effort line "Leave n" = the target stored on the ticked set', rir_s and x_.get('target') and int(rir_s.group(1)) == x_['target']['rir'], (ef0, x_.get('target')))
+        chk(f'guidance {GW} px: effort line "Rest" = the timer the tick started', rest_s and int(rest_s.group(1)) * 60 + int(rest_s.group(2)) == st.get('restSeconds'), (ef0, st.get('restSeconds')))
         chk(f'guidance {GW} px: the ticked set keeps exactly 40 × 8', x_.get('weight') == '40' and x_.get('reps') == '8')
         tap(pg_, f'[data-action="toggle-set"][data-eid="{g0}"][data-si="{nxt}"]'); pg_.wait_for_timeout(400)   # untick: leave the session as it was
         # refresh: everything persists; history and weight steps unchanged
         pg_.wait_for_timeout(5000); pg_.reload(); pg_.wait_for_timeout(3000); pg_.click('.tab[data-view="training"]'); pg_.wait_for_timeout(1200)
-        chk(f'guidance {GW} px: after refresh all four labels persist', 'including the 15 kg bar' in lod_(g0) and lod_(g1) == 'LOADkg = both dumbbells together' and 'number on the weight stack' in lod_(g2) and 'added weight only' in lod_(g3), [lod_(e)[:40] for e in (g0, g1, g2, g3)])
+        chk(f'guidance {GW} px: after refresh all four labels persist', 'including the 15 kg bar' in lod_(g0) and lod_(g1) == 'Loadkg = both dumbbells together' and 'number on the weight stack' in lod_(g2) and 'added weight only' in lod_(g3), [lod_(e)[:40] for e in (g0, g1, g2, g3)])
         st2 = LS()
         chk(f'guidance {GW} px: workout history unchanged by equipment settings', json.dumps(st2.get('history', []), sort_keys=True) == hist0)
         chk(f'guidance {GW} px: weight-step settings unchanged', json.dumps(st2.get('steps', {}), sort_keys=True) == steps0)
@@ -410,7 +410,7 @@ with sync_playwright() as p:
     else:
         chk('session: the account has a second workout to switch to', False, other)
     cs.set_offline(True); sp.evaluate("window.dispatchEvent(new Event('offline'))")
-    tap(sp, '.fx-card [data-action="toggle-set"]'); sp.wait_for_timeout(500)
+    tap(sp, '.fx-bar [data-action="toggle-set"]'); sp.wait_for_timeout(500)
     if sp.get_attribute('#view-training .fx', 'data-state') == 'rir': tap(sp, '.fx-rir [data-rir="2"]'); sp.wait_for_timeout(150); tap(sp, '.fx-bar [data-action="set-rir"]'); sp.wait_for_timeout(500)
     tap(sp, '.fx-bar [data-action="focus-next"]'); sp.wait_for_timeout(400)
     ne, ni = sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-eid'), int(sp.get_attribute('.fx-card [data-set-field="weight"]', 'data-si'))
@@ -426,12 +426,12 @@ with sync_playwright() as p:
     chk('session: after reconnecting, the desktop has the ticked set and the unfinished typed set', got)
     chk('session: no set added, duplicated or lost on the phone', shape(SL()) == shape0, (shape(SL()), shape0))
     dl = json.loads(d1.evaluate("localStorage.getItem('liftly-hevy-v1')")); chk('session: …nor on the desktop', {k: len(v) for k, v in ((dl['sessions'].get(swid) or {}).get('sets') or {}).items()} == shape0)
-    tap(sp, '.fx-sub [data-action="finish"]'); sp.wait_for_timeout(400)
+    tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400)
     left = sum(1 for v in SL()['sessions'][swid]['sets'].values() for y in v if not y.get('done'))
     chk('finish: Focus asks once, naming the unticked sets', sp.locator('.lc-dialog').count() == 1 and f' {left} set' in (sp.text_content('#lc-msg') or ''), sp.text_content('#lc-msg') if sp.locator('#lc-msg').count() else None)
     tap(sp, '[data-lc="no"]'); sp.wait_for_timeout(400)
     chk('finish: “Cancel” returns to the workout with nothing saved to history', sp.locator('.lc-dialog').count() == 0 and len(SL().get('history', [])) == hist_n0 and SL()['sessions'][swid]['sets'][se][si_].get('done'))
-    tap(sp, '.fx-sub [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500)
+    tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500)
     h0 = SL().get('history', [])
     chk('finish anyway: one history entry with the ticked and unticked sets; session closed', len(h0) == hist_n0 + 1 and h0[0].get('workoutId') == swid and any(y.get('done') for e in h0[0]['exercises'] for y in e['sets']) and not any(y.get('done') for v in ((SL()['sessions'].get(swid) or {}).get('sets') or {}).values() for y in v))
     hok = False

@@ -8,7 +8,7 @@ let pass = 0, fail = 0;
 const eq = (n, got, want) => { const ok = JSON.stringify(got) === JSON.stringify(want); ok ? pass++ : fail++; console.log((ok ? 'PASS ' : 'FAIL ') + n + (ok ? '' : `\n       wanted ${JSON.stringify(want)}\n       got    ${JSON.stringify(got)}`)); };
 const until = async (fn, ms = 9000) => { const t = Date.now(); let v; while (Date.now() - t < ms) { v = await fn(); if (v) return v; await sleep(100); } return v; };
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.png': 'image/png' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.woff2': 'font/woff2', '.png': 'image/png' };
 const serve = () => new Promise((ok) => { const s = http.createServer((q, a) => { let p = decodeURIComponent(q.url.split('?')[0]); if (p === '/') p = '/index.html'; const f = path.join(ROOT, p);
   if (p === '/liftly-config.js' || !fs.existsSync(f)) { a.writeHead(p === '/liftly-config.js' ? 200 : 404, { 'content-type': 'text/javascript' }); return a.end(''); }
   let body = fs.readFileSync(f); if (p === '/index.html' && /old-index/.test(q.url)) body = String(body).replace(/.*liftly-sync\.js.*\n/, '');
