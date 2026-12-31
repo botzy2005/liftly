@@ -103,7 +103,11 @@
   html.look .app-sidebar{position:sticky!important;top:0!important;z-index:800!important;display:flex!important;flex-direction:row!important;align-items:center!important;gap:2px!important;width:auto!important;height:var(--bar)!important;padding:0 var(--side)!important;border:0!important;background:var(--black)!important;overflow:visible!important}
   html.look .app-sidebar :is(.brand-mark,.brand small),html.look .app-sidebar :is(.side-label,.sidebar-bottom){display:none!important}
   html.look .app-sidebar .brand{margin:0 clamp(10px,2.4vw,34px) 0 0!important}
-  html.look :is(.app-sidebar .brand-word,.app-logo){font-family:var(--face)!important;font-stretch:125%!important;font-weight:900!important;font-size:24px!important;line-height:1!important;letter-spacing:-.03em!important;text-transform:capitalize!important;color:var(--bone)!important;text-decoration:none!important}
+  /* The logo, everywhere: LIFTLY with its I lifted off the L. The word itself stays in the page for screen readers and forced colours. The icons folder holds the same mark. */
+  html.look{--logo:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -810 2058 810'%3E%3Cpath fill='%23F4F1ED' d='M0-688H138V-122H330V0H0ZM408-688H751V-556H561V-393H717V-260H561V0H408ZM774-688H1206V-555H1067V0H915V-555H774ZM1267-688H1420V-132H1624V0H1267ZM1575-688H1731L1817-428 1909-688H2058L1893-269V0H1740V-269Z'/%3E%3Cpath fill='%23D80F1D' d='M192-810H330V-244H192Z'/%3E%3C/svg%3E")!important}
+  html.look :is(.app-sidebar .brand-word,.app-logo,.lx-logo){box-sizing:content-box!important;flex:none!important;width:82px!important;height:32px!important;overflow:hidden!important;background:var(--logo) left center/auto 32px no-repeat!important;color:var(--bone)!important;font-size:24px!important;font-weight:900!important;line-height:1!important;white-space:nowrap!important;text-indent:200px!important;text-decoration:none!important;text-transform:none!important}
+  html.look .app-sidebar .brand-word{display:block!important}
+  @media(forced-colors:active){html.look :is(.app-sidebar .brand-word,.app-logo,.lx-logo){background:none!important;text-indent:0!important}}
   html.look .app-sidebar .tab{position:relative!important;display:flex!important;align-items:center!important;width:auto!important;height:48px!important;min-height:0!important;margin:0!important;padding:0 clamp(7px,1vw,14px)!important;border:0!important;border-radius:0!important;background:none!important;font-family:var(--face)!important;font-stretch:108%!important;font-weight:600!important;font-size:15px!important;letter-spacing:0!important;text-transform:none!important;white-space:nowrap!important;color:var(--grey)!important;box-shadow:none!important}
   html.look .app-sidebar .tab .ti{display:none!important}
   html.look .app-sidebar .tab:hover{color:var(--bone)!important}
@@ -1631,7 +1635,7 @@
   html.look .lx-n{font-family:var(--face)!important;font-stretch:62%!important;font-weight:800!important;line-height:.86!important;letter-spacing:-.015em!important;word-spacing:.08em!important;text-transform:uppercase!important;overflow-wrap:break-word!important;margin:0!important;color:var(--bone)!important}
   html.look .lx-n>span{display:block!important}
   html.look .lx-k{margin:0!important;font-size:17px!important;font-stretch:112%!important;font-weight:700!important;line-height:1.35!important;color:var(--bone)!important}
-  html.look .lx-logo{font-family:var(--face)!important;font-stretch:125%!important;font-weight:900!important;font-size:24px!important;line-height:1!important;letter-spacing:-.03em!important;color:var(--bone)!important;text-decoration:none!important;text-transform:none!important}
+  html.look .lx-logo{display:inline-block!important}
   html.look .lx-b{display:inline-flex!important;align-items:center!important;justify-content:center!important;min-height:60px!important;margin:0!important;padding:8px 30px!important;border:0!important;border-radius:4px!important;background:var(--red)!important;color:#fff!important;font-family:var(--face)!important;font-stretch:112%!important;font-weight:750!important;font-size:17px!important;line-height:1.2!important;letter-spacing:0!important;text-transform:none!important;text-decoration:none!important;cursor:pointer!important;transition:transform .12s var(--out),background-color .12s!important}
   html.look .lx-b:hover{background:var(--red-down)!important}
   html.look .lx-b:active{transform:scale(.975)!important;transition-duration:.07s!important}
@@ -1670,8 +1674,10 @@
   html.look .ob-backdrop{z-index:13500!important}
   html.look .lx-two{position:relative!important;display:grid!important;grid-template-columns:1.25fr 1fr!important;width:100%!important;max-width:none!important;min-height:100vh!important;min-height:100dvh!important;margin:0!important;padding:0!important;border:0!important;border-radius:0!important;box-shadow:none!important;background:var(--black)!important;color:var(--bone)!important;font-family:var(--face)!important;font-size:17px!important;line-height:1.5!important}
   html.look .lx-l{position:relative!important;min-width:0!important;overflow:hidden!important;isolation:isolate!important;display:flex!important;flex-direction:column!important;justify-content:flex-end!important;padding:104px 48px 52px!important}
-  html.look .lx-l>:is(.lx-k,.lx-n,.lx-logo,.ob-steps){position:relative!important;z-index:1!important;-webkit-text-stroke:5px var(--black)!important;paint-order:stroke fill!important}
-  html.look .lx-l>.lx-logo{position:absolute!important;left:48px!important;top:28px!important}
+  html.look .lx-l>:is(.lx-k,.lx-n,.ob-steps){position:relative!important;z-index:1!important;-webkit-text-stroke:5px var(--black)!important;paint-order:stroke fill!important}
+  html.look .lx-l>.lx-logo{position:absolute!important;z-index:1!important;left:48px!important;top:28px!important}
+  /* on the red plate a red I would vanish: one colour there, with the outline the headings have */
+  @media(forced-colors:none){html.look .ob-dialog .lx-l>.lx-logo{width:88px!important;height:37px!important;margin:-3px 0 0 -3px!important;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-64 -874 2186 938'%3E%3Cpath fill='%23F4F1ED' stroke='%230A0A0B' stroke-width='127' paint-order='stroke' d='M0-688H138V-122H330V0H0ZM408-688H751V-556H561V-393H717V-260H561V0H408ZM774-688H1206V-555H1067V0H915V-555H774ZM1267-688H1420V-132H1624V0H1267ZM1575-688H1731L1817-428 1909-688H2058L1893-269V0H1740V-269ZM192-810H330V-244H192Z'/%3E%3C/svg%3E") left center/auto 37px no-repeat!important}}
   html.look .lx-l>.lx-k{margin:0 0 20px!important}
   html.look .lx-l>.lx-n{-webkit-text-stroke-width:.07em!important;line-height:.82!important;outline:0!important}
   html.look .lx-f{position:relative!important;min-width:0!important;display:flex!important;flex-direction:column!important;background:var(--graphite)!important;padding:56px clamp(28px,5vw,76px) 48px!important}
@@ -2208,11 +2214,12 @@
   html.look .sc-ru :is(li,div>p){max-width:42em!important;padding:0 0 22px!important;font-size:17px!important}
   html.look .sc-src{display:flex!important;flex-wrap:wrap!important;gap:4px 28px!important}
   html.look .sc-src .lx-a{white-space:normal!important}
+  @media(min-width:761px) and (max-width:1340px){html.look .fp-top{background:var(--black)!important}} /* the plate reaches the menu at these widths */
   @media(min-width:1101px) and (max-width:1300px){
     html.look .fp-mo article{padding-left:32px!important;padding-right:32px!important}
   }
   @media(max-width:1100px){
-    html.look .fp-top{gap:20px!important}
+    html.look .fp-top{gap:12px!important}
     html.look .fp nav a{padding:0 9px!important}
     html.look .fp-mo article,html.look .fp-mo article:nth-child(n){grid-column:span 6!important;padding:40px 32px!important}
     html.look .fp-mo article:nth-child(5){grid-column:1/-1!important;min-height:0!important}
