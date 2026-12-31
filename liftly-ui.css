@@ -2325,7 +2325,7 @@
   @media(forced-colors:active){
     html.look :is(button,[role=button],a:is(.button,.lx-b),.sc-ix a,select,textarea,input:not([type=checkbox],[type=radio],[type=range],.lx-num input,.day-nav input),summary,label:is(.button,.photo-label),.lx-chip>span,.ob-option,.build-switch-ui,.day-nav label,.fx-jump,.lx-num,.pg-chart:has(.pg-scrub),#_#_){outline:1px solid ButtonText!important;outline-offset:-1px!important}
     html.look :is(summary,.fx-set,.smart-log textarea,.fh-quick,.pg-lift button,button:is(.text-link,.lx-a,.hl-link,.fx-link,.fx-more),#_#_){padding-inline:10px!important} /* these start flush with the page: keep the words off their own edge */
-    html.look :is(.day-nav,.today-fuel-card .td-top,.weight-current>span,#_#_){position:relative!important;z-index:2!important} /* the backing behind big numbers would cover them */
+    html.look :is(.day-nav,.today-fuel-card .td-top,.weight-current>span,.track,#_#_){position:relative!important;z-index:2!important} /* the backing behind big numbers would cover them */
     html.look :is(.button.lime,.hl-btn.primary,.fx-btn,.lx-b:not(.quiet,.dark),.acct-btn.primary,#_#_){outline-width:3px!important;outline-offset:-3px!important}
     html.look :is(.aw-days .rng,.fx-rir .aim,#_#_){outline:3px double ButtonText!important;outline-offset:-3px!important} /* days inside the vacation; the effort the plan aims for */
 
@@ -2346,5 +2346,42 @@
     html.look :is(.fx-ord,.fx-sets,.app-sidebar,.lp-chips,#_#_) :is([aria-current]:focus-visible,[aria-pressed=true]:focus-visible,#_#_){outline-color:HighlightText!important;outline-offset:-6px!important}
 
     html.look :is(.modal,.lp-modal,.lc-dialog,.led-card,.yc-dialog,#liftly-toast,#_#_){outline:2px solid CanvasText!important;outline-offset:-2px!important}
+
+    /* Charts and bars. Filled: done, eaten, on target. Highlight: today, or now. Outline: planned, or under target. Dashes: planned but not logged. Stripes: under six sets.
+       The lines on the charts keep their red; it reads on black and on white. */
+    html.look :is(.track,.track i,.session-progress,.session-progress span,.day-cell>span>i,.day-cell u,.td-spark i,.fh-load,.fh-load u,.fh-seg i,.fh-14 :is(i,u),.fh-legend span,.cs-bars :is(i,.last b),.rs-row i,.muscle-row :is(i,u),.consistency i,.pg-legend span,.pg-now,.pg-read u,:is(.pg-mini,.pg-big-line) i,.hl-rest .fl,.cbubble.pending i,.fp-wk i,.fp-blk i,.fp-bar,.fp-bar i,.fp-lad i,#_#_){forced-color-adjust:none!important}
+    html.look :is(.fh-legend span,.pg-legend span,.pg-now b,#_#_){color:CanvasText!important}
+    html.look :is(.track,.session-progress,.fh-load,.day-cell>span>i,.fh-14 .fh-under,.fh-14 .fh-over,.cs-bars i,.consistency .cg-next,.fp-bar,.fp-wk i,.fp-blk .m,.fp-lad i,.fx-set .tk,#_#_){background:none!important;box-shadow:none!important;color:CanvasText!important;outline:1px solid CanvasText!important;outline-offset:-1px!important}
+    html.look :is(.track i,.session-progress span,.day-cell.done>span>i,.td-spark i,.fh-14 .fh-hit,.cs-bars .last i,.rs-row i,.muscle-row :is(i,u),.consistency .cg-done,.pg-read u,:is(.pg-mini,.pg-big-line) i,.fp-wk .on i,.fp-blk i:not(.m),.fp-bar i,.fp-lad i:last-child,#_#_){background:CanvasText!important}
+    html.look :is(.cs-bars .last b,.fp-lad i:last-child,#_#_){color:Canvas!important}
+    html.look :is(.day-cell u,.fh-seg i,.fh-14 .fh-today,.consistency .cg-now,.hl-rest .fl,.cbubble.pending i,#_#_){background:Highlight!important}
+    html.look :is(.fh-seg span,#_#_),html.look :is(.fh-seg span b,#_#_){forced-color-adjust:none!important;color:HighlightText!important}
+    html.look :is(.hl-rest .fl,#_#_){right:auto!important;width:8px!important} /* a strip that empties beside the clock, so the words stay on a plain ground */
+    html.look :is(.day-cell.today:not(.done)>span>i,.cs-bars .next i,#_#_){outline:3px solid Highlight!important;outline-offset:-3px!important}
+    html.look :is(.day-cell.miss>span>i,.consistency .cg-miss,#_#_){background:none!important;outline:2px dashed CanvasText!important;outline-offset:-2px!important}
+    html.look :is(.fh-14 .fh-none,#_#_){background:GrayText!important}
+    html.look :is(.fh-14 u,.fh-load u,#_#_){background:CanvasText!important;outline:1px solid Canvas!important}
+    html.look :is(.consistency .cg-rest,.rs-row span,#_#_){box-sizing:border-box!important;border-bottom:1px solid GrayText!important}
+    html.look :is(.muscle-row.low i,#_#_),html.look :is(.pg-legend .m-low,#_#_)::before{background:repeating-linear-gradient(0deg,CanvasText 0 2px,Canvas 2px 4px)!important}
+    html.look :is(.fx-set[aria-current] .tk,#_#_){outline-color:HighlightText!important}
+    html.look :is(.td-lifts .cur,#_#_){padding-inline:10px!important;outline:3px solid Highlight!important;outline-offset:-3px!important}
+    html.look :is(.td-spark i,:is(.pg-mini,.pg-big-line) i,#_#_){outline:2px solid Canvas!important;outline-offset:0!important}
+    html.look :is(.pg-now,#_#_)::before{background:CanvasText!important;outline:3px solid Canvas!important}
+    /* the keys under the charts match their marks */
+    html.look :is(.fh-legend .hit,.pg-legend :is(.l-dot,.l-bar,.m-six,.cg-l.done),#_#_)::before{background:CanvasText!important;opacity:1!important}
+    html.look :is(.fh-legend .today,.pg-legend .cg-l.now,#_#_)::before{background:Highlight!important}
+    html.look :is(.pg-legend .cg-l.next,#_#_)::before{background:none!important;box-shadow:none!important;outline:1px solid CanvasText!important;outline-offset:-1px!important}
+    html.look :is(.pg-legend .cg-l.miss,#_#_)::before{background:none!important;outline:2px dashed CanvasText!important;outline-offset:-2px!important}
+    html.look :is(.pg-legend :is(.l-target,.k-trend,.k-plan),#_#_)::before{border-top-color:CanvasText!important}
+    /* drawn charts: the browser leaves their colours alone, and light grey on white cannot be seen */
+    html.look :is(.wc-axis,.wc-bar,.fh-bar.fh-hit,.gc-cone,.fp-line circle,.led-joint,.led-disc,#_#_){fill:CanvasText!important}
+    html.look :is(.wc-dot,.gc-hit,#_#_){fill:CanvasText!important;stroke:Canvas!important;stroke-width:1!important;opacity:1!important}
+    html.look :is(.pg-dots,.wc-target,.gc-trend,.gc-plan,.gc-today,.led-body,.led-ground,.led-weight,#_#_){stroke:CanvasText!important;stroke-opacity:1!important;opacity:1!important}
+    html.look :is(.fh-bar:not(.fh-hit,.fh-today),#_#_){fill:Canvas!important;stroke:CanvasText!important;stroke-width:1!important}
+    html.look :is(.fh-bar.fh-today,#_#_){fill:Highlight!important}
+    html.look :is(.fh-chart .fh-none,.gc-gap,#_#_){fill:GrayText!important}
+    html.look :is(.gc-vac,#_#_){fill:GrayText!important;fill-opacity:.3!important}
+    html.look :is(.gc-mile,#_#_){stroke:CanvasText!important;stroke-opacity:.45!important}
+    html.look :is(.pg-area,#_#_){fill:Canvas!important}
   }
 }
