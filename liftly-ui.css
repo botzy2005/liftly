@@ -976,6 +976,7 @@
   html.look .app-main .day-nav label:focus-within{outline:3px solid var(--bone)!important;outline-offset:2px!important}
   html.look .app-main .day-nav input{position:absolute!important;inset:0!important;width:100%!important;height:100%!important;min-height:0!important;margin:0!important;opacity:0!important;cursor:pointer!important}
   html.look .app-main .liftly-food-remaining{position:relative!important;display:block!important;margin:34px 0 0 -.015em!important;font-size:min(420px,51cqw,46svh)!important;line-height:.74!important;letter-spacing:-.025em!important;white-space:nowrap!important;color:var(--bone)!important}
+  html.look .app-main :is(.liftly-food-remaining,.pg-big){pointer-events:none!important} /* its letters reach over the buttons above: a tap goes to the button */
   html.look .app-main .liftly-food-remaining.over,html.look .app-main .liftly-food-remaining.over.rolling::before{color:var(--hot)!important}
   html.look .app-main .fuel-page :is(.liftly-food-remaining,.fh-macro strong,.slot-head>b,.fh-big).rolling{color:transparent!important}
   html.look .app-main .fh-load{position:relative!important;height:112px!important;margin:min(96px,12.6cqw) 0 0!important;overflow:hidden!important;background:var(--graphite)!important}
@@ -1442,11 +1443,6 @@
   html.look .app-main .pg-page .pg-prs small{grid-column:1/-1!important;font-size:14px!important;line-height:1.45!important;color:var(--grey)!important}
   html.look .app-main .pg-lifts>.fh-fold{border-top:1px solid var(--rule)!important;border-bottom:0!important}
   /* weeks, sets, goal */
-  html.look .app-main .pg-three{overflow:clip!important;display:grid!important;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(0,.85fr)!important;margin:0 calc(50% - 50vw)!important;padding:0 var(--bleed)!important}
-  html.look .app-main .pg-three>section{margin:0!important;padding:44px 48px 40px!important;background:none!important}
-  html.look .app-main .pg-three>section:first-child{padding-left:0!important}
-  html.look .app-main .pg-three>section:last-child{padding-right:0!important}
-  html.look .app-main .pg-three>.pg-muscles{background:var(--graphite)!important}
   html.look .app-main .pg-page .consistency{display:grid!important;grid-template-columns:max-content repeat(12,minmax(0,1fr))!important;gap:6px!important;align-items:center!important;margin:0!important;padding:0!important;overflow:visible!important}
   html.look .app-main .consistency span{padding:0 8px 0 0!important;font-size:14px!important;color:var(--grey)!important}
   html.look .app-main .consistency i{display:block!important;height:clamp(18px,calc(150px/var(--rows)),46px)!important;margin:0!important;border:0!important;border-radius:0!important;background:transparent!important}
@@ -1464,13 +1460,8 @@
   html.look .app-main .rs-row i.lo{height:30%!important;background:var(--hot)!important}
   html.look .app-main .rs-row i.mid{height:62%!important;background:var(--bone)!important}
   html.look .app-main .rs-row i.hi{height:100%!important;background:var(--bone)!important}
-  html.look .app-main .muscle-list .muscle-row{display:grid!important;grid-template-columns:112px minmax(0,1fr) 24px!important;align-items:center!important;gap:14px!important;min-height:36px!important;margin:0!important;padding:0!important;border:0!important}
-  html.look .app-main .muscle-list .muscle-row span{font-size:15px!important;font-weight:600!important;line-height:1.2!important;color:var(--bone)!important}
-  html.look .app-main .muscle-list .muscle-row b{font-size:15px!important;font-weight:700!important;text-align:right!important;color:var(--bone)!important}
-  html.look .app-main .muscle-list .muscle-row.low b{color:var(--hot)!important}
   html.look .app-main .muscle-row>div{position:relative!important;height:16px!important}
   html.look .app-main .muscle-row i{position:absolute!important;inset:0!important;transform-origin:left!important;background:var(--bone)!important}
-  html.look .app-main .muscle-row.low i{background:var(--hot)!important}
   html.look .app-main .muscle-row u{position:absolute!important;top:-10px!important;bottom:-10px!important;width:1px!important;background:var(--edge)!important}
   html.look .app-main .pg-muscles .fh-fold,html.look .app-main .pg-goal .fh-fold{margin-top:22px!important;border-top:1px solid var(--rule)!important;border-bottom:0!important}
   html.look .app-main .pg-page .pg-when{margin:26px 0 18px!important;font-size:clamp(72px,7.2vw,108px)!important;line-height:.8!important;color:var(--bone)!important}
@@ -1568,13 +1559,6 @@
     html.look .app-main .pg-lift:nth-child(6n+1).open button{box-shadow:0 0 0 100vw var(--steel)!important;clip-path:inset(0 0 0 -100vw)!important}
     html.look .app-main .pg-page .pg-tiles{grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:28px 24px!important}
     html.look .app-main .pg-page .pg-tiles.pg-kcal{grid-template-columns:1fr!important}
-    html.look .app-main .pg-three{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
-    html.look .app-main .pg-three>section{padding:36px 32px!important}
-    html.look .app-main .pg-three>.pg-muscles{padding-right:0!important;box-shadow:0 0 0 100vw var(--graphite)!important;clip-path:inset(0 -100vw 0 0)!important}
-    html.look .app-main .pg-three>.pg-goal{grid-column:1/-1!important;display:grid!important;grid-template-columns:1fr 1fr!important;gap:0 64px!important;padding:36px 0!important;border-top:1px solid var(--rule)!important}
-    html.look .app-main .pg-goal>:is(.fh-fold,h4){grid-column:1/-1!important}
-    html.look .app-main .pg-goal>.pg-maint{grid-column:2!important;grid-row:2/4!important;margin-top:26px!important}
-    html.look .app-main .pg-goal:not(:has(.pg-when))>.pg-maint{grid-column:1/-1!important;grid-row:auto!important}
     html.look .app-main .pg-curve{grid-template-columns:minmax(0,1fr)!important;gap:28px!important}
     html.look .app-main .pg-curve>.pg-head{margin:0!important}
     html.look .app-main .pg-lift-more{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
@@ -1616,10 +1600,6 @@
     html.look .app-main .pg-lift:nth-child(4n+1):nth-child(n):nth-child(n):nth-child(n).open button{box-shadow:0 0 0 100vw var(--steel)!important;clip-path:inset(0 0 0 -100vw)!important}
     html.look .app-main .pg-lift strong{font-size:74px!important}
     html.look .app-main .pg-lift-more{grid-template-columns:minmax(0,1fr)!important;padding-top:26px!important}
-    html.look .app-main .pg-three{display:block!important}
-    html.look .app-main .pg-three>section{padding:36px 0!important}
-    html.look .app-main .pg-three>.pg-muscles{margin:0 calc(50% - 50vw)!important;padding:36px var(--bleed) 24px!important;box-shadow:none!important;clip-path:none!important}
-    html.look .app-main .pg-three>.pg-goal{display:block!important;border:0!important}
     html.look .app-main .pg-page .consistency{gap:4px!important}
     html.look .app-main .consistency i{height:clamp(18px,calc(120px/var(--rows)),36px)!important}
     html.look .app-main .pg-page .pg-when{font-size:min(30vw,120px)!important}
@@ -1654,6 +1634,88 @@
   html.look .app-main :is(.pg-top .range-chips,.coach-chips) button{transition:transform .12s var(--out),background-color .12s!important}
   @media(prefers-reduced-motion:no-preference){html.look .app-main .cbubble.pending i{animation:wait 8s cubic-bezier(.1,.7,.2,1) forwards!important}}
   @media(prefers-reduced-motion:reduce){html.look .app-main :is(.pg-lift button strong,.pg-top .range-chips button,.coach-chips button,.fh-fold>summary::after){transition:none!important}html.look .app-main :is(.pg-lift button:active strong,.pg-top .range-chips button:active,.coach-chips button:active){transform:none!important}}
+
+  /* ==== The pictures made of dots: your body on Progress, eaten and burned on Food ====
+     The pane holds the picture (liftly-dots.js) with its words on top; the same numbers stand beside it as a list.
+     .plain: no picture on this device, so the pane closes up around its words. */
+  html.look .app-main .dt-band{display:grid!important;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)!important;margin:0 calc(50% - 50vw)!important;padding:0 var(--bleed)!important;border-bottom:1px solid var(--rule)!important;overflow:clip!important}
+  html.look .app-main .dt-pane{position:sticky!important;top:var(--bar)!important;align-self:start!important;display:flex!important;flex-direction:column!important;height:clamp(560px,calc(100svh - var(--bar)),760px)!important;margin:0!important;padding:36px 48px 36px 0!important;scroll-margin-top:var(--bar)!important}
+  html.look .app-main .dt-sky{position:absolute!important;top:0!important;right:0!important;width:calc(17.74% + 50vw)!important;height:100%!important;max-width:none!important}
+  html.look .app-main .dt-pane>:not(.dt-sky,.dt-tags,.dt-look){position:relative!important}
+  html.look .app-main .dt-top{display:flex!important;flex-wrap:wrap!important;align-items:center!important;justify-content:space-between!important;gap:12px 20px!important;min-height:46px!important}
+  html.look .app-main .dt-top h4{margin:0!important}
+  html.look .app-main .dt-top .range-chips{display:flex!important;gap:4px!important;margin:0!important}
+  html.look .app-main .dt-top .range-chips button{min-width:58px!important;height:46px!important;min-height:46px!important;margin:0!important;padding:0 14px!important;font-size:15px!important;font-stretch:108%!important;font-weight:700!important}
+  html.look .app-main .dt-turn{flex:1!important;min-height:0!important;margin:8px 0!important;border-radius:4px!important;touch-action:pan-y!important;cursor:grab!important}
+  html.look .app-main .dt-turn:active{cursor:grabbing!important}
+  html.look .app-main .dt-turn:focus-visible{outline:3px solid var(--bone)!important;outline-offset:-3px!important}
+  html.look .app-main .dt-look{position:relative!important;z-index:1!important;align-self:flex-end!important;margin:12px 0 -58px!important;min-height:46px!important} /* under the days, however many rows they take, and over the picture */
+  html.look .app-main .dt-look[hidden]{display:none!important}
+  html.look .app-main .dt-tags{position:absolute!important;top:0!important;right:0!important;width:calc(17.74% + 50vw)!important;height:100%!important;overflow:clip!important;pointer-events:none!important}
+  html.look .app-main .dt-tags p{position:absolute!important;left:0!important;top:0!important;margin:0!important;white-space:nowrap!important;text-align:center!important;font-size:16px!important;font-weight:650!important;line-height:1.1!important;color:var(--hot)!important;text-shadow:0 0 4px var(--black),0 0 8px var(--black),0 0 14px var(--black)!important}
+  html.look .app-main .dt-tags p.white{color:var(--bone)!important}
+  html.look .app-main .dt-tags b{display:block!important;font-family:var(--face)!important;font-stretch:62%!important;font-weight:800!important;font-size:34px!important;line-height:.95!important;color:inherit!important}
+  html.look .app-main .dt-tags .dim{font-size:14px!important;font-weight:500!important;color:var(--grey)!important}
+  html.look .app-main .dt-tags .gap{font-family:var(--face)!important;font-stretch:62%!important;font-weight:800!important;font-size:30px!important}
+  html.look .app-main .dt-say{display:flex!important;align-items:flex-end!important;gap:16px!important;min-height:112px!important;margin:0!important;font-size:22px!important;font-weight:650!important;line-height:1.2!important;color:var(--bone)!important}
+  html.look .app-main .dt-say>b{flex:none!important;font-family:var(--face)!important;font-stretch:62%!important;font-weight:800!important;font-size:150px!important;line-height:.74!important;letter-spacing:-.01em!important;color:var(--bone)!important}
+  html.look .app-main .dt-say>span{padding-bottom:1px!important;text-wrap:balance!important}
+  html.look .app-main .dt-say small{display:block!important;margin-top:2px!important;font-size:16px!important;font-weight:450!important;line-height:1.35!important;color:var(--grey)!important}
+  html.look .app-main .dt-band>:is(.pg-muscles,.dt-list){position:relative!important;isolation:isolate!important;margin:0!important;padding:40px 0 36px 48px!important;background:var(--graphite)!important}
+  html.look .app-main .dt-band>:is(.pg-muscles,.dt-list)::after{content:""!important;position:absolute!important;z-index:-1!important;inset-block:0!important;left:100%!important;width:50vw!important;background:var(--graphite)!important}
+  html.look .app-main .dt-list h4:not(#_){margin:0 0 10px!important}
+  html.look .app-main .dt-list :is(ul,p)+h4:not(#_){margin-top:34px!important}
+  html.look .app-main .dt-rows{list-style:none!important;margin:0!important;padding:0!important}
+  html.look .app-main .dt-list .fh-dim:last-child{margin-top:24px!important}
+  html.look .app-main .dt-band .muscle-row{display:grid!important;grid-template-columns:112px minmax(0,1fr) 24px!important;align-items:center!important;gap:14px!important;width:100%!important;min-height:44px!important;margin:0!important;padding:0!important;border:0!important;border-radius:4px!important;background:none!important;color:var(--bone)!important;font-family:inherit!important;text-align:left!important}
+  html.look .app-main .dt-rows .muscle-row{grid-template-columns:112px minmax(0,1fr) 44px!important}
+  html.look .app-main .dt-band .muscle-row span{font-size:15px!important;font-weight:600!important;line-height:1.2!important;color:inherit!important}
+  html.look .app-main .dt-band .muscle-row b{font-size:15px!important;font-weight:700!important;text-align:right!important;color:inherit!important}
+  html.look .app-main .dt-band .muscle-list{gap:0!important}
+  html.look .app-main .dt-band .muscle-row i{background:#FF2A35!important}
+  html.look .app-main .dt-rows .muscle-row i{background:var(--red)!important}
+  html.look .app-main .dt-band .muscle-row.low i{background:#A80F1A!important}
+  html.look .app-main .dt-rows .muscle-row.white i{background:var(--bone)!important}
+  html.look .app-main .dt-band .muscle-row.none{color:var(--grey)!important}
+  html.look .app-main .dt-band button.muscle-row{cursor:pointer!important}
+  html.look .app-main .dt-band button.muscle-row:focus-visible{outline:3px solid var(--bone)!important;outline-offset:2px!important}
+  html.look .app-main .dt-band button.muscle-row[aria-pressed=true]{width:calc(100% + 24px)!important;margin:0 -12px!important;padding:0 12px!important;background:var(--bone)!important;color:var(--black)!important}
+  html.look .app-main .dt-band button.muscle-row[aria-pressed=true].white i{background:var(--black)!important}
+  html.look .app-main .pg-legend .m-many::before{background:#FF2A35!important}
+  html.look .app-main .pg-legend .m-low::before{background:#A80F1A!important}
+  html.look .app-main .dt-band.plain .dt-pane{position:static!important;height:auto!important}
+  html.look .app-main .dt-band.plain :is(.dt-turn,.dt-look,.dt-tags,.dt-sky){display:none!important}
+  html.look .app-main .dt-band.plain .dt-say{margin-top:34px!important}
+  html.look .app-main .pg-two{overflow:clip!important;display:grid!important;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr)!important}
+  html.look .app-main .pg-two>section{margin:0!important;padding:44px 0 40px!important;background:none!important}
+  html.look .app-main .pg-two>.pg-goal{padding-left:48px!important}
+  @media(max-width:1180px){
+    html.look .app-main .pg-two{grid-template-columns:minmax(0,1fr) minmax(0,1fr)!important}
+    html.look .app-main .pg-two>section{padding:36px 0!important}
+    html.look .app-main .pg-two>.pg-goal{padding-left:32px!important}
+    html.look .app-main .dt-pane{padding-right:32px!important}
+    html.look .app-main .dt-band>:is(.pg-muscles,.dt-list){padding-left:32px!important}
+    html.look .app-main .dt-say{font-size:18px!important}
+    html.look .app-main .dt-say>b{font-size:110px!important}
+    html.look .app-main .dt-say small{font-size:15px!important}
+  }
+  @media(max-width:760px){
+    html.look .app-main .pg-two{display:block!important}
+    html.look .app-main .pg-two>.pg-goal{padding-left:0!important}
+    html.look .app-main .dt-band{display:block!important}
+    html.look .app-main .dt-pane{position:relative!important;top:auto!important;height:clamp(500px,calc(100svh - 190px),640px)!important;padding:30px 0 24px!important}
+    html.look .app-main :is(.dt-sky,.dt-tags){width:100vw!important;right:calc(50% - 50vw)!important}
+    html.look .app-main .dt-top .range-chips{width:100%!important}
+    html.look .app-main .dt-top .range-chips button{flex:1!important;min-width:0!important;padding:0 4px!important}
+    html.look .app-main .dt-say{gap:14px!important;min-height:92px!important}
+    html.look .app-main .dt-say>b{font-size:min(30vw,124px)!important}
+    html.look .app-main .dt-band>:is(.pg-muscles,.dt-list){padding:32px 0 28px!important}
+    html.look .app-main .dt-band>:is(.pg-muscles,.dt-list)::after{left:calc(50% - 50vw)!important;width:100vw!important}
+    html.look .app-main .fh-burn:not(.plain)>.dt-list>:is(h4,ul){display:none!important}
+    html.look .app-main .fh-burn:not(.plain)>.dt-list{padding-top:20px!important}
+    html.look .app-main .fh-burn:not(.plain)>.dt-list>.fh-dim:last-child{margin-top:0!important}
+  }
+  @media(forced-colors:active){html.look .app-main .dt-pane{position:static!important;height:auto!important}html.look .app-main .dt-band>:is(.pg-muscles,.dt-list)::after{content:none!important}html.look .app-main .dt-band .muscle-row{padding-inline:12px!important}html.look .app-main :is(.dt-turn,.dt-look,.dt-tags,.dt-sky){display:none!important}html.look .app-main .fh-burn>.dt-list>:is(h4,ul){display:block!important}}
 
   /* ==== Sign-in, setup, pop-ups, history, vacation, front page and science ==== */
   /* Shared pieces. lx-n: the giant capitals. lx-k: a line over them. lx-b: button. lx-a: text button. lx-x: close. */
@@ -2423,9 +2485,9 @@
     html.look :is(.td-spark i,:is(.pg-mini,.pg-big-line) i,#_#_){outline:2px solid Canvas!important;outline-offset:0!important}
     html.look :is(.pg-now,#_#_)::before{background:CanvasText!important;outline:3px solid Canvas!important}
     /* the keys under the charts match their marks */
-    html.look :is(.fh-legend .hit,.pg-legend :is(.l-dot,.l-bar,.m-six,.cg-l.done),#_#_)::before{background:CanvasText!important;opacity:1!important}
+    html.look :is(.fh-legend .hit,.pg-legend :is(.l-dot,.l-bar,.m-six,.m-many,.cg-l.done),#_#_)::before{background:CanvasText!important;opacity:1!important}
     html.look :is(.fh-legend .today,.pg-legend .cg-l.now,#_#_)::before{background:Highlight!important}
-    html.look :is(.pg-legend .cg-l.next,#_#_)::before{background:none!important;box-shadow:none!important;outline:1px solid CanvasText!important;outline-offset:-1px!important}
+    html.look :is(.pg-legend :is(.cg-l.next,.m-none),#_#_)::before{background:none!important;box-shadow:none!important;outline:1px solid CanvasText!important;outline-offset:-1px!important}
     html.look :is(.pg-legend .cg-l.miss,#_#_)::before{background:none!important;outline:2px dashed CanvasText!important;outline-offset:-2px!important}
     html.look :is(.pg-legend :is(.l-target,.k-trend,.k-plan),#_#_)::before{border-top-color:CanvasText!important}
     /* drawn charts: the browser leaves their colours alone, and light grey on white cannot be seen */

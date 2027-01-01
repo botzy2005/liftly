@@ -1190,7 +1190,7 @@
     opts = opts || {};
     if (VIEWS.indexOf(v) < 0) v = 'today';
     var changed = ui.view !== v || !ui.inApp;
-    if (changed) { closePast(); closeStory(); ui.foodDay = null; ui.added = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
+    if (changed) { closePast(); closeStory(); ui.foodDay = null; ui.added = null; ui.muscle = ui.tower = 0; ui.bodyDay = ''; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
     var from = ui.inApp ? ui.view : v;
     ui.view = v; if ($('.app-main')) $('.app-main').dataset.view = v;
     $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); b.removeAttribute('aria-selected'); });
@@ -1952,17 +1952,59 @@
       '<details class="fh-fold" data-keep="targetOpen"' + (ui.targetOpen ? ' open' : '') + '><summary>How it is worked out</summary><p class="fh-dim">Complete food days and dated weigh-ins can suggest a change. Liftly proposes it with the reason; one day never changes anything. <a href="science.html#nutrition">Method</a></p>' +
       '<div class="liftly-research-stats"><div><small>Maintenance</small><strong>' + (t.maintenance ? t.maintenance.toLocaleString() + ' kcal' : '—') + '</strong><span>' + (l.ready ? 'Learned from your log' : t.valid ? 'Formula estimate, still learning' : 'Needs a Build setup') + '</span></div><div><small>Calibration</small><strong>' + Math.min(14, l.confirmedCount) + '/14</strong><span>Complete food days, and ' + Math.min(14, l.weighIns) + '/14 weigh-in days</span></div><div><small>Weight trend</small><strong>' + (trend == null ? 'Collecting' : signed(trend, 2) + ' kg/wk') + '</strong><span>Last 28 days</span></div></div>' + targetLogHtml() + '</details></section>';
   }
+  /* ---------- Eaten and burned, as two towers of dots ----------
+     Eaten is what you logged. Burned is an estimate and always called one: your daily burn (the same number as on Progress),
+     for the part of the day that has passed. It changes no target and is saved nowhere. */
+  function towerData(day) {
+    var maint = energyBalance().maint, now = new Date(), part = day === today() ? (now.getHours() * 60 + now.getMinutes()) / 1440 : 1;
+    var meals = slotGroups(dayMeals(day)).map(function (g, i) { return { id: i + 1, name: g.key === 'other' ? 'Earlier entries' : g.name, kcal: Math.round(g.t.kcal) }; }).filter(function (m) { return m.kcal > 0; });
+    var eaten = Math.round(mealTotals(dayMeals(day)).kcal), burned = maint ? Math.round(maint * part) : null;
+    return { day: day, meals: meals, eaten: eaten, burned: burned, whole: maint ? Math.round(maint) : null, burnId: 99, target: targets().calories, unit: Math.max(1, Math.ceil(Math.max(eaten, burned || 0) / 4600)) };
+  }
+  function towerSay(d) {
+    var n = function (v) { return Math.round(v).toLocaleString(); }, now = d.day === today(), gap = d.eaten - d.burned, left = d.target - d.eaten, m = d.meals.filter(function (x) { return x.id === ui.tower; })[0], big, text, more;
+    var goal = left < 0 ? n(-left) + ' over your target of ' + n(d.target) : n(left) + ' left of your ' + n(d.target) + ' target';
+    if (m) { big = m.kcal; text = 'kcal, ' + m.name.toLowerCase(); more = Math.round(m.kcal / d.target * 100) + '% of today’s target'; }
+    else if (ui.tower === d.burnId && d.burned != null) { big = d.burned; text = 'kcal burned' + (now ? ' so far' : ''); more = now ? 'An estimate, from ' + n(d.whole) + ' for a whole day' : 'An estimate for a whole day'; }
+    else if (!d.eaten) { big = d.burned || 0; text = d.burned == null ? 'kcal eaten' : 'kcal burned' + (now ? ' so far' : ''); more = now ? 'Log a meal and the red tower grows.' : 'Nothing is logged for this day.'; }
+    else if (d.burned == null) { big = d.eaten; text = 'kcal eaten'; more = 'Set up Build to see what you burn.'; }
+    else { big = Math.abs(gap); text = gap ? (gap > 0 ? 'more eaten than burned' : 'more burned than eaten') : 'Eaten and burned are even'; more = now ? goal : n(d.eaten) + ' eaten, about ' + n(d.burned) + ' burned' + (dayState(d.day).state === 'incomplete' ? '. You marked this day as not fully logged.' : ''); }
+    return '<b>' + n(big) + '</b><span>' + text + '<small>' + esc(more) + '</small></span>';
+  }
+  function towerList(d) {
+    var top = Math.max.apply(null, [1, d.burned || 0].concat(d.meals.map(function (m) { return m.kcal; }))), now = d.day === today();
+    var row = function (id, name, kcal, cls) { return '<li><button type="button" class="muscle-row' + cls + '" data-action="tower" data-tower="' + id + '" aria-pressed="' + (ui.tower === id) + '" aria-label="' + esc(name) + ', ' + kcal.toLocaleString() + ' kcal"><span>' + esc(name) + '</span><div><i style="transform:scaleX(' + (kcal / top).toFixed(3) + ')"></i></div><b>' + kcal.toLocaleString() + '</b></button></li>'; };
+    return '<h4>Eaten' + (now ? ' today' : '') + '</h4>' + (d.meals.length ? '<ul class="dt-rows">' + d.meals.map(function (m) { return row(m.id, m.name, m.kcal, ''); }).join('') + '</ul>' : '<p class="fh-dim">Nothing logged' + (now ? ' yet' : '') + '.</p>') +
+      '<h4>Burned' + (now ? ' so far' : '') + '</h4>' + (d.burned != null ? '<ul class="dt-rows">' + row(d.burnId, 'Estimate', d.burned, ' white') + '</ul>' : '<p class="fh-dim">Liftly estimates this from your Build setup. <button type="button" class="hl-link" data-go="build">Set up Build</button></p>') +
+      '<p class="fh-dim">One dot is ' + (d.unit > 1 ? d.unit + ' calories' : 'one calorie') + ' and a ring is ' + d.unit * 100 + '. The part lifted off is the difference.' + (d.burned != null ? ' Burned is an estimate: your daily burn of ' + d.whole.toLocaleString() + (now ? ', for the part of the day that has passed.' : '.') : '') + '</p>';
+  }
+  function towerBand(day) {
+    var d = towerData(day);
+    return '<section class="dt-band fh-burn" data-at="' + (d.burned || 0) + '">' + dotPane('towers', '<div class="dt-top"><h4>Eaten and burned</h4></div>', towerSay(d), 'Turn the towers') + '<div class="dt-list">' + towerList(d) + '</div></section>';
+  }
+  function pickTower(id) {
+    var host = $('#view-fuel'), band = $('.fh-burn', host); ui.tower = ui.tower === id ? 0 : id; if (!band) return;
+    $$('[data-tower]', band).forEach(function (b) { b.setAttribute('aria-pressed', Number(b.dataset.tower) === ui.tower); });
+    tell($('.dt-say', band), towerSay(towerData(foodDay()))); showDots(host);
+  }
+  // The day goes on while Food stays open: now and then the burned side catches up, in place.
+  function burnOn() {
+    var band = $('#view-fuel .fh-burn'); if (ui.view !== 'fuel' || !band || !onToday() || document.visibilityState === 'hidden') return;
+    var d = towerData(today()); if (d.burned == null || Math.abs(d.burned - num(band.dataset.at)) < 10) return;
+    band.dataset.at = d.burned; var say = $('.dt-say', band), list = $('.dt-list', band); say.removeAttribute('aria-live'); say.innerHTML = towerSay(d); if (!list.contains(document.activeElement)) list.innerHTML = towerList(d); showDots($('#view-fuel'));
+  }
   function renderFuel() {
     var host = $('#view-fuel'); if (!host) return;
     var day = foodDay(), past = !onToday(), meals = dayMeals(day), tt = mealTotals(meals), t = targets();
     if (refreshProposals()) save();
-    var editing = ui.food.editIndex != null;
+    var editing = ui.food.editIndex != null, back = dotFocus(host);
     host.innerHTML = '<div class="fuel-page"><h3 class="sr-only">Food & fuel</h3>' + (past ? '<p class="past-day" role="status"><span>You are looking at <b>' + esc(longDay(day)) + '</b>. Anything you add or change here is saved to that day.</span><button type="button" class="button small ghost" data-action="food-day" data-day="">Back to today</button></p>' : '') +
-      '<div class="fh">' + fuelNow(day, past, meals, tt, t) + '<div class="fh-add">' + smartLogPanel() + manualPanel(day, editing) + myRecipesPanel() + allFoodsPanel() + '</div></div>' +
+      '<div class="fh">' + fuelNow(day, past, meals, tt, t) + '<div class="fh-add">' + smartLogPanel() + manualPanel(day, editing) + myRecipesPanel() + allFoodsPanel() + '</div></div>' + towerBand(day) +
       '<div class="fh-three"><section class="todays-log"><div class="fh-head"><h4>Eaten ' + (past ? day === daysAgoKey(1) ? 'yesterday' : 'on ' + esc(fmtDateY(day)) : 'today') + '</h4><span class="panel-meta">' + (meals.length ? meals.length + ' entr' + (meals.length === 1 ? 'y' : 'ies') : '') + '</span></div>' + todayLogHtml(day) + dayStatesHtml(day) + '</section>' + foodHistoryPanel() + targetPanel(day, t) + '</div></div>';
     if (editing) fillFoodForm(app.meals[ui.food.editIndex] || ui.food.editRec);
     else updateFoodEstimate();
-    if (ui.view === 'fuel') { settle(host); settleLog(host, day); }
+    if (back && $(back, host)) $(back, host).focus({ preventScroll: true });
+    if (ui.view === 'fuel') { settle(host); settleLog(host, day); showDots(host); }
   }
 
   /* ---------- Log again: foods you log often, one tap ----------
@@ -2255,14 +2297,13 @@
   function weightTrend28() { var a = bwAnalysis(); return a.rate ? a.rate.kgWeek : null; }
   function dailyIntake() { var by = {}; app.meals.forEach(function (m) { if (m.date) by[m.date] = (by[m.date] || 0) + num(m.kcal); }); return by; }
   function workingSets(e) { return (e.sets || []).filter(function (s) { return s.done && !/warm/i.test(s.type || ''); }); }
-  function weeklyMuscleSets() {
-    var from = daysAgoKey(6), counts = {};
-    logger.history.forEach(function (h) {
-      var k = R.dateKey(h.date); if (!k || k < from) return;
-      (h.exercises || []).forEach(function (e) { var n = workingSets(e).length; if (n) { var g = group(e.name); counts[g] = (counts[g] || 0) + n; } });
-    });
+  function weekWorkouts() { var from = daysAgoKey(6); return logger.history.filter(function (h) { var k = R.dateKey(h.date); return k && k >= from; }); }
+  function setsByMuscle(list) {
+    var counts = {};
+    list.forEach(function (h) { (h.exercises || []).forEach(function (e) { var n = workingSets(e).length; if (n) { var g = group(e.name); counts[g] = (counts[g] || 0) + n; } }); });
     return counts;
   }
+  function weeklyMuscleSets() { return setsByMuscle(weekWorkouts()); }
   function topSetTrends() {
     var from = daysAgoKey(83), map = {};
     logger.history.slice().reverse().forEach(function (h) {
@@ -2394,10 +2435,84 @@
       (days.length ? '<div class="consistency" role="img" aria-label="' + n + ' workouts over the last 12 weeks" style="--rows:' + days.length + '">' + cells + '</div><p class="pg-legend">' + key + '</p>' : '<p class="pg-dim">Finish a workout and your weeks build up here.</p>') +
       '<p class="pg-week"><b>' + week.done + (week.planned ? ' of ' + week.planned : '') + '</b> workout' + ((week.planned || week.done) === 1 ? '' : 's') + ' this week</p>' + readinessStrip() + '</section>';
   }
+  /* ---------- Your body in dots: which muscles the last 7 days (or one day of them) trained ----------
+     The words, numbers and list are the real thing and always there. The picture is liftly-dots.js and comes on top. */
+  var BODY_MUSCLES = groups.slice(0, 11); // in the order the picture numbers them, from 1
+  function bodyData() {
+    var week = weekWorkouts(), days = [];
+    week.forEach(function (h) { var k = R.dateKey(h.date); if (days.indexOf(k) < 0) days.push(k); });
+    days.sort().reverse(); if (ui.bodyDay && days.indexOf(ui.bodyDay) < 0) ui.bodyDay = '';
+    var list = ui.bodyDay ? week.filter(function (h) { return R.dateKey(h.date) === ui.bodyDay; }) : week;
+    return { days: days.slice(0, 5), list: list, sets: setsByMuscle(list) };
+  }
+  function whichDay(k) { return k === today() ? 'today' : k === daysAgoKey(1) ? 'yesterday' : 'on ' + new Date(k + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'long' }); }
+  function bodySay(d) {
+    var when = ui.bodyDay ? whichDay(ui.bodyDay) : 'in the last 7 days', m = ui.muscle ? BODY_MUSCLES[ui.muscle - 1] : '', n = m ? d.sets[m] || 0 : Object.keys(d.sets).reduce(function (s, k) { return s + d.sets[k]; }, 0), names = [], more;
+    d.list.forEach(function (h) { if (!m) { if (names.indexOf(h.name) < 0) names.push(h.name); } else (h.exercises || []).forEach(function (e) { if (group(e.name) === m && workingSets(e).length && names.indexOf(e.name) < 0) names.push(e.name); }); });
+    if (m) more = names.length ? names.join(', ') : 'Nothing trained it ' + when + '.';
+    else if (!n) more = 'Finish a workout and the muscles you trained light up.';
+    else more = (ui.bodyDay ? names.join(', ') + ', ' : '') + BODY_MUSCLES.filter(function (g) { return d.sets[g]; }).length + ' of ' + BODY_MUSCLES.length + ' muscles trained';
+    return '<b>' + n + '</b><span>' + (n === 1 ? 'set ' : 'sets ') + (m ? 'for ' + esc(m.toLowerCase()) : when) + '<small>' + esc(more) + '</small></span>';
+  }
+  function dotPane(kind, top, say, turn) {
+    return '<div class="dt-pane" data-dots="' + kind + '">' + top + '<button type="button" class="button small ghost dt-look"' + (kind === 'body' ? '' : ' hidden') + '>See back</button><div class="dt-tags" aria-hidden="true"></div><div class="dt-turn" tabindex="0" role="slider" aria-label="' + turn + '" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" aria-valuetext="Front"></div>' +
+      '<p class="dt-say">' + say + '</p></div>';
+  }
+  function bodyBand() {
+    var d = bodyData(), chip = function (k, text, name) { var on = (ui.bodyDay || '') === k; return '<button type="button" data-action="body-day" data-day="' + k + '" class="' + (on ? 'selected' : '') + '" aria-pressed="' + on + '" aria-label="' + esc(name) + '">' + esc(text) + '</button>'; };
+    return '<section class="dt-band pg-body">' + dotPane('body', '<div class="dt-top"><h4>What you trained</h4>' + (d.days.length ? '<div class="range-chips" role="group" aria-label="Which workouts">' + chip('', '7 days', 'The last 7 days') + d.days.map(function (k) {
+      return chip(k, k === today() ? 'Today' : new Date(k + 'T12:00:00').toLocaleDateString(undefined, { weekday: 'short' }), longDay(k) + ', ' + weekWorkouts().filter(function (h) { return R.dateKey(h.date) === k; }).map(function (h) { return h.name; }).join(', ')); }).join('') + '</div>' : '') + '</div>', bodySay(d), 'Turn the body') + musclesCard(d.sets) + '</section>';
+  }
   function musclesCard(sets) {
-    var list = MAJOR_MUSCLES.concat(Object.keys(sets).filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; })).map(function (g, i) { return [g, sets[g] || 0, i]; }).sort(function (a, b) { return b[1] - a[1] || a[2] - b[2]; }), top = Math.max(12, list[0][1]);
-    return '<section class="pg-muscles"><div class="pg-head"><h4>Sets, last 7 days</h4></div>' + (Object.keys(sets).length ? '<ul class="muscle-list">' + list.map(function (x) { var major = MAJOR_MUSCLES.indexOf(x[0]) >= 0, share = x[1] / top; return '<li class="muscle-row' + (major && x[1] < 6 ? ' low' : '') + '"><span>' + esc(x[0]) + '</span><div><i data-bar="sets:' + esc(x[0]) + '" data-to="' + share.toFixed(3) + '" style="transform:scaleX(' + share.toFixed(3) + ')"></i>' + (major ? '<u style="left:' + (6 / top * 100).toFixed(1) + '%"></u>' : '') + '</div><b>' + x[1] + '</b></li>'; }).join('') + '</ul><p class="pg-legend"><span class="m-six">6 sets</span><span class="m-low">Fewer than 6</span></p>' : '<p class="pg-dim">Finish a workout to see your sets for each muscle group.</p>') +
-      fold('setsOpen', 'Why 6 sets', '<p class="pg-dim">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017</a>). Groups under 6 sets are marked as low. That mark is a Liftly default, not a rule.</p>') + '</section>';
+    var order = MAJOR_MUSCLES.concat(BODY_MUSCLES.filter(function (g) { return MAJOR_MUSCLES.indexOf(g) < 0; }));
+    var list = order.concat(Object.keys(sets).filter(function (g) { return order.indexOf(g) < 0; })).map(function (g, i) { return [g, sets[g] || 0, i]; }).sort(function (a, b) { return b[1] - a[1] || a[2] - b[2]; }), top = Math.max(ui.bodyDay ? 8 : 12, list[0][1]);
+    return '<section class="pg-muscles"><div class="pg-head"><h4>Sets, ' + (ui.bodyDay ? whichDay(ui.bodyDay).replace(/^on /, '') : 'last 7 days') + '</h4></div>' + (Object.keys(sets).length ? '<ul class="muscle-list">' + list.map(function (x) {
+      var id = BODY_MUSCLES.indexOf(x[0]) + 1, major = MAJOR_MUSCLES.indexOf(x[0]) >= 0 && !ui.bodyDay, share = x[1] / top, kind = 'muscle-row' + (!x[1] ? ' low none' : x[1] < 6 ? ' low' : '');
+      var inside = '<span>' + esc(x[0]) + '</span><div><i data-bar="sets:' + esc(x[0]) + '" data-to="' + share.toFixed(3) + '" style="transform:scaleX(' + share.toFixed(3) + ')"></i>' + (major ? '<u style="left:' + (6 / top * 100).toFixed(1) + '%"></u>' : '') + '</div><b>' + x[1] + '</b>';
+      return '<li>' + (id ? '<button type="button" class="' + kind + '" data-action="muscle" data-muscle="' + id + '" aria-pressed="' + (ui.muscle === id) + '" aria-label="' + esc(x[0]) + ', ' + x[1] + (x[1] === 1 ? ' set' : ' sets') + '">' + inside + '</button>' : '<div class="' + kind + '">' + inside + '</div>') + '</li>'; }).join('') +
+      '</ul><p class="pg-legend">' + (ui.bodyDay ? '' : '<span class="m-six">6 sets</span>') + '<span class="m-many">6 or more</span><span class="m-low">1 to 5</span><span class="m-none">None</span></p>' : '<p class="pg-dim">Finish a workout to see your sets for each muscle group.</p>') +
+      fold('setsOpen', 'Why 6 sets', '<p class="pg-dim">Counts completed, non-warm-up sets by each exercise’s main muscle group. A meta-analysis found more weekly sets per muscle gave more growth on average (<a href="https://pubmed.ncbi.nlm.nih.gov/27433992/" target="_blank" rel="noopener">Schoenfeld et al. 2017</a>). Groups under 6 sets are dark red. That mark is a Liftly default, not a rule.</p>') + '</section>';
+  }
+  // A tap on the body or on its row: the same muscle, shown in both. Another tap lets go.
+  function pickMuscle(id) {
+    var host = $('#view-progress'), band = $('.pg-body', host); ui.muscle = ui.muscle === id ? 0 : id; if (!band) return;
+    $$('[data-muscle]', band).forEach(function (b) { b.setAttribute('aria-pressed', Number(b.dataset.muscle) === ui.muscle); });
+    tell($('.dt-say', band), bodySay(bodyData())); showDots(host);
+  }
+  function showBodyDay(k) {
+    var host = $('#view-progress'), band = $('.pg-body', host); ui.bodyDay = k; ui.muscle = 0; if (!band) return;
+    band.outerHTML = bodyBand(); settle($('.pg-body', host)); showDots(host); $('.pg-body [data-day="' + k + '"]', host).focus({ preventScroll: true });
+  }
+  // The screen may be drawn again behind your back (another device, a new day): the keyboard stays on the same control.
+  function dotFocus(host) {
+    var a = document.activeElement; if (!a || !host.contains(a) || !a.closest('.dt-band')) return '';
+    return a.dataset.muscle ? '[data-muscle="' + a.dataset.muscle + '"]' : a.dataset.tower ? '[data-tower="' + a.dataset.tower + '"]' : a.dataset.action === 'body-day' ? '.pg-body [data-day="' + a.dataset.day + '"]' : a.matches('.dt-turn') ? '.dt-turn' : a.matches('.dt-look') ? '.dt-look' : '';
+  }
+  // On a phone the list is below the picture: go up to what the tap did.
+  function bringDots(el) {
+    var band = el.closest('.dt-band'), pane = band && $('.dt-pane', band); if (!pane || band.classList.contains('plain') || window.innerWidth > 760 || pane.getBoundingClientRect().top > -60) return;
+    pane.scrollIntoView({ block: 'start', behavior: canMove() ? 'smooth' : 'auto' });
+  }
+  function tell(el, html) { el.setAttribute('aria-live', 'polite'); el.innerHTML = html; } // read out because you asked for it, not each time the screen is drawn
+  /* The picture. liftly-dots.js loads when one comes near the screen, and then stays. Without it (an old browser, no 3D, a
+     contrast theme) the band closes up around its words and its list. */
+  var dotsAsked = null, dotsNear = null, sharpMq = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+  function dotsFile() {
+    return dotsAsked = dotsAsked || new Promise(function (ok, no) { if (window.LiftlyDots) return ok(); var s = document.createElement('script'); s.src = 'liftly-dots.js'; s.onload = ok; s.onerror = function () { dotsAsked = null; s.remove(); no(new Error('not loaded')); }; document.head.appendChild(s); });
+  }
+  function dotsScene(kind) {
+    if (kind === 'towers') return Object.assign(towerData(foodDay()), { kind: kind, pick: ui.tower || 0, onPick: pickTower });
+    var sets = bodyData().sets; return { kind: kind, sets: BODY_MUSCLES.map(function (g) { return sets[g] || 0; }), pick: ui.muscle || 0, onPick: pickMuscle };
+  }
+  function showDots(host) {
+    var pane = host && $('[data-dots]', host); if (dotsNear) { dotsNear.disconnect(); dotsNear = null; }
+    if (!pane || !ui.inApp || host.id !== 'view-' + ui.view) return;
+    if (ui.noDots || !window.IntersectionObserver || !window.Promise || (sharpMq && sharpMq.matches)) { pane.parentNode.classList.add('plain'); return; }
+    var go = function () {
+      dotsFile().then(function () { if (pane.isConnected) return window.LiftlyDots.show(pane, dotsScene(pane.dataset.dots)); }).catch(function (e) { if (window.LiftlyDots && (!window.LiftlyDots.state().view || !window.DecompressionStream)) ui.noDots = true; if (pane.isConnected) pane.parentNode.classList.add('plain'); console.warn('Liftly: no picture,', e && e.message); });
+    };
+    if (window.LiftlyDots) return go();
+    dotsNear = new IntersectionObserver(function (l) { if (l[l.length - 1].isIntersecting) { dotsNear.disconnect(); dotsNear = null; go(); } }, { rootMargin: '400px 0px' }); dotsNear.observe(pane);
   }
   function goalCard(g, eb) {
     var out = function (title, big, sub) { return '<h4>' + title + '</h4><p class="pg-when">' + big + '</p><p class="pg-dim">' + sub + '</p>'; }, top;
@@ -2428,16 +2543,16 @@
     var acts = actRows.slice(0, 8).join('') + (actRows.length > 8 ? fold('actsOpen', 'All activity', '<div class="progress-list">' + actRows.slice(8).join('') + '</div>', String(actRows.length)) : '');
     var ranges = '<div class="range-chips" role="group" aria-label="Chart range">' + [[7, '7 d', '7 days'], [28, '28 d', '28 days'], [90, '90 d', '90 days'], [365, '1 y', '1 year']].map(function (r) { return '<button type="button" data-action="range" data-range="' + r[0] + '" class="' + (range === r[0] ? 'selected' : '') + '" aria-pressed="' + (range === r[0]) + '" aria-label="' + r[2] + '">' + r[1] + '</button>'; }).join('') + '</div>';
     var moved = chart.change != null, big = a.latest ? '<div class="pg-big" data-roll="pg:' + (moved ? 'change' : 'kg') + '" data-to="' + (moved ? chart.change.toFixed(2) + '" data-dec="2" data-sign="1">' + signed(chart.change, 2) : a.latest.kg.toFixed(1) + '" data-dec="1">' + a.latest.kg.toFixed(1)) + '</div>' : '';
-    var was = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null, back = was && was.dataset.action === 'range' ? '[data-range="' + was.dataset.range + '"]' : was && was.dataset.action === 'lift' ? '[data-action="lift"][data-key="' + (window.CSS && CSS.escape ? CSS.escape(was.dataset.key) : was.dataset.key) + '"]' : '';
+    var was = document.activeElement && host.contains(document.activeElement) ? document.activeElement : null, back = was && was.dataset.action === 'range' ? '[data-range="' + was.dataset.range + '"]' : was && was.dataset.action === 'lift' ? '[data-action="lift"][data-key="' + (window.CSS && CSS.escape ? CSS.escape(was.dataset.key) : was.dataset.key) + '"]' : dotFocus(host);
     var kept = arriving ? null : readingNow(host);
     host.innerHTML = '<div class="pg-page"><h3 class="sr-only">Your progress</h3><section class="pg-weight bw-panel' + (a.latest ? '' : ' none') + '"><div class="pg-top"><p><b>' + (moved ? 'Kilograms, ' + rangeName(range) : a.latest ? 'Kilograms, latest weigh-in' : 'Bodyweight') + '</b>' + (rate ? ' <span class="pg-rate">' + signed(rate.kgWeek, 2) + ' kg/wk, likely ' + signed(rate.lo, 2) + ' to ' + signed(rate.hi, 2) + '</span>' : a.latest ? ' <span class="pg-rate">The weekly rate needs more weigh-ins</span>' : '') + '</p>' + (a.latest ? ranges : '') + '</div>' +
       (a.latest ? big + weightHero(range, chart, a) : '<p class="pg-none">Log a morning weigh-in and your line starts here.</p>') + bwOverview(a, chart, range, weightRows) + '</section>' +
-      strengthPanel() + '<div class="pg-three">' + consistencyCard(consistencyGrid(), weekStatus()) + musclesCard(weeklyMuscleSets()) + goalCard(g, energyBalance()) + '</div>' + goalCurvePanel(g) +
+      bodyBand() + strengthPanel() + '<div class="pg-two">' + consistencyCard(consistencyGrid(), weekStatus()) + goalCard(g, energyBalance()) + '</div>' + goalCurvePanel(g) +
       historyHtml().replace('class="hl-history', 'class="progress-history hl-history') + '<div class="pg-end"><section class="pg-acts"><div class="pg-head"><h4>Steps and cardio</h4><button class="text-link" type="button" data-go="today">Log on Today</button></div>' + (acts || '<p class="pg-dim">No steps or cardio logged yet.</p>') + '</section>' + dataCard() + '</div></div>';
     fillSafetyList(); showVersion();
     if (kept) keepReading(host, kept);
     if (back && $(back, host)) $(back, host).focus({ preventScroll: true });
-    if (ui.view === 'progress') { settle(host); settleChart(host); if (!arriving) watch(host); }
+    if (ui.view === 'progress') { settle(host); settleChart(host); if (!arriving) watch(host); showDots(host); }
   }
   // Which deployed commit this page is (from version.json, written at build time). Shown in Progress → Your data.
   function showVersion() {
@@ -4166,6 +4281,9 @@
       case 'sign-in': if (window.LiftlyCloud) window.LiftlyCloud.openSignIn(); break;
       case 'install-app': if (window.LiftlyInstall) window.LiftlyInstall.show(); break;
       case 'range': ui.range = Number(el.dataset.range) || 28; renderProgress(); break;
+      case 'muscle': pickMuscle(Number(el.dataset.muscle)); bringDots(el); break;
+      case 'body-day': showBodyDay(el.dataset.day); break;
+      case 'tower': pickTower(Number(el.dataset.tower)); bringDots(el); break;
       case 'lift': ui.liftOpen = ui.liftOpen === el.dataset.key ? null : el.dataset.key; showLift(); break;
       case 'remove-activity': { var ri = pressed(app.activities, el); if (ri < 0) break; app.activities.splice(ri, 1); save(); render(); break; }
     }
@@ -4384,7 +4502,7 @@
   // Left open past midnight: show the new day. Never while you are typing or part-way through a food entry.
   function newDay() {
     if (document.visibilityState === 'hidden') return;
-    if (ui.day !== today() || sync.pendingRender) renderWhenFree();
+    if (ui.day !== today() || sync.pendingRender) renderWhenFree(); else burnOn();
   }
   setInterval(newDay, 20000);
   document.addEventListener('visibilitychange', newDay);
