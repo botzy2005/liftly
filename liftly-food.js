@@ -376,6 +376,61 @@
     };
   }
 
+  /* ---------- Past foods: everything in the log, one line per food ----------
+     Same name = same food. It is offered with the portion eaten most often (the latest one if that is a tie), so a day
+     with a double helping does not become the new normal. Quick totals and entries without calories are left out. */
+  function foodWords(s) { return String(s || '').toLowerCase().replace(/[^\p{L}\p{M}\p{N}.]+/gu, ' ').trim(); }
+  function pastFoods(meals, slot) {
+    var by = {};
+    (meals || []).forEach(function (m) {
+      if (!m || !m.date || m.source === 'quick' || !(num(m.kcal) > 0)) return;
+      var k = foodWords(m.name); if (!k) return;
+      var g = by[k] = by[k] || { key: k, name: m.name, n: 0, here: 0, last: '', portions: {} };
+      g.n++; if (slot && m.slot === slot) g.here++; if (m.date >= g.last) { g.last = m.date; g.name = m.name; }
+      var pk = [m.amount, m.unit, Math.round(num(m.kcal))].join('|'), p = g.portions[pk] = g.portions[pk] || { n: 0, m: m };
+      p.n++; if (m.date >= p.m.date) p.m = m;
+    });
+    return Object.keys(by).map(function (k) {
+      var g = by[k], best = Object.keys(g.portions).map(function (x) { return g.portions[x]; }).sort(function (a, b) { return b.n - a.n || String(b.m.date).localeCompare(String(a.m.date)); })[0];
+      return { key: k, name: g.name, n: g.n, here: g.here, last: g.last, m: best.m };
+    });
+  }
+  function mostEaten(a, b) { return b.n - a.n || String(b.last).localeCompare(String(a.last)) || a.name.localeCompare(b.name); }
+  function hasWords(key, terms) { var w = key.split(' '); return terms.every(function (t) { return w.some(function (x) { return x.indexOf(t) === 0; }); }); }
+  function inOrder(key, terms) { var w = key.split(' '); for (var i = 0; i + terms.length <= w.length; i++) if (terms.every(function (t, j) { return w[i + j].indexOf(t) === 0; })) return true; return false; }
+  function searchPast(list, query) { var t = foodWords(query).split(' ').filter(Boolean); return t.length ? list.filter(function (g) { return hasWords(g.key, t); }) : list.slice(); }
+  // What is being typed may be a whole food ("dal and rice") or the last of several ("2 cups rice, cur").
+  // start = where that part of the text begins, so choosing a food takes away only what was typed for it.
+  var SPLIT = /,|;|\n|\+|&|\band\b|\bwith\b/gi, QTY = /^\s*(?:(?:\d+(?:[.,\/]\d+)?|[½¼¾]|half\s+an?|an?|half|one|two|three|four|five|six)\s*)?(?:(?:g|grams?|kg|ml|cups?|bowls?|plates?|glass(?:es)?|pieces?|servings?|slices?|tbsp|tsp|scoops?)\b\s*)?(?:of\s+)?/i;
+  function matchTyped(list, text) {
+    var t = String(text || ''), none = { start: 0, found: [] };
+    var tryAt = function (start, several) { // several: with a comma or "and" in it, it is one food only if the words follow each other in its name
+      var part = t.slice(start), bare = part.replace(QTY, ''), q = foodWords(foodWords(bare) ? bare : part); if (q.length < 2) return null;
+      var hit = searchPast(list, q); if (!hit.length && bare !== part) hit = searchPast(list, part);
+      if (several) hit = hit.filter(function (g) { return inOrder(g.key, q.split(' ')); });
+      return hit.length ? { start: start, q: q, found: hit } : null;
+    };
+    if (foodWords(t).length < 2) return none;
+    var at = 0, m; SPLIT.lastIndex = 0; while ((m = SPLIT.exec(t))) at = m.index + m[0].length;
+    var r = tryAt(0, at > 0) || (at ? tryAt(at) : null); if (!r) return none;
+    r.found.sort(function (a, b) { return (b.key.indexOf(r.q) === 0) - (a.key.indexOf(r.q) === 0) || b.here - a.here || mostEaten(a, b); });
+    return { start: r.start, found: r.found };
+  }
+  // The same entry at another size. Always worked out from the first portion, so changing your mind never adds up rounding.
+  function timesPortion(base, f) {
+    var e = JSON.parse(JSON.stringify(base)), r1 = function (v) { return Math.round(num(v) * f * 10) / 10; }; if (f === 1) return e;
+    e.kcal = Math.round(num(base.kcal) * f); ['p', 'c', 'f'].forEach(function (k) { e[k] = r1(base[k]); }); if (base.fib != null) e.fib = r1(base.fib);
+    ['na', 'k'].forEach(function (k) { if (base[k] != null) e[k] = Math.round(num(base[k]) * f); });
+    if (num(base.amount) > 0) e.amount = base.unit === 'g' || base.unit === 'ml' ? Math.round(base.amount * f) : Math.round(base.amount * f * 100) / 100;
+    if (e.est) {
+      if (e.est.range) e.est.range = { low: Math.round(num(e.est.range.low) * f), high: Math.round(num(e.est.range.high) * f) };
+      if (num(e.est.grams) > 0) e.est.grams = Math.round(e.est.grams * f);
+      if (Array.isArray(e.est.ingredients)) e.est.ingredients.forEach(function (g) { g.grams = Math.round(num(g.grams) * f); });
+      if (e.est.portion) e.est.portion = f + ' × ' + e.est.portion;
+    }
+    return e;
+  }
+
   /* ---------- Merging recipes edited on two devices ----------
      Different recipes merge cleanly. If the same recipe changed on both sides, the later edit becomes the current version and the
      other side's version is kept in the history. Nothing is dropped. */
@@ -412,6 +467,6 @@
   window.LiftlyFood = {
     DISHES: DISHES, splitEntries: splitEntries, parseQty: parseQty, matchDish: matchDish, resolveEntry: resolveEntry, resolveText: resolveText,
     itemFromRecipe: itemFromRecipe, recompute: recompute, rescalePortion: rescalePortion, setFat: setFat, sumIngredients: sumIngredients, rangeFor: rangeFor,
-    saveRecipeVersion: saveRecipeVersion, restoreVersion: restoreVersion, usualPortions: usualPortions, mergeRecipes: mergeRecipes, dishById: function (id) { return DISH_INDEX[id] || null; }, norm: norm
+    saveRecipeVersion: saveRecipeVersion, restoreVersion: restoreVersion, usualPortions: usualPortions, pastFoods: pastFoods, mostEaten: mostEaten, searchPast: searchPast, matchTyped: matchTyped, timesPortion: timesPortion, mergeRecipes: mergeRecipes, dishById: function (id) { return DISH_INDEX[id] || null; }, norm: norm
   };
 })();

@@ -686,7 +686,7 @@
   }
   function unwrapRow(html) { return String(html || '').replace(/^<tr[^>]*><td[^>]*>/, '').replace(/<\/td><\/tr>$/, ''); }
   /* The parts both Training views share: icons, the session strip, the rest panel and the drawn barbell. */
-  var ICO = { check: 'M5 13l5 5L20 6', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', swap: 'M4 8h15l-4-4M20 16H5l4 4', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', edit: 'M4 20l1-4L16 5l3 3L8 19z', prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', more: 'M6 9l6 6 6-6' };
+  var ICO = { chev: 'M9 5l7 7-7 7', check: 'M5 13l5 5L20 6', up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', swap: 'M4 8h15l-4-4M20 16H5l4 4', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', edit: 'M4 20l1-4L16 5l3 3L8 19z', prev: 'M15 5l-7 7 7 7', next: 'M9 5l7 7-7 7', more: 'M6 9l6 6 6-6' };
   function ico(n) { return '<svg class="ic" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="square" aria-hidden="true"><path d="' + ICO[n] + '"/></svg>'; }
   function sessionBar(w, s, mode) {
     var st = sessionStats(w, s), all = w.exercises.reduce(function (n, e) { return n + (s.sets[e.id] || []).length; }, 0);
@@ -1169,7 +1169,7 @@
     if (ui.view === 'today') renderToday();
     else if (ui.view === 'build') renderBuild();
     else if (ui.view === 'training') renderTraining();
-    else if (ui.view === 'fuel') renderFuel();
+    else if (ui.view === 'fuel') { renderFuel(); renderPast(); }
     else if (ui.view === 'progress') renderProgress();
     else if (ui.view === 'coach') renderCoach();
     refreshAccount();
@@ -1190,7 +1190,7 @@
     opts = opts || {};
     if (VIEWS.indexOf(v) < 0) v = 'today';
     var changed = ui.view !== v || !ui.inApp;
-    if (changed) { ui.foodDay = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
+    if (changed) { closePast(); ui.foodDay = null; ui.added = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
     var from = ui.inApp ? ui.view : v;
     ui.view = v; if ($('.app-main')) $('.app-main').dataset.view = v;
     $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); b.removeAttribute('aria-selected'); });
@@ -1885,7 +1885,8 @@
   }
 
   /* ---------- Log again: foods you log often, one tap ----------
-     The last 30 days, foods usual for this meal first. The copy keeps the portion and numbers you saved. */
+     The last 30 days, foods usual for this meal first. The copy keeps the portion and numbers you saved.
+     Too few of those: foods eaten twice or more at any time fill the list. */
   function usualFoods(slot) {
     var from = daysAgoKey(30), by = {};
     app.meals.forEach(function (m) {
@@ -1893,19 +1894,117 @@
       var k = [String(m.name).toLowerCase(), m.amount, m.unit].join('|'), g = by[k] = by[k] || { n: 0, here: 0, m: m };
       g.n++; if (m.slot === slot) g.here++; if (m.date >= g.m.date) g.m = m;
     });
-    return Object.keys(by).map(function (k) { return by[k]; }).filter(function (g) { return g.n > 1; }).sort(function (a, b) { return b.here - a.here || b.n - a.n || String(a.m.name).localeCompare(b.m.name); }).slice(0, 5).map(function (g) { return g.m; });
+    var list = Object.keys(by).map(function (k) { return by[k]; }).filter(function (g) { return g.n > 1; }).sort(function (a, b) { return b.here - a.here || b.n - a.n || String(a.m.name).localeCompare(b.m.name); }).slice(0, 5).map(function (g) { return g.m; }), have = {};
+    if (list.length < 5) { list.forEach(function (m) { have[String(m.name).toLowerCase()] = 1; }); list = list.concat(F.pastFoods(app.meals, slot).filter(function (g) { return g.n > 1 && !have[String(g.name).toLowerCase()]; }).sort(function (a, b) { return b.here - a.here || F.mostEaten(a, b); }).slice(0, 5 - list.length).map(function (g) { return g.m; })); }
+    return list;
   }
+  function portionText(m) { var a = num(m.amount), u = m.unit || 'g'; return a > 0 ? (a % 1 === 0.5 ? (Math.floor(a) || '') + '½' : Math.round(a * 100) / 100) + ' ' + (a > 1 && /^(serving|piece|cup)$/.test(u) ? u + 's' : u) : ''; }
+  function foodFacts(m) { var p = portionText(m); return (p ? esc(p) + ', ' : '') + Math.round(num(m.kcal)).toLocaleString() + ' kcal, ' + Math.round(num(m.p)) + ' g protein'; }
+  function againRow(m) { return '<button type="button" class="fh-quick" data-action="food-again" data-index="' + app.meals.indexOf(m) + '" ' + keyAttr(m) + '><span>' + esc(m.name) + '</span><small>' + foodFacts(m) + '</small><em>Add</em></button>'; }
   function usualFoodsHtml() {
-    var list = usualFoods(ui.parse.slot);
-    if (!list.length) return '<div class="log-again"><h5>Quick add</h5>' + presetsHtml() + '</div>';
-    return '<div class="log-again"><h5>Log again</h5>' + list.map(function (m) { return '<button type="button" class="fh-quick" data-action="food-again" data-index="' + app.meals.indexOf(m) + '" ' + keyAttr(m) + '><span>' + esc(m.name) + '</span><small>' + (m.amount ? esc(m.amount) + ' ' + esc(m.unit || 'g') + ', ' : '') + Math.round(num(m.kcal)) + ' kcal, ' + Math.round(num(m.p)) + ' g protein</small><em>Add</em></button>'; }).join('') + '</div>';
+    if (typedMatches().found.length) return '<div class="log-again" hidden></div>'; // what you are typing comes first
+    var list = usualFoods(ui.parse.slot), all = F.pastFoods(app.meals).length;
+    return '<div class="log-again">' + (list.length ? '<h5>Log again</h5>' + list.map(againRow).join('') : '<h5>Quick add</h5>' + presetsHtml()) +
+      (all > list.length ? '<button type="button" class="fd-all" data-action="past-foods"><span>' + (all === 1 ? 'Your past food' : 'All ' + all + ' past foods') + '</span>' + ico('chev') + '</button>' : '') + '</div>';
+  }
+
+  /* ---------- Past foods while you type ---------- */
+  function typedMatches() {
+    var P = ui.parse; if (P.busy || P.items.length || P.questions.length) return { start: 0, found: [] };
+    return F.matchTyped(F.pastFoods(app.meals, P.slot), P.text);
+  }
+  function typedHtml(r) {
+    var n = r.found.length; if (!n) return '';
+    return '<h5>You have eaten ' + (n === 1 ? 'this' : 'these') + '</h5>' + r.found.slice(0, 4).map(function (g) { return againRow(g.m).replace('data-action', 'data-typed="1" data-action'); }).join('') +
+      (n > 4 ? '<p class="fd-more">' + (n - 4) + ' more. Keep typing to narrow it down.</p>' : '');
+  }
+  function estimateLabel(r) { var P = ui.parse; return P.busy ? 'Estimating…' : P.items.length || P.questions.length ? 'Estimate again' : r.found.length && !r.start ? 'Estimate as new food' : 'Estimate'; }
+  // Only the parts around the text box are drawn again, so the keyboard stays up and the cursor stays where it is.
+  function showTyped() {
+    var box = $('.fd-typed'), ag = $('.log-again'), b = $('[data-form="smart-food"] [type=submit]'); if (!box) return;
+    var r = typedMatches(), html = typedHtml(r), n = r.found.length, say = $('.fd-say');
+    if (box.innerHTML !== html) box.innerHTML = html;
+    if (ag) ag.outerHTML = usualFoodsHtml();
+    if (b) b.textContent = estimateLabel(r);
+    if (say) { var t = n ? n + ' past food' + (n === 1 ? '' : 's') + ' found' : ''; if (say.textContent !== t) say.textContent = t; }
+  }
+  var typedSoon = debounce(showTyped, 80);
+
+  /* ---------- Just added: change the amount, or take it back ---------- */
+  var AMOUNTS = [[0.5, '½', 'Half the portion'], [1, '1', 'The portion'], [1.5, '1½', 'One and a half portions'], [2, '2', 'Two portions']];
+  function justAdded() { // gone as soon as that entry is edited, removed, or another day or screen is opened
+    var A = ui.added; if (!A || A.day !== foodDay()) return null;
+    var m = app.meals.find(function (x) { return S.recId(x) === A.id; });
+    return m && (m.updatedAt || '') === A.stamp ? m : null;
+  }
+  function addedHtml() {
+    var m = justAdded(); if (!m) return '';
+    return '<section class="fd-added" aria-label="Just added"><div class="fd-ah"><div><h5>' + esc(m.name) + ' added</h5><p>' + esc(slotLabel(m.slot)) + ', ' + foodFacts(m) + '</p></div><button type="button" class="button" data-action="food-undo" aria-label="Undo: take ' + esc(m.name) + ' out again">Undo</button></div>' +
+      '<div class="fd-amt" role="group" aria-label="How much ' + esc(m.name) + '">' + AMOUNTS.map(function (a) { return '<button type="button" data-action="food-amount" data-f="' + a[0] + '" aria-pressed="' + (ui.added.f === a[0]) + '" aria-label="' + a[2] + '">' + a[1] + '×</button>'; }).join('') + '</div></section>';
+  }
+  // Food is drawn again after every change; the list of past foods, if open, follows, and the keyboard keeps its place.
+  function drawFood(focus) {
+    var list = function () { var a = $('.log-again:not([hidden])'); return a ? a.getBoundingClientRect().top : null; }, was = list();
+    renderFuel(); renderPast();
+    var now = list(); if (was != null && now != null && now !== was) window.scrollBy({ top: now - was, behavior: 'instant' }); // the list stays under your finger
+    var host = ui.past ? $('#past-foods') : $('#view-fuel'), el = focus && host && $(focus, host); if (el) el.focus({ preventScroll: true });
+    var card = host && $('.fd-added', host); if (card && !ui.past) card.scrollIntoView({ block: 'nearest', behavior: moves() ? 'smooth' : 'auto' });
   }
   function logAgain(el) {
     var i = pressed(app.meals, el), m = app.meals[i]; if (!m) return;
-    var c = Object.assign({}, m, { id: uid('m'), date: foodDay(), slot: ui.parse.slot, at: new Date().toISOString() }); delete c.updatedAt;
-    app.meals.push(c); save(); renderFuel(); toast('Added ' + m.name + ' · ' + Math.round(num(m.kcal)) + ' kcal to ' + slotLabel(c.slot) + (onToday() ? '' : ', ' + dayName(foodDay())) + '.');
-    once($$('.log-again .fh-quick').find(function (b) { return b.dataset.key === S.recId(c); }), 'added', 900);
+    var c = Object.assign({}, m, { id: uid('m'), date: foodDay(), slot: ui.parse.slot, at: new Date().toISOString() }); delete c.updatedAt; delete c.vxs; // a new entry, not the imported one
+    if (el.dataset.typed) { var r = typedMatches(); ui.parse.text = ui.parse.text.slice(0, r.start).replace(/(?:[\s,;+&]|\b(?:and|with)\b)+$/i, ''); }
+    app.meals.push(c); ui.added = { id: S.recId(c), day: c.date, f: 1, stamp: '', past: !!ui.past, base: JSON.parse(JSON.stringify(c)) };
+    save(); drawFood('.fd-amt [aria-pressed=true]'); if (!ui.past) toast('Added ' + m.name + ' · ' + Math.round(num(m.kcal)) + ' kcal to ' + slotLabel(c.slot) + (onToday() ? '' : ', ' + dayName(foodDay())) + '.');
+    once($$('.log-again .fh-quick').find(function (b) { return $('span', b).textContent === m.name; }), 'added', 900);
   }
+  function setAdded(f) {
+    var m = justAdded(), A = ui.added; if (!m || !AMOUNTS.some(function (a) { return a[0] === f; })) { toast('That entry was changed on another device.'); drawFood(); return; }
+    if (A.f === f) return;
+    var e = F.timesPortion(A.base, f); e.updatedAt = new Date().toISOString();
+    app.meals[app.meals.indexOf(m)] = e; A.f = f; A.stamp = e.updatedAt;
+    save(); drawFood('.fd-amt [data-f="' + f + '"]');
+  }
+  function undoAdded() {
+    var m = justAdded(), at = m ? app.meals.indexOf(m) : -1; ui.added = null;
+    if (at < 0) { toast('That entry was changed on another device.'); drawFood(); return; }
+    noteGap(m); app.meals.splice(at, 1); if (ui.food.editIndex === at) resetFoodForm(); else followEdit();
+    save(); drawFood(ui.past ? '[data-past-search]' : '.log-again button'); toast('Took out ' + m.name + '.');
+  }
+
+  /* ---------- All past foods (the same kind of pop-up as the exercise list) ---------- */
+  function openPast() {
+    ui.past = { q: '', by: 'often' };
+    var el = $('#past-foods'); if (!el) { el = document.createElement('div'); el.id = 'past-foods'; el.className = 'lp-backdrop'; document.body.appendChild(el); }
+    remember(); unshut(el);
+    el.innerHTML = '<div class="lp-modal lx-dr" role="dialog" aria-modal="true" aria-labelledby="pf-title"><div class="lx-dh"><h3 id="pf-title" class="lx-n">Past foods</h3><button type="button" class="lx-x" data-action="past-close" aria-label="Close">' + ico('x') + '</button></div>' +
+      '<input class="lp-search" type="search" data-past-search aria-label="Search your past foods" autocomplete="off">' +
+      '<div class="lp-chips" role="group" aria-label="Order"><button type="button" data-action="past-by" data-by="often">Most eaten</button><button type="button" data-action="past-by" data-by="last">Latest first</button></div>' +
+      '<p class="lp-count" role="status"></p><div class="lp-list"></div><div class="fd-slot" aria-live="polite"></div></div>';
+    el.classList.add('open'); renderPast();
+    setTimeout(function () { var x = $('.lx-x', el); if (x && ui.past) x.focus({ preventScroll: true }); }, 30); // not the search box: on a phone its keyboard would cover the list
+  }
+  function closePast() {
+    if (!ui.past) return;
+    giveBack(); ui.past = null;
+    var b = $('.fd-all'); if (b && ui.view === 'fuel' && (!document.activeElement || document.activeElement === document.body || $('#past-foods').contains(document.activeElement))) b.focus({ preventScroll: true }); // Food was drawn again meanwhile: the button is a new one
+    var el = $('#past-foods'); if (el) shut(el, function () { el.classList.remove('open'); el.innerHTML = ''; });
+  }
+  function renderPast() {
+    var el = $('#past-foods'); if (!el || !ui.past) return;
+    var all = F.pastFoods(app.meals), by = ui.past.by, LIMIT = 80;
+    // The order is set when the list opens or you change it, so adding something does not move the rows under your finger.
+    if (!ui.past.order) { ui.past.order = {}; all.slice().sort(by === 'last' ? function (a, b) { return String(b.last).localeCompare(String(a.last)) || F.mostEaten(a, b); } : F.mostEaten).forEach(function (g, i) { ui.past.order[g.key] = i; }); }
+    var place = function (g) { var i = ui.past.order[g.key]; return i == null ? 1e6 : i; }, found = F.searchPast(all, ui.past.q).sort(function (a, b) { return place(a) - place(b); });
+    $('.lp-search', el).placeholder = 'Search ' + all.length + ' food' + (all.length === 1 ? '' : 's');
+    $('.fd-slot', el).innerHTML = ui.added && ui.added.past ? addedHtml() : ''; // at the foot, so the list does not move
+    $('.lp-count', el).textContent = !found.length ? '' : (found.length > LIMIT ? 'Showing ' + LIMIT + ' of ' + found.length + '. ' : found.length + ' food' + (found.length === 1 ? '. ' : 's. ')) + 'Add puts it in ' + slotLabel(ui.parse.slot) + (onToday() ? '' : ', ' + dayName(foodDay())) + '.';
+    $('.lp-list', el).innerHTML = found.slice(0, LIMIT).map(function (g) {
+      return '<div class="lp-item"><span><strong>' + esc(g.name) + '</strong><small>' + foodFacts(g.m) + '. ' + (by === 'last' ? g.last === today() ? 'Today' : 'Last on ' + esc(fmtDateY(g.last)) : g.n === 1 ? 'Once' : g.n + ' times') + '</small></span><button type="button" data-action="food-again" data-index="' + app.meals.indexOf(g.m) + '" ' + keyAttr(g.m) + ' aria-label="Add ' + esc(g.name) + '">Add</button></div>';
+    }).join('') || '<p class="lp-empty">' + (all.length ? 'You have not logged that yet. Close this and type it under “What did you eat?”.' : 'Nothing logged yet.') + '</p>';
+    $$('.lp-chips button', el).forEach(function (b) { var on = b.dataset.by === by; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', on); });
+  }
+  var pastSearch = debounce(function (v) { if (ui.past) { ui.past.q = v; renderPast(); } }, 70);
 
   /* ---------- Earlier days ---------- */
   function dayStep(k, n) { var d = new Date(k + 'T12:00:00'); d.setDate(d.getDate() + n); return R.localDay(d); }
@@ -1913,7 +2012,7 @@
   function openFoodDay(k, step) {
     var was = foodDay();
     ui.foodDay = /^\d{4}-\d{2}-\d{2}$/.test(k || '') && k < today() ? k : null;
-    resetFoodForm(); renderFuel(); window.scrollTo(0, 0);
+    ui.added = null; resetFoodForm(); renderFuel(); window.scrollTo(0, 0);
     if (foodDay() !== was && moves()) $$('.liftly-food-remaining,.fh-load,.intake-state,.fh-macros,.fh-three .slot-group', $('#view-fuel')).forEach(function (el) { el.animate([{ transform: 'translateX(' + (foodDay() < was ? -28 : 28) + 'px)', opacity: 0.3 }, { transform: 'none', opacity: 1 }], { duration: 240, easing: OUT }); });
     var b = step && $('.day-nav [data-step="' + step + '"]'); if (b && !b.disabled) b.focus({ preventScroll: true }); // the button was drawn again: keep the keyboard on it
   }
@@ -2048,7 +2147,7 @@
       if (old.source === 'ai' && name === old.name && !ui.food.override) entry.source = 'ai';
       if (ui.food.editIndex >= 0) app.meals[ui.food.editIndex] = entry; else app.meals.push(entry); // deleted on another device meanwhile: your edit keeps it
     }
-    else { entry.id = uid('m'); app.meals.push(entry); }
+    else { entry.id = uid('m'); app.meals.push(entry); ui.added = null; }
     resetFoodForm(); save(); renderFuel();
     var t = targets(), left = t.calories - mealTotals(dayMeals(foodDay())).kcal;
     var n = $('.food-save-notice'); if (n) n.textContent = (wasEdit ? 'Updated ' : 'Added ') + name + ' · ' + m.kcal + ' kcal · ' + (!onToday() ? 'saved to ' + dayName(foodDay()) : left >= 0 ? Math.round(left).toLocaleString() + ' kcal left' : Math.round(-left).toLocaleString() + ' kcal over');
@@ -2057,7 +2156,7 @@
     var items = kind === 'bowl' ? [foods[0], foods[1], foods[4]] : [foods[3], foods[5]];
     var t = items.reduce(function (a, x) { a.kcal += x.kcal; a.p += x.p; a.c += x.c; a.f += x.f; return a; }, { kcal: 0, p: 0, c: 0, f: 0 });
     app.meals.push({ id: uid('m'), name: kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice', amount: 1, unit: 'serving', kcal: t.kcal, p: round1(t.p), c: round1(t.c), f: round1(t.f), date: foodDay(), source: 'preset' });
-    save(); renderFuel(); toast('Added ' + (kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice') + ' · ' + t.kcal + ' kcal');
+    ui.added = null; save(); renderFuel(); toast('Added ' + (kind === 'bowl' ? 'Breakfast bowl' : 'Chicken & rice') + ' · ' + t.kcal + ' kcal');
   }
 
   /* ---------- Analytics helpers (all from your own logged data) ---------- */
@@ -3042,11 +3141,11 @@
         '<input type="text" class="sl-answer" data-sl-answer="' + qi + '" maxlength="200" placeholder="Or type your answer" value="' + esc(val) + '" aria-label="Answer: ' + esc(q.question) + '"></div>';
     }).join('');
     var t = parseTotals(P.items), unknown = P.items.filter(function (it) { return it.unknown && !(num(it.kcal) > 0); }).length;
-    var again = has || P.busy ? '' : usualFoodsHtml();
+    var typed = typedMatches(), again = has || P.busy ? '' : addedHtml() + usualFoodsHtml();
     return '<section class="smart-log" aria-labelledby="sl-title">' +
       '<form data-form="smart-food" novalidate' + (P.busy ? ' class="busy"' : '') + '><div class="fh-head"><h4 id="sl-title"><label for="sl-text">What did you eat?</label></h4><label class="sl-slot"><span class="sr-only">Meal</span><select name="slot" aria-label="Meal">' + SLOTS.map(function (s) { return '<option value="' + s[0] + '"' + (P.slot === s[0] ? ' selected' : '') + '>' + s[1] + '</option>'; }).join('') + '</select></label></div>' +
-      '<textarea id="sl-text" name="text" rows="2" maxlength="600" placeholder="2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"' + (P.busy ? ' disabled' : '') + '>' + esc(P.text) + '</textarea><i class="sl-load" aria-hidden="true"></i>' +
-      '<button class="button lime" type="submit"' + (P.busy ? ' disabled' : '') + '>' + (P.busy ? 'Estimating…' : has ? 'Estimate again' : 'Estimate') + '</button>' +
+      '<textarea id="sl-text" name="text" rows="2" maxlength="600" placeholder="2 cups rice, 1 bowl pappu and half a serving of yennekatrikai"' + (P.busy ? ' disabled' : '') + '>' + esc(P.text) + '</textarea><i class="sl-load" aria-hidden="true"></i><div class="fd-typed">' + typedHtml(typed) + '</div><span class="fd-say sr-only" role="status"></span>' +
+      '<button class="button lime" type="submit"' + (P.busy ? ' disabled' : '') + '>' + estimateLabel(typed) + '</button>' +
       '<p class="sl-status">' + esc(P.status) + '</p></form>' + again +
       (has ? '<div class="sl-review" aria-label="Check before saving">' +
         (P.note ? '<p class="sl-note ' + (P.source === 'offline' ? 'off' : '') + '">' + esc(P.note) + '</p>' : '') +
@@ -3119,7 +3218,7 @@
       });
     });
     var n = P.items.length, kc = Math.round(parseTotals(P.items).kcal), slot = slotLabel(P.slot);
-    ui.parse = blankParse(); ui.parse.slot = P.slot;
+    ui.parse = blankParse(); ui.parse.slot = P.slot; ui.added = null;
     save(); renderFuel(); showDayBar();
     var left = targets().calories - mealTotals(dayMeals(foodDay())).kcal;
     toast('Saved ' + n + ' item' + (n === 1 ? '' : 's') + ' to ' + slot + (onToday() ? '' : ', ' + dayName(foodDay())) + ' · ' + kc.toLocaleString() + ' kcal' + (!onToday() ? '' : ' · ' + (left >= 0 ? Math.round(left).toLocaleString() + ' left' : Math.round(-left).toLocaleString() + ' over')));
@@ -3806,6 +3905,7 @@
     if (go) { e.preventDefault(); setView(go.dataset.go); scrollToApp(); return; }
     if (e.target.id === 'workout-modal' || e.target.closest('[data-close-workout]')) { closeWorkoutModal(); return; }
     if (e.target.id === 'exercise-picker') { closePicker(); return; }
+    if (e.target.id === 'past-foods') { closePast(); return; }
     if (e.target.id === 'liftly-exercise-demo' || e.target.closest('.led-close')) { closeCue(); return; }
     var el = e.target.closest('[data-action]');
     if (!el || el.disabled) return;
@@ -3941,6 +4041,11 @@
         break; }
       case 'food-day': openFoodDay(el.dataset.day != null ? el.dataset.day : dayStep(foodDay(), Number(el.dataset.step)), el.dataset.step); break;
       case 'food-again': logAgain(el); break;
+      case 'food-amount': setAdded(Number(el.dataset.f)); break;
+      case 'food-undo': undoAdded(); break;
+      case 'past-foods': openPast(); break;
+      case 'past-close': closePast(); break;
+      case 'past-by': if (ui.past) { ui.past.by = el.dataset.by; ui.past.order = null; renderPast(); } break;
       case 'food-pick': { var fd = foods[Number(el.dataset.index)], fm = foodForm(); if (!fd || !fm) break; if (ui.food.editIndex != null) { resetFoodForm(); renderFuel(); fm = foodForm(); } ui.food.override = false; delete fm.dataset.aiEstimate; fm.elements.name.value = fd.name; fm.elements.amount.value = fd.defaultAmount || 100; fm.elements.unit.value = fd.defaultUnit || 'g'; updateFoodEstimate(); fm.closest('details').open = true; fm.scrollIntoView({ block: 'center', behavior: 'smooth' }); fm.elements.amount.focus({ preventScroll: true }); fm.elements.amount.select(); break; }
       case 'food-reset': { var fr = foodForm(); if (!fr) break; ui.food.override = false; delete fr.dataset.aiEstimate; updateFoodEstimate(); break; }
       case 'preset': addPreset(el.dataset.preset); break;
@@ -3990,7 +4095,8 @@
     if (t.matches('[data-picker-search]')) { pickerSearch(t.value); return; }
     if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
     if (t.matches('[data-sl]')) { onSlInput(t); return; }
-    if (t.id === 'sl-text') { ui.parse.text = t.value; return; }
+    if (t.id === 'sl-text') { ui.parse.text = t.value; typedSoon(); return; }
+    if (t.matches('[data-past-search]')) { pastSearch(t.value); return; }
     if (t.matches('[data-sl-answer]')) { var q = ui.parse.questions[Number(t.dataset.slAnswer)]; if (q) ui.parse.answers[(q.item ? q.item + ': ' : '') + q.question] = t.value; return; }
     if (t.matches('[data-set-field]')) {
       if (!aimSet(t)) return;
@@ -4031,7 +4137,7 @@
   document.addEventListener('change', function (e) {
     var t = e.target;
     if (t.form && t.form.dataset.form === 'treadmill') { updateTreadmill(t.form); return; }
-    if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; var ag = $('.log-again'); if (ag) ag.outerHTML = usualFoodsHtml(); var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
+    if (t.form && t.form.dataset.form === 'smart-food' && t.name === 'slot') { ui.parse.slot = t.value; showTyped(); var sb = $('[data-action="sl-save"]'); if (sb) sb.textContent = 'Save ' + ui.parse.items.length + ' item' + (ui.parse.items.length === 1 ? '' : 's') + ' to ' + slotLabel(t.value); return; }
     if (t.matches('[data-food-day]')) { if (t.value) openFoodDay(t.value); return; }
     if (t.matches('[data-food-photo]')) { var pf = t.files && t.files[0], ff0 = foodForm(); if (pf && ff0) claudeFoodEstimate(ff0, pf); t.value = ''; return; }
     if (t.matches('[data-import]')) { var bf0 = t.files && t.files[0]; if (bf0) importBackup(bf0); t.value = ''; return; }
@@ -4171,6 +4277,7 @@
     if (e.key !== 'Escape') return;
     if ($('#liftly-exercise-demo.is-open')) closeCue();
     else if (ui.picker) closePicker();
+    else if (ui.past) closePast();
     else closeWorkoutModal();
   });
 
