@@ -943,12 +943,50 @@
   }
   function mealSlotFor(hour) { return hour < 11 ? 'breakfast' : hour < 16 ? 'lunch' : hour < 19 ? 'snacks' : 'dinner'; }
 
+  /* ---------- The moment after a workout: one set, inside its workout, inside its week, inside a year ----------
+     Only counts what is saved. history: every finished workout, h among them. prs: strengthRecords(history).prs.
+     hero: a new record if there is one (the strongest), else the heaviest working set, else the most reps, else the last set.
+     weeks: 52 of them, Monday to Sunday. They end with this week, or start with the first workout when that is less than a
+     year ago, so a new log fills up from the beginning instead of looking empty. */
+  function finishStory(history, h, todayKey, prs) {
+    var monday = function (k) { return addDays(k, -((new Date(k + 'T12:00:00').getDay() + 6) % 7)); };
+    var t = todayKey, all = (history || []).map(function (x) { return { h: x, k: dateKey(x.date) }; }).filter(function (x) { return x.k && x.k <= t; });
+    var hero = null, rows = [], last = null;
+    (h.exercises || []).forEach(function (e) {
+      var row = { name: e.name, n: 0, top: 0, reps: 0 };
+      (e.sets || []).forEach(function (s, i) {
+        if (!s || !s.done) return;
+        var w = number(s.weight), r = number(s.reps), warm = /warm.?up/i.test(String(s.type || '')), at = { row: rows.length, at: row.n, name: e.name, weight: w, reps: r };
+        row.n++; last = at; if (warm) return;
+        row.top = Math.max(row.top, w); row.reps = Math.max(row.reps, r);
+        var pr = (prs || []).find(function (p) { return p.date === h.date && p.exercise === e.name && p.setIndex === i; });
+        at.kind = pr ? 'record' : w > 0 ? 'heaviest' : 'reps'; at.score = pr ? [3, pr.e1rm, w] : w > 0 ? [2, w, r] : [1, r, 0];
+        if (!(r > 0)) return;
+        for (var j = 0; j < 3; j++) { var d = at.score[j] - (hero ? hero.score[j] : -1); if (d > 0) { hero = at; break; } if (d < 0) break; }
+      });
+      if (row.n) rows.push(row);
+    });
+    if (!hero && last) { hero = last; hero.kind = 'sets'; }
+    // the same workout before this one; imported workouts hold only their top sets, so their weight cannot be compared
+    var same = all.filter(function (x) { var p = x.h; return p !== h && !p.topSetOnly && String(p.date) < String(h.date) && (p.workoutId && h.workoutId ? p.workoutId === h.workoutId : p.name === h.name); }).sort(function (a, b) { return String(b.h.date).localeCompare(String(a.h.date)); })[0];
+    var mon = monday(t), first = all.reduce(function (a, x) { return !a || x.k < a ? x.k : a; }, ''), back = addDays(mon, -51 * 7), start = first && monday(first) > back ? monday(first) : back;
+    var weeks = [], days = [0, 0, 0, 0, 0, 0, 0], total = 0, weekVolume = 0, index = {};
+    for (var i = 0; i < 52; i++) { weeks.push(0); index[addDays(start, i * 7)] = i; }
+    all.forEach(function (x) {
+      var i = index[monday(x.k)]; if (i == null) return; weeks[i]++; total++;
+      if (monday(x.k) === mon) { days[(new Date(x.k + 'T12:00:00').getDay() + 6) % 7]++; weekVolume += number(x.h.volume); }
+    });
+    return { hero: hero, rows: rows, sets: number(h.sets), volume: Math.round(number(h.volume)), more: same && number(same.h.volume) > 0 ? Math.round(number(h.volume) - number(same.h.volume)) : null,
+      days: days, today: (new Date(t + 'T12:00:00').getDay() + 6) % 7, weekCount: days.reduce(function (a, b) { return a + b; }, 0), weekVolume: Math.round(weekVolume),
+      weeks: weeks, now: index[mon], total: total, max: Math.max.apply(null, weeks), first: all.length === 1, full: start === back };
+  }
+
   window.LiftlyResearch = {
     today: today, localDay: localDay, dateKey: dateKey, dayCount: dayCount, number: number,
     datedWeights: datedWeights, weightTrend: weightTrend, stepFactor: stepFactor,
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
     buildValid: buildValid, buildTargets: buildTargets, timeline: timeline,
     setE1rm: setE1rm, exerciseObservations: exerciseObservations, kalmanStrength: kalmanStrength,
-    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, setVerdict: setVerdict, verdictHints: verdictHints, loadClass: loadClass, platesPerSide: platesPerSide, prQualifies: prQualifies, exerciseKey: exKey
+    repRange: repRange, blockInfo: blockInfo, estimateFor: estimateFor, repPlan: repPlan, targetReps: targetReps, treadmill: treadmill, normalizeMealParse: normalizeMealParse, scaleMealItem: scaleMealItem, mealPrompt: mealPrompt, vxsChecksum: vxsChecksum, validateVxsImport: validateVxsImport, mergeVxsImport: mergeVxsImport, findIngredient: findIngredient, normFood: normFood, itemFromIngredients: itemFromIngredients, ingredientNames: ingredientNames, mealSlotFor: mealSlotFor, nextSetRecommendation: nextSetRecommendation, equipmentStep: equipmentStep, strengthRecords: strengthRecords, finishStory: finishStory, bodyweightAnalysis: bodyweightAnalysis, dailyWeights: dailyWeights, senSlope: senSlope, liveRecords: liveRecords, topSet: topSet, setVerdict: setVerdict, verdictHints: verdictHints, loadClass: loadClass, platesPerSide: platesPerSide, prQualifies: prQualifies, exerciseKey: exKey
   };
 })();

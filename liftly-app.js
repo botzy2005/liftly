@@ -1190,7 +1190,7 @@
     opts = opts || {};
     if (VIEWS.indexOf(v) < 0) v = 'today';
     var changed = ui.view !== v || !ui.inApp;
-    if (changed) { closePast(); ui.foodDay = null; ui.added = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
+    if (changed) { closePast(); closeStory(); ui.foodDay = null; ui.added = null; if (!ui.parse.text && !ui.parse.items.length && !ui.parse.busy) ui.parse.slot = currentSlot(); } // Food always opens on today, at the current meal
     var from = ui.inApp ? ui.view : v;
     ui.view = v; if ($('.app-main')) $('.app-main').dataset.view = v;
     $$('.tab[data-view]').forEach(function (b) { var on = b.dataset.view === v; b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); b.removeAttribute('aria-selected'); });
@@ -1209,7 +1209,7 @@
   }
   function leaveApp() {
     if (!ui.inApp) return;
-    ui.inApp = false; ui.landingChosen = true;
+    closeStory(); ui.inApp = false; ui.landingChosen = true;
     document.documentElement.classList.remove('in-app');
     document.title = LANDING_TITLE;
   }
@@ -1728,13 +1728,94 @@
     var w = activeWorkout(); if (!w) return;
     var s = session(w), st = sessionStats(w, s);
     if (!st.sets) { toast('Complete at least one set before finishing.'); return; }
-    logger.history.unshift({ id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { var out = { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }, note = String(s.notes[e.id] || '').trim(); if (note) out.note = note; return out; }) });
+    var entry = { id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { var out = { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }, note = String(s.notes[e.id] || '').trim(); if (note) out.note = note; return out; }) };
+    logger.history.unshift(entry);
     var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
     delete logger.sessions[w.id];
     clearFocus(w);
     save(); renderTraining();
-    toast(logger.history.length < n ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.');
+    var joined = logger.history.length < n, said = joined ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.';
+    var h = logger.history.find(function (x) { return x.id === entry.id; }) || logger.history.find(function (x) { return x.run && x.run === entry.run && x.workoutId === entry.workoutId; }) || logger.history[0];
+    if (!openStory(h, joined ? said : '')) toast(said);
   }
+
+  /* ---------- The moment after a workout ----------
+     Everything is saved before this opens. Your best set fills the screen, then the picture pulls back: the set is one block in
+     the workout, the workout one in the week, the week one in the year. Once, four seconds, and a tap goes straight to the end.
+     Each screen is drawn 390 wide and as tall as yours, and every block has the shape of the screen, so one fits into the next.
+     With less motion the screens simply follow each other. Too little height to read it (a phone on its side): the short note. */
+  var story = null;
+  function storyBox(s, extra) { return '<i class="fz-b ' + (extra || '') + '" style="left:' + s[0].toFixed(2) + 'px;top:' + s[1].toFixed(2) + 'px;width:' + s[2].toFixed(2) + 'px;height:' + s[3].toFixed(2) + 'px">' + (s[4] || '') + '</i>'; }
+  function storyAt(cls, top, html, tag) { return '<' + (tag || 'p') + ' class="' + cls + '" style="top:' + Math.round(top) + 'px">' + html + '</' + (tag || 'p') + '>'; }
+  function plural(n, w) { return n.toLocaleString() + ' ' + w + (n === 1 ? '' : 's'); }
+  function openStory(h, after) {
+    var W = 390, H = Math.max(640, Math.min(900, Math.round(W * innerHeight / innerWidth))), f = Math.min(innerWidth / W, innerHeight / H);
+    if (f < 0.8 || !h) return false;
+    var d = R.finishStory(logger.history, h, today(), prRecords().prs), b = d.hero, A = H / W, tall = H - 640, spots = [], sc = []; if (!b) return false;
+    var kg = function (v) { return String(Math.round(v * 100) / 100); }, big = b.kind === 'sets' ? String(d.sets) : b.weight > 0 ? kg(b.weight) : String(b.reps);
+    var label = { record: 'New record', heaviest: 'Heaviest set today', reps: 'Most reps today', sets: 'Done today' }[b.kind], unit = b.kind === 'sets' ? (d.sets === 1 ? 'set' : 'sets') : b.weight > 0 ? 'kg × ' + b.reps : 'reps';
+    // 1. the set
+    sc.push(storyAt('fz-t', 56, 'Workout saved') + storyAt('fz-t', H * 0.245, label) + storyAt('fz-n', H * 0.3, big, 'b').replace('<b', '<b data-fit="350,250"') + storyAt('fz-t fz-u', H * 0.3 + 224, unit) + storyAt('fz-t fz-w', H * 0.3 + 280, esc(b.kind === 'sets' ? h.name : b.name)));
+    // 2. the workout: up to ten exercises, a block for every set done
+    var rows = d.rows.slice(0, 10), at = b.row; if (at > 9) { rows[9] = d.rows[at]; at = 9; }
+    var rh = Math.min(130, (H - 320) / rows.length), most = Math.min(12, Math.max.apply(null, rows.map(function (r) { return r.n; }))), gap = most > 6 ? 4 : 8, bw = Math.min(44, rh * 0.74 / A, (176 - (most - 1) * gap) / most), bh = bw * A, mins = Math.round(num(h.duration) / 60);
+    var s2 = storyAt('fz-n', 52, esc(h.name), 'b').replace('<b', '<b data-fit="342,72"') + storyAt('fz-t fz-dim', 128, '<b>' + plural(d.sets, 'set') + '</b>' + (d.volume ? ', ' + d.volume.toLocaleString() + ' kg' : '') + (mins ? ', ' + mins + ' min' : '') + (d.more > 0 ? '<br>' + d.more.toLocaleString() + ' kg more than last time' : ''));
+    rows.forEach(function (r, i) {
+      var y = 204 + i * rh, n = Math.min(12, r.n), hot = i === at ? Math.min(11, b.at) : -1;
+      s2 += '<p class="fz-l' + (rh < 62 ? ' one' : '') + '" style="top:' + (y + bh / 2 - rh / 2).toFixed(1) + 'px;height:' + rh.toFixed(1) + 'px"><b>' + esc(r.name) + '</b>' + (rh < 46 ? '' : '<small>' + (r.top > 0 ? kg(r.top) + ' kg' : plural(r.reps, 'rep')) + '</small>') + '</p>';
+      for (var j = 0; j < n; j++) { var q = [190 + j * (bw + gap), y, bw, bh]; if (j === hot) spots[0] = q; s2 += storyBox(q, j === hot ? 'hot' : ''); }
+    });
+    sc.push(s2);
+    // 3. the week
+    var ahead = {}, left = 0, done = {}; logger.history.forEach(function (x) { if (R.dateKey(x.date) >= mondayKey(0)) { done[x.workoutId] = done[x.name] = 1; } });
+    if (!vacationState().active) logger.workouts.forEach(function (w) { var i = DAYS.indexOf(w.day); if (i > d.today && !done[w.id] && !done[w.name]) { ahead[i] = 1; left++; } });
+    var ch = 44 * A, cy = 190 + tall * 0.25, ny = cy + ch + 66 + tall * 0.3, s3 = storyAt('fz-n', 52, 'This week', 'b').replace('<b', '<b data-fit="342,72"') + storyAt('fz-t fz-dim', 128, '<b>' + plural(d.weekCount, 'workout') + '</b> done' + (left ? ', ' + left + ' to go' : ''));
+    DAYS.forEach(function (n, i) { var q = [24 + i * 49.6, cy, 44, ch], now = i === d.today; if (now) spots[1] = q; if (now || d.days[i] || ahead[i]) s3 += storyBox(q, now ? 'hot' : d.days[i] ? '' : 'plan'); s3 += '<p class="fz-d' + (now ? ' on' : '') + '" style="--x:' + q[0].toFixed(1) + 'px;top:' + (cy + ch + 8).toFixed(1) + 'px">' + n.slice(0, 3) + '</p>'; });
+    s3 += storyAt('fz-n', ny, d.weekVolume ? d.weekVolume.toLocaleString() : String(d.weekCount), 'b').replace('<b', '<b data-fit="342,140"') + storyAt('fz-t', ny + 144, d.weekVolume ? 'kg lifted this week' : (d.weekCount === 1 ? 'workout' : 'workouts') + ' this week');
+    sc.push(s3);
+    // 4. the year
+    var big4 = 140 + tall * 0.3, gy = 104 + big4 + tall * 0.1, yw = 294 / 13, yh = yw * A, step = yh + 8, s4 = storyAt('fz-n', 52, d.total.toLocaleString(), 'b').replace('<b', '<b data-fit="342,' + big4 + '"') + storyAt('fz-t', 56 + big4 * 0.95, d.first ? 'Your first workout is in' : (d.total === 1 ? 'workout' : 'workouts') + (d.full ? ' in the last 52 weeks' : ' since you started'));
+    d.weeks.forEach(function (n, i) { var q = [24 + i % 13 * (yw + 4), gy + Math.floor(i / 13) * step, yw, yh]; if (i === d.now) { spots[2] = q; s4 += storyBox(q, 'hot'); } else s4 += storyBox(q.concat(n ? '<u style="height:' + Math.max(20, Math.round(n / d.max * 100)) + '%"></u>' : ''), 'wk'); });
+    sc.push(s4 + storyAt('fz-t fz-dim fz-key', gy + 4 * step + 4, d.first ? 'Each block is a week. Red is this one.' : 'Each block is a week. Fuller means more workouts.'));
+
+    closeStory();
+    var el = document.createElement('div'); el.className = 'fz';
+    el.innerHTML = '<div class="fz-in" role="dialog" aria-modal="true" aria-label="Workout saved" aria-describedby="fz-say"><p class="sr-only" id="fz-say">' + esc(label + ': ' + (b.kind === 'sets' ? '' : b.name + ', ') + big + ' ' + unit + '. ' + h.name + ': ' + plural(d.sets, 'set') + (d.volume ? ', ' + d.volume.toLocaleString() + ' kg' : '') + '. This week: ' + plural(d.weekCount, 'workout') + '. ' + (d.full ? 'Last 52 weeks: ' : 'Since you started: ') + plural(d.total, 'workout') + '.') + '</p>' +
+      '<div class="fz-stage" aria-hidden="true" style="width:' + W + 'px;height:' + H + 'px">' + sc.map(function (x, i) { return '<div class="fz-s" data-s="' + i + '">' + x + '</div>'; }).reverse().join('') + '</div><button type="button" class="lx-b fz-go">Skip</button></div>';
+    document.body.appendChild(el); document.documentElement.classList.add('fz-on');
+    $$('[data-fit]', el).forEach(function (n) { var v = n.dataset.fit.split(','); n.style.fontSize = v[1] + 'px'; var size = Math.min(+v[1], Math.floor(v[1] * v[0] / n.offsetWidth * 0.99)); if (size < 42) n.classList.add('two'); n.style.fontSize = Math.max(36, size) + 'px'; if (v[1] === '250') n.style.top = Math.round(H * 0.3 + (250 - size) * 0.9) + 'px'; }); // a long name takes two lines
+    var me = story = { el: el, z: 0, run: 0, W: W, H: H, spots: spots, sc: $$('.fz-s', el).reverse(), go: $('.fz-go', el), after: after, born: performance.now() };
+    fitStory(); drawStory(0); me.go.focus({ preventScroll: true });
+    el.addEventListener('click', function (e) { if (story !== me || performance.now() - me.born < 300) return; if (me.z < 3) { me.run++; drawStory(3); } else if (e.target.closest('.fz-go')) closeStory(true); }); // the first moment belongs to the tap that finished the workout
+    el.addEventListener('mousedown', function (e) { e.preventDefault(); }); // a stray tap never takes the keyboard off the button
+    playStory(me); return true;
+  }
+  function fitStory() { var s = story; if (!s) return; var f = Math.min(innerWidth / s.W, innerHeight / s.H), st = $('.fz-stage', s.el); st.style.transform = 'translate(-50%,-50%) scale(' + f + ')'; s.go.style.width = Math.round(342 * f) + 'px'; s.go.style.bottom = 'calc(' + Math.round(Math.max(0, innerHeight - s.H * f) / 2 + 24) + 'px + env(safe-area-inset-bottom))'; }
+  // z: 0 the set, 1 the workout, 2 the week, 3 the year. In between, the smaller picture shrinks around one fixed point into its block.
+  function drawStory(z) {
+    var s = story; if (!s) return; s.z = z;
+    var i = Math.min(2, Math.floor(z)), q = s.spots[i], K = s.W / q[2], k = Math.pow(K, 1 - (z - i)), tx = q[0] * K / (K - 1) * (1 - k), ty = q[1] * K / (K - 1) * (1 - k), w = k * q[2];
+    s.sc.forEach(function (e, j) { e.style.visibility = j === i || j === i + 1 ? 'visible' : 'hidden'; });
+    s.sc[i + 1].style.transform = 'matrix(' + [k, 0, 0, k, tx, ty].join(',') + ')'; s.sc[i].style.transform = 'matrix(' + [w / s.W, 0, 0, w / s.W, tx + k * q[0], ty + k * q[1]].join(',') + ')';
+    s.sc[i].style.setProperty('--o', i ? Math.max(0, Math.min(1, (170 - w) / 110)).toFixed(3) : 0); s.sc[i + 1].style.setProperty('--o', 0);
+    s.el.classList.toggle('end', z === 3); var word = z === 3 ? 'Done' : 'Skip'; if (s.go.textContent !== word) s.go.textContent = word;
+  }
+  function playStory(me) {
+    var run = ++me.run, calm = !moves(), on = function () { return story === me && me.run === run; };
+    var hold = function (ms, then) { setTimeout(function () { if (on()) then(); }, ms); };
+    var next = function () {
+      var from = me.z; if (from >= 3) return;
+      if (calm) { drawStory(from + 1); hold(1100, next); return; }
+      var t0 = 0, step = function (now) { if (!on()) return; t0 = t0 || now; var t = Math.min(1, (now - t0) / 850), e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(2 - 2 * t, 3) / 2; drawStory(t === 1 ? from + 1 : from + e); if (t < 1) requestAnimationFrame(step); else hold(350, next); };
+      requestAnimationFrame(step);
+    };
+    hold(calm ? 1100 : 700, next);
+  }
+  function closeStory(back) {
+    var s = story; if (!s) return; story = null; s.el.remove(); document.documentElement.classList.remove('fz-on'); if (s.after) toast(s.after);
+    if (back) { var b = $$('#view-training [data-action="finish"], .tab[data-view="training"]').find(function (x) { return x.offsetParent !== null; }); if (b) b.focus({ preventScroll: true }); }
+  }
+  window.addEventListener('resize', fitStory);
 
   /* ---------- Exercise picker (search filters an array and renders one list only) ---------- */
   function libraryNames() {
@@ -4275,6 +4356,7 @@
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Enter' && !e.shiftKey && e.target.matches && e.target.matches('.coach-form textarea')) { e.preventDefault(); var f = e.target.form; if (f && f.requestSubmit) f.requestSubmit(); return; }
     if (e.key !== 'Escape') return;
+    if (story && !$('.lc-backdrop')) { story.run++; if (story.z < 3) drawStory(3); else closeStory(true); return; }
     if ($('#liftly-exercise-demo.is-open')) closeCue();
     else if (ui.picker) closePicker();
     else if (ui.past) closePast();
