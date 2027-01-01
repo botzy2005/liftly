@@ -1015,6 +1015,30 @@
   html.look .app-main .sl-status:empty{display:none!important}
   html.look .app-main .log-again{margin:26px 0 0!important;padding:0!important;border:0!important}
   html.look .app-main .log-again h5{padding:0 0 4px!important}
+  html.look .app-main .fd-typed{margin:22px 0 0!important}
+  html.look .app-main .fd-typed:empty{display:none!important}
+  html.look .app-main .fd-typed h5{padding:0 0 4px!important}
+  html.look .app-main .fd-more{margin:12px 0 0!important;font-size:15px!important;color:var(--grey)!important}
+  html.look .app-main .log-again[hidden]{display:none!important}
+  html.look .app-main .fd-all{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:16px!important;width:100%!important;min-height:60px!important;margin:0!important;padding:0!important;border:0!important;border-bottom:1px solid var(--rule)!important;border-radius:0!important;background:none!important;box-shadow:none!important;font-family:var(--face)!important;font-size:16px!important;font-weight:650!important;text-align:left!important;color:var(--bone)!important}
+  html.look .app-main .fd-all svg{flex:none!important;width:20px!important;height:20px!important}
+  html.look .app-main .fd-all:hover span{text-decoration:underline!important;text-decoration-color:var(--red)!important;text-decoration-thickness:2px!important;text-underline-offset:5px!important}
+  /* what was just added, on Food and inside the list of past foods */
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-added{margin:24px 0 0!important;padding:2px 0 2px 16px!important;border:0!important;border-left:4px solid var(--red)!important}
+  html.look .lp-modal .fd-slot{flex:none!important;margin:0 -40px!important;padding:18px 40px 24px!important;background:var(--graphite)!important;border-top:1px solid var(--edge)!important}
+  html.look .lp-modal .fd-slot:empty{display:none!important}
+  html.look .lp-modal .fd-slot .fd-added{margin:0!important}
+  @media(max-width:760px){html.look .lp-modal .fd-slot{margin:0 -20px!important;padding:14px 20px calc(16px + env(safe-area-inset-bottom))!important}}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-ah{display:flex!important;align-items:flex-start!important;justify-content:space-between!important;gap:16px!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-ah>div{min-width:0!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-added h5{margin:0!important;padding:0!important;font-family:var(--face)!important;font-size:17px!important;font-stretch:100%!important;font-weight:700!important;line-height:1.3!important;text-transform:none!important;color:var(--bone)!important;overflow-wrap:anywhere!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-added p{margin:3px 0 0!important;font-size:15px!important;line-height:1.4!important;color:var(--grey)!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-added .button{flex:none!important;min-height:46px!important;margin:0!important;padding:0 18px!important;border:0!important;background:var(--steel)!important;font-size:15px!important;color:var(--bone)!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-added .button:hover{background:var(--rule)!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-amt{display:grid!important;grid-template-columns:repeat(4,minmax(0,1fr))!important;gap:6px!important;margin:14px 0 0!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-amt button{min-height:52px!important;margin:0!important;padding:0!important;border:0!important;border-radius:4px!important;background:var(--steel)!important;box-shadow:none!important;font-family:var(--face)!important;font-size:18px!important;font-weight:700!important;color:var(--bone)!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-amt button:hover{background:var(--rule)!important}
+  html.look :is(.app-main .fuel-page,.lp-modal) .fd-amt button[aria-pressed=true]{background:var(--bone)!important;color:var(--black)!important}
   html.look .app-main .fh-foods h5{padding:22px 0 4px!important}
   html.look .app-main .fh-quick{position:relative!important;display:grid!important;grid-template-columns:minmax(0,1fr) auto!important;gap:0 16px!important;align-items:center!important;flex:none!important;width:100%!important;max-width:none!important;min-height:70px!important;margin:0!important;padding:10px 0!important;border:0!important;border-bottom:1px solid var(--rule)!important;border-radius:0!important;background:none!important;text-align:left!important;font-family:var(--face)!important;color:var(--bone)!important;cursor:pointer!important}
   html.look .app-main .fh-quick span{overflow:visible!important;white-space:normal!important;font-size:16px!important;font-weight:650!important;line-height:1.35!important;color:var(--bone)!important;overflow-wrap:anywhere!important}
@@ -2324,7 +2348,7 @@
      Edge: thin line. Main action: thick line. Chosen: filled. Off: grey dashes. Pressed: inverted. Keyboard: thick ring with a gap. */
   @media(forced-colors:active){
     html.look :is(button,[role=button],a:is(.button,.lx-b),.sc-ix a,select,textarea,input:not([type=checkbox],[type=radio],[type=range],.lx-num input,.day-nav input),summary,label:is(.button,.photo-label),.lx-chip>span,.ob-option,.build-switch-ui,.day-nav label,.fx-jump,.lx-num,.pg-chart:has(.pg-scrub),#_#_){outline:1px solid ButtonText!important;outline-offset:-1px!important}
-    html.look :is(summary,.fx-set,.smart-log textarea,.fh-quick,.pg-lift button,button:is(.text-link,.lx-a,.hl-link,.fx-link,.fx-more),#_#_){padding-inline:10px!important} /* these start flush with the page: keep the words off their own edge */
+    html.look :is(summary,.fx-set,.smart-log textarea,.fh-quick,.fd-all,.pg-lift button,button:is(.text-link,.lx-a,.hl-link,.fx-link,.fx-more),#_#_){padding-inline:10px!important} /* these start flush with the page: keep the words off their own edge */
     html.look :is(.day-nav,.today-fuel-card .td-top,.weight-current>span,.track,#_#_){position:relative!important;z-index:2!important} /* the backing behind big numbers would cover them */
     html.look :is(.button.lime,.hl-btn.primary,.fx-btn,.lx-b:not(.quiet,.dark),.acct-btn.primary,#_#_){outline-width:3px!important;outline-offset:-3px!important}
     html.look :is(.aw-days .rng,.fx-rir .aim,#_#_){outline:3px double ButtonText!important;outline-offset:-3px!important} /* days inside the vacation; the effort the plan aims for */
@@ -2341,7 +2365,7 @@
     html.look :is(:disabled,[aria-disabled=true],#_#_) :is(*,#_#_){color:GrayText!important}
 
     html.look :is(:focus-visible,.lx-chip input:focus-visible+span,.ob-option:has(input:focus-visible),.build-switch input:focus-visible+.build-switch-ui,.day-nav label:focus-within,.fx-jump:focus-within,.photo-label:focus-within,.lx-num:focus-within,.pg-chart:has(.pg-scrub:focus-visible),#_#_){outline:4px solid Highlight!important;outline-offset:2px!important}
-    html.look :is(:is(.fx-ord,.fx-sets,.app-sidebar,.pg-lift,.lp-chips) :focus-visible,:is(summary,.fh-quick,.text-link,.lx-a,.hl-link,.meal-remove,.sc-ix a):focus-visible,.pg-chart:has(.pg-scrub:focus-visible),#_#_){outline-offset:-4px!important}
+    html.look :is(:is(.fx-ord,.fx-sets,.app-sidebar,.pg-lift,.lp-chips) :focus-visible,:is(summary,.fh-quick,.fd-all,.text-link,.lx-a,.hl-link,.meal-remove,.sc-ix a):focus-visible,.pg-chart:has(.pg-scrub:focus-visible),#_#_){outline-offset:-4px!important}
     html.look :is(.lx-num input,h2[tabindex="-1"],h3[tabindex="-1"],h4[tabindex="-1"],#_#_):focus-visible{outline:0!important}
     html.look :is(.fx-ord,.fx-sets,.app-sidebar,.lp-chips,#_#_) :is([aria-current]:focus-visible,[aria-pressed=true]:focus-visible,#_#_){outline-color:HighlightText!important;outline-offset:-6px!important}
 
