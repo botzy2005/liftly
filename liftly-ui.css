@@ -1889,6 +1889,7 @@
   html.look .fz{position:fixed!important;inset:0!important;z-index:12600!important;overflow:hidden!important;background:var(--black)!important;color:var(--bone)!important;font-family:var(--face)!important;touch-action:none!important;user-select:none!important;-webkit-user-select:none!important}
   html.look .fz-in{position:absolute!important;inset:0!important}
   html.look .fz-stage{position:absolute!important;left:50%!important;top:50%!important;overflow:hidden!important}
+  html.look :is(.fz-s,.fz-s *),html.look .fz-s::after{transition:none!important} /* less motion gives every change one frame of the old look: not here */
   html.look .fz-s{position:absolute!important;inset:0!important;overflow:hidden!important;transform-origin:0 0!important;background:var(--black)!important}
   html.look .fz-s[data-s="0"]{background:var(--red)!important}
   html.look .fz-s::after{content:""!important;position:absolute!important;inset:0!important;background:var(--red)!important;opacity:var(--o,0)!important}
