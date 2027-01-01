@@ -6,6 +6,11 @@ from playwright.sync_api import sync_playwright
 URL = os.environ['LIVE_URL'].rstrip('/') + '/'
 A = (os.environ['A_EMAIL'], os.environ['A_PASS']); B = (os.environ['B_EMAIL'], os.environ['B_PASS'])
 RES = []
+def past_story(pg):
+    # the screen after Finish: Escape skips it, then closes it
+    for _ in range(2):
+        if pg.locator('.fz').count(): pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+
 def chk(name, ok, detail=''):
     RES.append(bool(ok)); print(('PASS ' if ok else 'FAIL ') + name + (' — ' + str(detail)[:600] if detail and not ok else ''), flush=True)
 def dev(b):
@@ -109,7 +114,7 @@ with sync_playwright() as p:
     d2.click('.tab[data-view="training"]'); d2.wait_for_timeout(800)
     d2.click(q('toggle-set', 1)); d2.wait_for_timeout(300); d2.click(q('set-rir', 1, '[data-rir="1"]')); d2.wait_for_timeout(300)
     if d2.locator(q('sug-dismiss', 2)).count(): d2.click(q('sug-dismiss', 2)); d2.wait_for_timeout(300)
-    d2.click('[data-action="finish"]'); d2.wait_for_timeout(1500)
+    d2.click('[data-action="finish"]'); d2.wait_for_timeout(1500); past_story(d2)
     h = state(d2)['l'].get('history', [])
     hs = [x for x in (h[0]['exercises'] if h else []) if x['name'] == fx['name']]
     hs = hs[0]['sets'] if hs else []
@@ -127,7 +132,7 @@ with sync_playwright() as p:
     chk('records: the PR set is the TOP SET', d1.evaluate(f"document.querySelector('[data-action=\"toggle-set\"][data-eid=\"{e}\"][data-si=\"0\"]').closest('tr').className").count('hl-row-top') == 1)
     vk = d1.locator(f'[data-pr="{e}-0"] [data-verdict="{e}-0"]')
     chk('verdicts: 60 × 8 (reps left skipped) is STRONGER, shown inside the PR note', vk.count() == 1 and vk.get_attribute('data-verdict-kind') == 'stronger' and 'reps left skipped' not in vk.text_content(), vk.text_content() if vk.count() else '')
-    d1.click('[data-action="finish"]'); d1.wait_for_timeout(1500)
+    d1.click('[data-action="finish"]'); d1.wait_for_timeout(1500); past_story(d1)
     chk('verdicts: none in finished history, none saved', d1.locator('[data-verdict], .hl-verdict').count() == 0 and 'verdict' not in json.dumps(state(d1)['l'].get('history', [])).lower())
     d2.wait_for_timeout(6000); d2.reload(); wait_for(d2, "JSON.parse(localStorage.getItem('liftly-hevy-v1')).history.length>=2", 30000); d2.wait_for_timeout(1500)
     d2.click('.tab[data-view="today"]'); d2.wait_for_timeout(500)
@@ -252,7 +257,7 @@ with sync_playwright() as p:
         m = d1.evaluate(VFIT)
         chk('verdicts desktop: layout fits', all(m.values()), m)
         if d1.locator('[data-action="sug-dismiss"]').count(): d1.click('[data-action="sug-dismiss"] >> nth=0'); d1.wait_for_timeout(300)
-        d1.click('[data-action="finish"]'); d1.wait_for_timeout(2000)
+        d1.click('[data-action="finish"]'); d1.wait_for_timeout(2000); past_story(d1)
         chk('verdicts: after finishing, none in Training history', d1.locator('#view-training [data-verdict], #view-training .hl-verdict').count() == 0)
         d1.click('.tab[data-view="progress"]'); d1.wait_for_timeout(600)
         chk('verdicts: none in Progress', d1.locator('[data-verdict], .hl-verdict, .hl-verdict-in').count() == 0)
@@ -431,7 +436,7 @@ with sync_playwright() as p:
     chk('finish: Focus asks once, naming the unticked sets', sp.locator('.lc-dialog').count() == 1 and f' {left} set' in (sp.text_content('#lc-title') or ''), sp.text_content('#lc-title') if sp.locator('#lc-title').count() else None)
     tap(sp, '[data-lc="no"]'); sp.wait_for_timeout(400)
     chk('finish: “Cancel” returns to the workout with nothing saved to history', sp.locator('.lc-dialog').count() == 0 and len(SL().get('history', [])) == hist_n0 and SL()['sessions'][swid]['sets'][se][si_].get('done'))
-    tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500)
+    tap(sp, '.hl-sess [data-action="finish"]'); sp.wait_for_timeout(400); tap(sp, '[data-lc="yes"]'); sp.wait_for_timeout(1500); past_story(sp)
     h0 = SL().get('history', [])
     chk('finish anyway: one history entry with the ticked and unticked sets; session closed', len(h0) == hist_n0 + 1 and h0[0].get('workoutId') == swid and any(y.get('done') for e in h0[0]['exercises'] for y in e['sets']) and not any(y.get('done') for v in ((SL()['sessions'].get(swid) or {}).get('sets') or {}).values() for y in v))
     hok = False

@@ -69,6 +69,7 @@ const field = (d, eid, si, f, v) => d.pg.fill(`[data-set-field="${f}"][data-eid=
 const tickSet = async (d, eid, si) => { await d.pg.click(`[data-action="toggle-set"][data-eid="${eid}"][data-si="${si}"]`); await sleep(150); };
 const PUSH = [routine('w1', 'Push', ['Bench Press']), routine('w2', 'Pull', ['Row'])];
 
+const shut = (d) => d.pg.evaluate(() => { for (let i = 0; i < 2 && document.querySelector('.fz'); i++) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); }); // the screen after Finish
 const S = {
   async 'normal-sync'(b, u, t) {
     const [c, A, B] = await pair(b, u); await A.add('m1', 1); await A.settled(); await until(async () => (await B.meals()).length === 1);
@@ -100,7 +101,7 @@ const S = {
     const a = (await A.st()).l, bb = (await B.st()).l, k = JSON.parse(c.rows.logger.json), done = (l) => sets(l, 'w1-e0').filter((x) => x.done).map((x) => [x.weight, x.reps, x.rir].join('/'));
     eq(t + 'both extra sets are kept once, with weight, reps and reps left', [done(a), done(bb), done(k)], Array(3).fill(['61/9/1', '63/7/3'])); eq(t + 'five sets everywhere', [a, bb, k].map((l) => sets(l, 'w1-e0').length), [5, 5, 5]);
     eq(t + 'the new exercise order is kept', [a, bb, k].map((l) => l.workouts[0].exercises.map((e) => e.name).join()), Array(3).fill('Bench Press,Dips,Row'));
-    await A.pg.click('[data-action="finish"]'); await A.settled(); await until(async () => (await B.st()).l.history.length === 1); const h = (await B.st()).l.history[0], ex = h.exercises[0];
+    await A.pg.click('[data-action="finish"]'); await shut(A); await A.settled(); await until(async () => (await B.st()).l.history.length === 1); const h = (await B.st()).l.history[0], ex = h.exercises[0];
     eq(t + 'finishing saves both', [h.sets, ex.sets.filter((x) => x.done).map((x) => x.weight)], [2, ['61', '63']]); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
   },
   async 'finished-twice'(b, u, t) { // both press Finish while apart; the save that meets the other one loses its reply
@@ -108,7 +109,7 @@ const S = {
     const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press', 'Row'])], history: [old, old] }, 'training'), hist = (l) => l.history || Object.keys(c.rows).filter((k) => /^hist/.test(k)).flatMap((k) => JSON.parse(c.rows[k].json)), fresh = (l) => hist(l).filter((h) => h.id);
     const v = (l) => fresh(l).map((h) => h.sets + ' sets ' + h.volume + ' kg: ' + h.exercises.map((e) => e.sets.filter((x) => x.done).map((x) => x.weight + 'x' + x.reps + '@' + x.rir).join(' ')).join(' | '));
     const log = async (d, eid, si, kg, reps, rir) => { await field(d, eid, si, 'weight', kg); await field(d, eid, si, 'reps', reps); await tickSet(d, eid, si); await d.pg.click(`[data-action="set-rir"][data-eid="${eid}"][data-si="${si}"][data-rir="${rir}"]`); await sleep(150); };
-    const finish = async (d) => { await d.pg.click('[data-action="finish"]'); await sleep(250); const yes = d.pg.locator('[data-lc="yes"]'); if (await yes.count()) await yes.first().click(); await until(async () => !sets((await d.st()).l, 'w1-e0').some((x) => x.done)); };
+    const finish = async (d) => { await d.pg.click('[data-action="finish"]'); await sleep(250); const yes = d.pg.locator('[data-lc="yes"]'); if (await yes.count()) await yes.first().click(); await until(async () => !sets((await d.st()).l, 'w1-e0').some((x) => x.done)); await shut(d); };
     await log(A, 'w1-e0', 0, 60, 8, 2); await A.settled(); await until(async () => sets((await B.st()).l, 'w1-e0').some((x) => x.done));
     A.online = false; await log(A, 'w1-e0', 1, 62, 7, 1); await finish(A); await log(B, 'w1-e1', 0, 40, 10, 3); await finish(B); await B.settled(); c.loseKey = 'hist'; await A.wake(); await until(() => !A.online); await A.wake(); await A.settled(); await B.settled();
     const want = ['3 sets 1314 kg: 60x8@2 62x7@1 | 40x10@3']; eq(t + 'one entry on both devices and in the account, with every set', [v((await A.st()).l), v((await B.st()).l), v({})], [want, want, want]);
@@ -149,7 +150,7 @@ const S = {
     eq(t + 'nor after closing and reopening the app', [(await A.meals()).length, cloudMeals(c).length], [2, 2]);
   },
   async 'lost-reply-workout'(b, u, t) { // 3
-    const [c, A] = await pair(b, u, { workouts: PUSH }, 'training'); const finish = async () => { await A.pg.click('[data-action="toggle-set"] >> nth=0'); await sleep(150); await A.pg.click('[data-action="finish"]'); await sleep(150); };
+    const [c, A] = await pair(b, u, { workouts: PUSH }, 'training'); const finish = async () => { await A.pg.click('[data-action="toggle-set"] >> nth=0'); await sleep(150); await A.pg.click('[data-action="finish"]'); await sleep(150); await shut(A); };
     c.loseKey = 'hist'; await finish(); await until(() => !A.online); await finish(); await sleep(1200); await A.wake(); await A.settled();
     eq(t + 'a dropped reply does not duplicate a workout', (await A.st()).l.history.length, 2);
   },
