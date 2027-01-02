@@ -43,6 +43,7 @@ async function device(browser, url, c, opt = {}) {
       from: () => { const q = { op: 'select', f: {}, v: null }, a = { then: (y, n) => window.__srv(q).then(y, n), eq: (k, v) => { q.f[k] = v; return a; }, select: () => a }; ['insert', 'update', 'upsert', 'delete'].forEach((op) => { a[op] = (v) => { q.op = op; q.v = v || null; return a; }; }); return a; },
       channel: () => { const ch = { on(_, __, cb) { window.__rt.push(cb); return ch; }, subscribe: () => ch }; return ch; }, removeChannel() {} }) };
     if (o && !localStorage.getItem('__seeded')) { set.call(localStorage, '__seeded', '1'); for (const k in o) set.call(localStorage, k, JSON.stringify(o[k])); }
+    if (!localStorage.getItem('liftly-view-v1')) set.call(localStorage, 'liftly-view-v1', '{"pick":"table"}'); // these look at Training as the Table
   }, opt.local);
   c.pages.push(d);
   d.go = async (v = 'today') => { await pg.goto(url + (opt.query || '') + '#/' + v); await until(() => pg.evaluate(() => !!(window.__liftlyTest && __liftlyTest.sync.ready))); await sleep(300); };

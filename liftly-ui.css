@@ -2574,6 +2574,278 @@
   @keyframes unfold{from{transform:translateY(-10px);opacity:0}}
   html.look .lx-b{text-wrap:balance!important}
   /* ==== end of that part ==== */
+  /* ==== Training, the Live view: the man of dots is the screen ==== */
+  @keyframes sg-up{from{transform:translateY(60px);opacity:0}}
+  /* the frame: exactly the room between the bars, nothing to scroll */
+  html.look body.sg-on .app-main{padding:0!important;--shade:0 0 5px var(--black),0 0 12px var(--black),0 0 22px var(--black)!important}
+  html.look body.sg-on .app-top-left,html.look body.sg-on .app-top .app-logo{display:none!important}
+  html.look body.sg-on .app-top{margin:0!important}
+  html.look body.sg-on .app-section{border:0!important}
+  html.look body.sg-on .li-bar{display:none!important}
+  html.look body.sg-on #liftly-toast{top:calc(var(--bar) + 12px)!important;bottom:auto!important}
+  html.look .app-main :is(.sg,#_){container:sg/size!important;position:relative!important;height:max(480px,calc(100svh - var(--bar)))!important;background:var(--black)!important;overflow:clip!important}
+  html.look .app-main :is(.sg,#_) .sg-in{position:relative!important;display:grid!important;height:100%!important;grid-template:52px auto minmax(0,1fr) auto auto auto auto/minmax(0,1fr)!important;overflow:clip!important}
+  html.look .app-main :is(.sg,#_) .sg-sky{position:absolute!important;inset:0!important}
+  html.look .app-main :is(.sg,#_) .sg-sky canvas{display:block!important;width:100%!important;height:100%!important}
+  html.look .app-main :is(.sg,#_) .sg-turn{position:absolute!important;inset:52px 0 196px!important;touch-action:pan-y!important;cursor:grab!important}
+  html.look .app-main :is(.sg,#_) .sg-turn:active{cursor:grabbing!important}
+  html.look .app-main :is(.sg,#_) .sg-turn:focus-visible{outline-offset:-4px!important}
+  html.look .app-main :is(.sg,#_) .sg-strip button:focus-visible{outline-offset:-3px!important}
+  html.look .app-main :is(.sg,#_)[data-ask=left] .sg-turn{bottom:236px!important}
+  html.look .app-main :is(.sg,#_)[data-mode=over] .sg-turn{top:calc(112px + min(150px,20.5cqh))!important;bottom:136px!important}
+  html.look .app-main :is(.sg,#_) .sg-bar{grid-row:1!important;position:relative!important;z-index:3!important;display:flex!important;align-items:center!important;justify-content:space-between!important;gap:12px!important;padding:0 10px 0 16px!important;pointer-events:none!important}
+  html.look .app-main :is(.sg,#_) .sg-all{pointer-events:auto!important;min-width:0!important;min-height:48px!important;padding:0 6px!important;border:0!important;background:none!important;color:var(--bone)!important;font:600 16px/1.2 var(--face)!important;text-align:right!important;text-shadow:var(--shade)!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-all b{font-weight:800!important;white-space:nowrap!important}
+  html.look .app-main :is(.sg,#_) .sg-name{grid-row:2!important;position:relative!important;z-index:1!important;padding:0 16px!important;pointer-events:none!important}
+  html.look .app-main :is(.sg,#_) .sg-name h3,html.look .app-main :is(.sg,#_) .sg-ask h4,html.look .app-main :is(.sg,#_) .sg-top h3{text-transform:none!important}
+  html.look .app-main :is(.sg,#_) .sg-name h3{margin:0!important;font-size:min(86px,21.5cqw,11cqh)!important;line-height:.84!important;letter-spacing:-.012em!important;word-spacing:.04em!important}
+  html.look .app-main :is(.sg,#_) .sg-name h3 button{pointer-events:auto!important;display:block!important;max-width:100%!important;min-height:0!important;padding:0!important;border:0!important;border-radius:0!important;background:none!important;color:inherit!important;font:inherit!important;font-stretch:inherit!important;letter-spacing:inherit!important;text-transform:inherit!important;text-align:left!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-name h3 b{display:block!important;max-width:6.6em!important;font-weight:800!important;text-shadow:var(--shade)!important;overflow-wrap:break-word!important;text-wrap:balance!important}
+  html.look .app-main :is(.sg,#_) .sg-name h3[style]{font-size:calc(min(86px,21.5cqw,11cqh)*clamp(.56,17/var(--n),1))!important}
+  html.look .app-main :is(.sg,#_) .sg-sub,html.look .app-main :is(.sg,#_) .sg-note{margin:8px 0 0!important;font-size:15px!important;line-height:1.35!important;color:var(--grey)!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-sub{display:flex!important;flex-wrap:wrap!important;gap:0 14px!important}
+  html.look .app-main :is(.sg,#_) .sg-sub b{color:var(--hot)!important;font-weight:700!important}
+  html.look .app-main :is(.sg,#_) .sg-note b{color:var(--bone)!important;font-weight:700!important}
+  html.look .app-main :is(.sg,#_) .sg-name .hl-swapped{pointer-events:auto!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-clock{display:block!important;height:min(150px,20.5cqh)!important;margin:0!important;font-weight:800!important;font-stretch:62%!important;font-size:min(150px,20.5cqh)!important;line-height:1!important;text-align:center!important;color:var(--bone)!important}
+  html.look .app-main :is(.sg,#_).lit .sg-clock{opacity:0!important}
+  html.look .app-main :is(.sg,#_) .sg-under{display:flex!important;flex-direction:column!important;align-items:center!important;gap:2px!important;margin:12px 0 0!important;font-size:17px!important;line-height:1.3!important;text-align:center!important;color:var(--grey)!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-under b{color:var(--bone)!important;font-weight:700!important}
+  html.look .app-main :is(.sg,#_) .sg-under .sg-pr{color:var(--hot)!important}
+  html.look .app-main :is(.sg,#_)[data-mode=over] .sg-under{margin-top:calc(min(150px,20.5cqh)*.19)!important}
+  html.look .app-main :is(.sg,#_) .sg-under button{pointer-events:auto!important;min-height:44px!important;padding:0 8px!important;border:0!important;background:none!important;color:inherit!important;font:inherit!important;text-shadow:inherit!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-ask{grid-row:4!important;position:relative!important;z-index:2!important;padding:0 16px!important}
+  html.look .app-main :is(.sg,#_) .sg-ask:empty{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-ask h4{margin:0 0 12px!important;font-size:30px!important;line-height:.95!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-left{display:grid!important;grid-template-columns:repeat(6,minmax(0,1fr))!important;gap:6px!important}
+  html.look .app-main :is(.sg,#_) .sg-left button{display:grid!important;place-content:center!important;height:72px!important;min-height:72px!important;padding:0!important;border:0!important;border-radius:3px!important;background:var(--steel)!important;color:var(--bone)!important;font-family:var(--face)!important;text-align:center!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-left button b{font-size:38px!important;line-height:.9!important;font-weight:800!important;font-stretch:62%!important}
+  html.look .app-main :is(.sg,#_) .sg-left button small{margin-top:4px!important;font-size:13px!important;line-height:1!important;font-weight:600!important;font-stretch:80%!important;color:inherit!important}
+  html.look .app-main :is(.sg,#_) .sg-left button.aim{background:var(--bone)!important;color:var(--black)!important}
+  html.look .app-main :is(.sg,#_) .sg-skip{display:block!important;min-height:48px!important;margin:0!important;padding:0 2px!important;border:0!important;background:none!important;color:var(--grey)!important;font:600 16px/1.2 var(--face)!important;text-align:left!important;text-decoration:underline!important;text-decoration-thickness:1px!important;text-underline-offset:4px!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-tip{display:grid!important;grid-template-columns:minmax(0,1fr) auto auto!important;align-items:center!important;gap:6px 8px!important;padding:0 0 10px!important;background:linear-gradient(transparent,var(--black) 30%)!important}
+  html.look .app-main :is(.sg,#_) .sg-tip p{display:contents!important}
+  html.look .app-main :is(.sg,#_) .sg-tip p b{grid-area:1/1!important;font-size:24px!important;line-height:1!important;font-weight:800!important;font-stretch:70%!important;color:var(--bone)!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-tip p span{grid-area:2/1/3/-1!important;display:-webkit-box!important;-webkit-box-orient:vertical!important;-webkit-line-clamp:3!important;overflow:hidden!important;font-size:14px!important;line-height:1.28!important;color:var(--grey)!important;text-shadow:var(--shade)!important}
+  html.look .app-main :is(.sg,#_) .sg-tip button{grid-row:1!important}
+  html.look .app-main :is(.sg,#_) .sg-tip button{min-height:48px!important;padding:0 12px!important;border:0!important;border-radius:3px!important;background:var(--steel)!important;color:var(--bone)!important;font:700 15px/1.1 var(--face)!important;font-stretch:88%!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-tip button.use{background:var(--bone)!important;color:var(--black)!important}
+  html.look .app-main :is(.sg,#_) .sg-nums{grid-row:5!important;position:relative!important;z-index:2!important;display:grid!important;grid-template-columns:1.12fr 1fr!important;gap:10px!important;padding:0 10px 6px!important;background:linear-gradient(transparent,var(--black) 34%)!important}
+  html.look .app-main :is(.sg,#_) .sg-n{display:grid!important;grid-template:76px 46px/50px minmax(0,1fr) 50px!important;align-items:center!important;justify-items:center!important;min-width:0!important}
+  html.look .app-main :is(.sg,#_) .sg-n>button{width:50px!important;height:46px!important;min-height:46px!important;padding:0!important;border:0!important;border-radius:3px!important;background:var(--steel)!important;color:var(--bone)!important;font:600 28px/1 var(--face)!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-drag{grid-column:1/-1!important;position:relative!important;display:flex!important;align-items:baseline!important;justify-content:center!important;gap:5px!important;width:100%!important;height:76px!important;touch-action:pan-y!important;cursor:ew-resize!important;user-select:none!important;-webkit-user-select:none!important}
+  html.look .app-main :is(.sg,#_) .sg-val{--f:92px!important;flex:none!important;width:calc(var(--c)*1em + .05em)!important;max-width:100%!important;height:76px!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;border-radius:3px!important;background:none!important;color:var(--bone)!important;font-family:var(--face)!important;font-size:var(--f)!important;line-height:76px!important;font-weight:800!important;font-stretch:62%!important;letter-spacing:-.02em!important;font-variant-numeric:tabular-nums!important;text-align:center!important;text-shadow:var(--shade)!important;pointer-events:none!important;box-shadow:none!important;appearance:none!important}
+  html.look .app-main :is(.sg,#_) .sg-val.long{--f:58px!important}
+  html.look .app-main :is(.sg,#_) .sg-val::placeholder{color:var(--grey)!important;opacity:1!important}
+  html.look .app-main :is(.sg,#_) .sg-val:focus{pointer-events:auto!important;cursor:text!important;user-select:text!important;-webkit-user-select:text!important}
+  html.look .app-main :is(.sg,#_) .sg-drag.word .sg-val{--f:52px!important;width:2.1em!important}
+  html.look .app-main :is(.sg,#_) .sg-drag.word small{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-drag small{flex:none!important;margin:0!important;font-size:15px!important;line-height:1!important;font-weight:600!important;color:var(--grey)!important}
+  html.look .app-main :is(.sg,#_) .sg-rule{position:relative!important;display:grid!important;place-items:center!important;width:100%!important;height:46px!important;padding-top:8px!important;touch-action:pan-y!important;cursor:ew-resize!important;user-select:none!important;-webkit-user-select:none!important}
+  html.look .app-main :is(.sg,#_) .sg-rule i{position:absolute!important;inset:0 0 auto!important;height:8px!important;background:repeating-linear-gradient(90deg,#6C6C76 0 2px,transparent 2px 16px) calc(50% + var(--o,0px)) 0!important;-webkit-mask:linear-gradient(90deg,transparent,#000 30% 70%,transparent)!important;mask:linear-gradient(90deg,transparent,#000 30% 70%,transparent)!important}
+  html.look .app-main :is(.sg,#_) .sg-rule em{font-size:14px!important;line-height:1.12!important;font-style:normal!important;font-weight:450!important;text-align:center!important;text-wrap:balance!important;color:var(--grey)!important}
+  html.look .app-main :is(.sg,#_) .sg-act{grid-row:6!important;position:relative!important;z-index:2!important;display:flex!important;gap:6px!important;padding:4px 16px 0!important;background:var(--black)!important}
+  html.look .app-main :is(.sg,#_) .sg-act button{flex:1 1 0!important;min-width:max-content!important;min-height:64px!important;padding:0 9px!important;border:0!important;border-radius:3px!important;background:var(--steel)!important;color:var(--bone)!important;font:650 16px/1.1 var(--face)!important;font-stretch:86%!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-act .go{flex-grow:2.4!important;background:var(--red)!important;font-size:27px!important;font-weight:800!important;font-stretch:84%!important}
+  html.look .app-main :is(.sg,#_) .sg-act .next{flex-grow:2!important;background:var(--bone)!important;color:var(--black)!important;font-size:20px!important;font-weight:800!important;font-stretch:84%!important}
+  html.look .app-main :is(.sg,#_) .sg-strip{grid-row:7!important;position:relative!important;z-index:2!important;display:flex!important;gap:14px!important;padding:6px 12px 8px!important;background:var(--black)!important;overflow-x:auto!important;scrollbar-width:none!important;overscroll-behavior-x:contain!important;-webkit-mask:linear-gradient(90deg,transparent,#000 14px calc(100% - 34px),transparent)!important;mask:linear-gradient(90deg,transparent,#000 14px calc(100% - 34px),transparent)!important}
+  html.look .app-main :is(.sg,#_) .sg-strip::-webkit-scrollbar{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-strip button{flex:none!important;min-height:46px!important;padding:6px 4px!important;border:0!important;border-radius:0!important;background:none!important;color:var(--grey)!important;font-family:var(--face)!important;text-align:left!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-strip b{display:block!important;font-size:22px!important;line-height:1!important;font-weight:800!important;font-stretch:66%!important;white-space:nowrap!important}
+  html.look .app-main :is(.sg,#_) .sg-strip [aria-pressed=true]{color:var(--bone)!important}
+  html.look .app-main :is(.sg,#_) .sg-load{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-pips{display:flex!important;gap:3px!important;margin-top:7px!important}
+  html.look .app-main :is(.sg,#_) .sg-pips i{width:20px!important;height:5px!important;background:#4A4A52!important}
+  html.look .app-main :is(.sg,#_) .sg-pips .done{background:var(--bone)!important}
+  html.look .app-main :is(.sg,#_) .sg-pips .now{background:var(--red)!important}
+  html.look .app-main :is(.sg,#_) .sg-nums[hidden],html.look .app-main :is(.sg,#_) .sg-shade[hidden],html.look .app-main :is(.sg,#_) .sg-sheet[hidden]{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-plain{display:none!important}
+  html.look .app-main :is(.sg,#_).plain .sg-turn,html.look .app-main :is(.sg,#_).plain .sg-sky{display:none!important}
+  html.look .app-main :is(.sg,#_).plain .sg-plain{display:block!important;grid-row:3!important;align-self:end!important;max-height:100%!important;padding:12px 16px!important;overflow:auto!important}
+  html.look .app-main :is(.sg,#_) .sg-plain ul{margin:0!important;padding:0!important;list-style:none!important}
+  html.look .app-main :is(.sg,#_) .sg-plain li{display:flex!important;align-items:baseline!important;gap:14px!important;padding:8px 0!important;border-top:1px solid var(--rule)!important;color:var(--grey)!important;font-size:16px!important;line-height:1.3!important}
+  html.look .app-main :is(.sg,#_) .sg-plain li b{flex:1!important;font-size:22px!important;font-weight:750!important;font-stretch:80%!important}
+  html.look .app-main :is(.sg,#_) .sg-plain li em{font-style:normal!important;font-weight:600!important}
+  html.look .app-main :is(.sg,#_) .sg-plain li.now,html.look .app-main :is(.sg,#_) .sg-plain li.now b{color:var(--bone)!important}
+  /* the two windows */
+  html.look .app-main :is(.sg,#_) .sg-shade{position:absolute!important;inset:0!important;z-index:6!important;background:rgb(10 10 11/.72)!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet{position:absolute!important;inset:auto 0 0!important;z-index:7!important;max-height:calc(100% - 40px)!important;padding:0 16px 20px!important;background:var(--graphite)!important;overflow:hidden auto!important;overscroll-behavior:contain!important}
+  html.look .app-main :is(.sg,#_) .sg-top{position:sticky!important;top:0!important;z-index:5!important;display:flex!important;align-items:center!important;gap:8px!important;margin:0 -16px!important;padding:12px 16px 10px!important;background:var(--graphite)!important}
+  html.look .app-main :is(.sg,#_) .sg-top h3{flex:1!important;min-width:0!important;margin:0!important;font-size:38px!important;line-height:.92!important;overflow-wrap:break-word!important}
+  html.look .app-main :is(.sg,#_) .sg-top .hl-btn{flex:none!important;min-height:46px!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet .hl-ex-name{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-kind{display:flex!important;align-items:center!important;gap:10px!important;margin:0 0 12px!important;font-size:16px!important;font-weight:600!important;color:var(--bone)!important}
+  html.look .app-main :is(.sg,#_) .sg-kind .hl-select{flex:1!important;max-width:220px!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet .hl-exercise{padding:0 0 8px!important;border:0!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet .hl-exercise .hl-prog{display:none!important}
+  html.look .app-main :is(.sg,#_) .sg-sum{display:flex!important;gap:6px 20px!important;flex-wrap:wrap!important;margin:0 0 4px!important;font-size:15px!important;color:var(--grey)!important}
+  html.look .app-main :is(.sg,#_) .sg-sum b{color:var(--bone)!important;font-weight:700!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet ol{margin:0!important;padding:0!important;list-style:none!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet li>button{display:block!important;width:100%!important;min-height:56px!important;padding:11px 0!important;border:0!important;border-radius:0!important;background:none!important;color:var(--bone)!important;font-family:var(--face)!important;text-align:left!important;cursor:pointer!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet li>button>b{display:block!important;font-size:30px!important;line-height:1!important;font-weight:800!important;font-stretch:64%!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet li>button>span{display:flex!important;flex-wrap:wrap!important;gap:4px 16px!important;margin-top:6px!important;font-size:16px!important;font-weight:600!important;color:var(--grey)!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet li i{font-style:normal!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet li .done{color:var(--bone)!important;text-decoration:underline!important;text-decoration-color:var(--red)!important;text-decoration-thickness:3px!important;text-underline-offset:4px!important}
+  html.look .app-main :is(.sg,#_) .sg-tools{display:grid!important;grid-template-columns:repeat(3,minmax(0,1fr))!important;gap:6px!important;margin:12px 0 0!important}
+  html.look .app-main :is(.sg,#_) .sg-tools .hl-btn{width:100%!important;min-height:52px!important;padding:0 6px!important}
+  html.look .app-main :is(.sg,#_) .sg-end{width:100%!important;min-height:60px!important;margin:6px 0 0!important;font-size:20px!important}
+  html.look .app-main :is(.sg,#_) .sg-views{display:flex!important;flex-wrap:wrap!important;align-items:center!important;justify-content:space-between!important;gap:8px 16px!important;margin:22px 0 0!important}
+  html.look .app-main :is(.sg,#_) .sg-views p{flex-basis:100%!important;margin:0!important;font-size:15px!important;color:var(--grey)!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet>.hl-actions{display:flex!important;flex-wrap:wrap!important;gap:8px!important;margin:0 0 14px!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet>.hl-actions .hl-select{flex:1 1 180px!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet .hl-history>h4{font-size:38px!important;text-transform:none!important}
+  html.look .app-main :is(.sg,#_) .sg-sheet .tr-three{display:grid!important;grid-template-columns:minmax(0,1fr)!important;gap:22px!important}
+  @media (max-width:760px){
+    html.look body.sg-on .app-top{display:none!important}
+    html.look body.sg-on .app-main{padding:0 0 calc(73px + env(safe-area-inset-bottom))!important}
+    html.look body.sg-on #liftly-toast{top:calc(12px + env(safe-area-inset-top))!important;bottom:auto!important}
+    html.look .app-main :is(.sg,#_){height:max(480px,calc(100svh - 73px - env(safe-area-inset-bottom)))!important;padding-top:env(safe-area-inset-top)!important}
+  }
+  @media (min-width:761px){
+    html.look .app-main :is(.sg,#_) .sg-bar .sg-logo{visibility:hidden!important}
+  }
+  @media (min-width:600px) and (max-height:560px){
+    html.look .app-main :is(.sg,#_){height:max(286px,calc(100svh - 73px - env(safe-area-inset-bottom)))!important}
+  }
+  /* a laptop, a tablet on its side: the name and the numbers left, he in the middle, the workout right */
+  @container sg ((min-width:840px) or ((min-width:600px) and (max-height:480px))){
+    html.look .app-main :is(.sg,#_) .sg-in{grid-template-rows:64px auto minmax(0,1fr) auto auto auto 0!important}
+    html.look .app-main :is(.sg,#_) .sg-bar{padding:0 20px 0 32px!important}
+    html.look .app-main :is(.sg,#_) .sg-all{font-size:18px!important}
+    html.look .app-main :is(.sg,#_) .sg-turn,html.look .app-main :is(.sg,#_)[data-ask=left] .sg-turn{inset:24px 280px 0 32%!important}
+    html.look .app-main :is(.sg,#_)[data-mode=over] .sg-turn{inset:24px 268px 0 39%!important}
+    html.look .app-main :is(.sg,#_) .sg-name{padding:0 0 0 32px!important;margin-top:-20px!important}
+    html.look .app-main :is(.sg,#_) .sg-name h3[style]{font-size:calc(min(168px,13.6cqw,25cqh)*clamp(.5,17/var(--n),1))!important}
+    html.look .app-main :is(.sg,#_) .sg-name h3:not([style]){font-size:min(120px,10cqw)!important}
+    html.look .app-main :is(.sg,#_) .sg-sub{margin-top:16px!important;font-size:18px!important}
+    html.look .app-main :is(.sg,#_) .sg-note{max-width:26em!important;font-size:16px!important}
+    html.look .app-main :is(.sg,#_) .sg-clock{width:37cqw!important;height:min(206px,29cqh,15cqw)!important;font-size:min(206px,29cqh,15cqw)!important;text-align:left!important}
+    html.look .app-main :is(.sg,#_)[data-mode=over] .sg-under{margin-top:calc(min(206px,29cqh,15cqw)*.22)!important}
+    html.look .app-main :is(.sg,#_) .sg-under{align-items:flex-start!important;font-size:20px!important;text-align:left!important}
+    html.look .app-main :is(.sg,#_) .sg-under button{padding:0!important;text-align:left!important}
+    html.look .app-main :is(.sg,#_) .sg-ask,html.look .app-main :is(.sg,#_) .sg-nums,html.look .app-main :is(.sg,#_) .sg-act{width:clamp(340px,31cqw,430px)!important;margin-left:32px!important;padding-inline:0!important;background:none!important}
+    html.look .app-main :is(.sg,#_) .sg-ask h4{font-size:40px!important}
+    html.look .app-main :is(.sg,#_) .sg-left button{height:84px!important}
+    html.look .app-main :is(.sg,#_) .sg-tip{background:none!important}
+    html.look .app-main :is(.sg,#_) .sg-nums{gap:18px!important;margin-bottom:12px!important}
+    html.look .app-main :is(.sg,#_) .sg-n{grid-template-rows:104px 46px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag{height:104px!important}
+    html.look .app-main :is(.sg,#_) .sg-val{--f:120px!important;height:104px!important;line-height:104px!important}
+    html.look .app-main :is(.sg,#_) .sg-val.long{--f:72px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag.word .sg-val{--f:64px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag small{font-size:18px!important}
+    html.look .app-main :is(.sg,#_) .sg-act{margin-bottom:32px!important}
+    html.look .app-main :is(.sg,#_) .sg-act button{min-height:76px!important}
+    html.look .app-main :is(.sg,#_) .sg-strip{grid-area:auto!important;position:absolute!important;inset:50% 0 auto auto!important;width:268px!important;max-height:calc(100% - 140px)!important;transform:translateY(-50%)!important;flex-direction:column!important;gap:14px!important;padding:4px 32px 4px 0!important;background:none!important;-webkit-mask:none!important;mask:none!important;overflow:hidden auto!important}
+    html.look .app-main :is(.sg,#_) .sg-strip button{width:100%!important;text-align:right!important}
+    html.look .app-main :is(.sg,#_) .sg-strip b{font-size:30px!important;line-height:.95!important;white-space:normal!important;text-wrap:balance!important;text-shadow:var(--shade)!important}
+    html.look .app-main :is(.sg,#_) .sg-load{display:block!important;margin-top:4px!important;font-size:16px!important;font-weight:500!important;color:var(--grey)!important;text-shadow:var(--shade)!important}
+    html.look .app-main :is(.sg,#_) .sg-pips{justify-content:flex-end!important}
+    html.look .app-main :is(.sg,#_) .sg-pips i{width:30px!important;height:6px!important}
+    html.look .app-main :is(.sg,#_).plain .sg-plain{grid-area:auto!important;position:absolute!important;left:40%!important;right:300px!important;bottom:32px!important;max-height:70%!important}
+    html.look .app-main :is(.sg,#_) .sg-sheet{inset:0 auto 0 0!important;width:min(560px,56cqw)!important;max-height:none!important;padding:0 32px 28px!important}
+    html.look .app-main :is(.sg,#_) .sg-sheet:has(.hl-exercise,.hl-week,.tr-three){width:min(820px,80cqw)!important}
+    html.look .app-main :is(.sg,#_) .sg-top{margin:0 -32px!important;padding:18px 32px 10px!important}
+  }
+  @media (min-width:761px){
+    html.look .app-main :is(.sg,#_) .sg-kind{display:none!important}
+  }
+  @container sg (max-width:350px){
+    html.look .app-main :is(.sg,#_) .sg-val{--f:74px!important}
+    html.look .app-main :is(.sg,#_) .sg-val.long{--f:46px!important}
+    html.look .app-main :is(.sg,#_) .sg-n{grid-template-columns:46px minmax(0,1fr) 46px!important}
+    html.look .app-main :is(.sg,#_) .sg-n>button{width:46px!important}
+    html.look .app-main :is(.sg,#_) .sg-left{gap:4px!important}
+    html.look .app-main :is(.sg,#_) .sg-rule em{font-size:13px!important;font-stretch:72%!important}
+    html.look .app-main :is(.sg,#_) .sg-act button{padding:0 6px!important;font-stretch:74%!important}
+    html.look .app-main :is(.sg,#_) .sg-tip p b{font-size:20px!important}
+    html.look .app-main :is(.sg,#_) .sg-tip button{padding:0 9px!important}
+  }
+  @container sg (max-height:690px){
+    html.look .app-main :is(.sg,#_) .sg-tip p span{-webkit-line-clamp:2!important}
+  }
+  @container sg (max-height:620px) and (max-width:839.9px){
+    html.look .app-main :is(.sg,#_) .sg-n{grid-template-rows:60px 46px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag{height:60px!important}
+    html.look .app-main :is(.sg,#_) .sg-val{--f:70px!important;height:60px!important;line-height:60px!important}
+    html.look .app-main :is(.sg,#_) .sg-val.long{--f:46px!important}
+    html.look .app-main :is(.sg,#_) .sg-act button{min-height:54px!important}
+    html.look .app-main :is(.sg,#_) .sg-under{margin-top:4px!important}
+    html.look .app-main :is(.sg,#_) .sg-left button{height:58px!important;min-height:58px!important}
+    html.look .app-main :is(.sg,#_) .sg-turn{bottom:172px!important}
+  }
+  @container sg (max-height:540px){
+    html.look .app-main :is(.sg,#_) .sg-tip{padding-bottom:4px!important}
+    html.look .app-main :is(.sg,#_) .sg-tip p span{display:none!important}
+    html.look .app-main :is(.sg,#_) .sg-left button{height:56px!important;min-height:56px!important}
+    html.look .app-main :is(.sg,#_) .sg-ask h4{font-size:24px!important;margin-bottom:8px!important}
+    html.look .app-main :is(.sg,#_) .sg-note{display:none!important}
+  }
+  @container sg (min-width:840px) and (max-height:600px){
+    html.look .app-main :is(.sg,#_) .sg-in{grid-template-rows:44px auto minmax(0,1fr) auto auto auto 0!important}
+    html.look .app-main :is(.sg,#_) .sg-name{margin-top:-28px!important}
+    html.look .app-main :is(.sg,#_) .sg-sub{margin-top:8px!important;font-size:16px!important}
+    html.look .app-main :is(.sg,#_) .sg-n{grid-template-rows:72px 46px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag{height:72px!important}
+    html.look .app-main :is(.sg,#_) .sg-val{--f:88px!important;height:72px!important;line-height:72px!important}
+    html.look .app-main :is(.sg,#_) .sg-val.long{--f:56px!important}
+    html.look .app-main :is(.sg,#_) .sg-act button{min-height:60px!important}
+    html.look .app-main :is(.sg,#_) .sg-act{margin-bottom:16px!important}
+  }
+  /* a phone on its side */
+  @container sg (min-width:600px) and (max-height:480px){
+    html.look .app-main :is(.sg,#_) .sg-in{grid-template-rows:0 auto minmax(0,1fr) auto auto auto 0!important}
+    html.look .app-main :is(.sg,#_) .sg-bar{height:48px!important}
+    html.look .app-main :is(.sg,#_) .sg-bar .sg-logo{visibility:hidden!important}
+    html.look .app-main :is(.sg,#_) .sg-name{margin-top:4px!important;padding-left:16px!important}
+    html.look .app-main :is(.sg,#_) .sg-name h3[style]{max-width:360px!important;font-size:calc(58px*clamp(.5,13/var(--n),1))!important}
+    html.look .app-main :is(.sg,#_) .sg-sub{margin-top:6px!important;font-size:14px!important}
+    html.look .app-main :is(.sg,#_) .sg-clock,html.look .app-main :is(.sg,#_).lit .sg-clock{height:50px!important;font-size:60px!important;line-height:54px!important;opacity:1!important}
+    html.look .app-main :is(.sg,#_) .sg-under,html.look .app-main :is(.sg,#_)[data-mode=over] .sg-under{margin-top:0!important;font-size:15px!important}
+    html.look .app-main :is(.sg,#_) .sg-under{flex-direction:row!important;gap:0 14px!important;white-space:nowrap!important}
+    html.look .app-main :is(.sg,#_) .sg-under button{min-height:26px!important}
+    html.look .app-main :is(.sg,#_) .sg-tip button{min-height:44px!important}
+    html.look .app-main :is(.sg,#_) .sg-ask,html.look .app-main :is(.sg,#_) .sg-nums,html.look .app-main :is(.sg,#_) .sg-act{width:340px!important;margin-left:16px!important}
+    html.look .app-main :is(.sg,#_) .sg-nums{margin-bottom:0!important;padding-bottom:4px!important}
+    html.look .app-main :is(.sg,#_) .sg-n{grid-template-rows:50px 44px!important}
+    html.look .app-main :is(.sg,#_) .sg-n>button{height:44px!important;min-height:44px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag{height:50px!important}
+    html.look .app-main :is(.sg,#_) .sg-val,html.look .app-main :is(.sg,#_) .sg-val.long{--f:54px!important;height:50px!important;line-height:50px!important}
+    html.look .app-main :is(.sg,#_) .sg-drag.word .sg-val{--f:42px!important}
+    html.look .app-main :is(.sg,#_) .sg-skip{min-height:44px!important}
+    html.look .app-main :is(.sg,#_) .sg-act{margin-bottom:4px!important;padding-top:0!important}
+    html.look .app-main :is(.sg,#_) .sg-act button{min-height:50px!important}
+    html.look .app-main :is(.sg,#_) .sg-turn,html.look .app-main :is(.sg,#_)[data-ask=left] .sg-turn,html.look .app-main :is(.sg,#_)[data-mode=over] .sg-turn{inset:8px 210px 4px 350px!important}
+    html.look .app-main :is(.sg,#_) .sg-strip{width:210px!important;gap:4px!important;padding-right:16px!important;max-height:calc(100% - 96px)!important}
+    html.look .app-main :is(.sg,#_) .sg-strip b{font-size:20px!important}
+    html.look .app-main :is(.sg,#_) .sg-load{display:none!important}
+    html.look .app-main :is(.sg,#_) .sg-pips i{width:20px!important;height:4px!important}
+  }
+  @media (hover:hover){
+    html.look .app-main :is(.sg,#_) .sg-all:hover,html.look .app-main :is(.sg,#_) .sg-under button:hover{text-decoration:underline!important;text-decoration-color:var(--red)!important;text-decoration-thickness:2px!important;text-underline-offset:5px!important}
+    html.look .app-main :is(.sg,#_) .sg-name h3 button:hover{text-decoration:underline!important;text-decoration-color:var(--red)!important;text-decoration-thickness:5px!important;text-underline-offset:6px!important}
+    html.look .app-main :is(.sg,#_) .sg-strip button:hover,html.look .app-main :is(.sg,#_) .sg-skip:hover{color:var(--bone)!important}
+    html.look .app-main :is(.sg,#_) .sg-n>button:hover,html.look .app-main :is(.sg,#_) .sg-act button:hover,html.look .app-main :is(.sg,#_) .sg-left button:hover,html.look .app-main :is(.sg,#_) .sg-tip button:hover{background:#303036!important}
+    html.look .app-main :is(.sg,#_) .sg-act .go:hover{background:var(--red-down)!important}
+    html.look .app-main :is(.sg,#_) .sg-act .next:hover,html.look .app-main :is(.sg,#_) .sg-tip button.use:hover,html.look .app-main :is(.sg,#_) .sg-left button.aim:hover{background:#D9D5CF!important}
+  }
+  @media (prefers-reduced-motion:no-preference){
+    html.look .app-main :is(.sg,#_) .sg-sheet{animation:sg-up .26s cubic-bezier(.2,.8,.2,1)!important}
+    html.look .app-main :is(.sg,#_) .sg-act button,html.look .app-main :is(.sg,#_) .sg-left button{transition:transform .1s!important}
+    html.look .app-main :is(.sg,#_) .sg-act button:active,html.look .app-main :is(.sg,#_) .sg-left button:active{transform:scale(.98)!important}
+  }
+  @media (forced-colors:active){
+    html.look .app-main :is(.sg,#_) .sg-pips i{outline:1px solid CanvasText!important;outline-offset:-1px!important;forced-color-adjust:none!important;background:Canvas!important}
+    html.look .app-main :is(.sg,#_) .sg-pips .done{background:CanvasText!important}
+    html.look .app-main :is(.sg,#_) .sg-pips .now{background:Highlight!important}
+    html.look .app-main :is(.sg,#_) .sg-strip{-webkit-mask:none!important;mask:none!important}
+    html.look .app-main :is(.sg,#_) .sg-strip button,html.look .app-main :is(.sg,#_) .sg-all{padding-inline:10px!important}
+    html.look .app-main :is(.sg,#_) .sg-strip [aria-pressed=true] .sg-pips i{outline-color:HighlightText!important}
+    html.look .app-main :is(.sg,#_) .sg-strip [aria-pressed=true] .sg-pips .done{background:HighlightText!important}
+    html.look .app-main :is(.sg,#_) .sg-nums,html.look .app-main :is(.sg,#_) .sg-act,html.look .app-main :is(.sg,#_) .sg-tip{background:Canvas!important}
+    html.look .app-main :is(.sg,#_) .sg-rule i{display:none!important}
+  }
+  /* ==== end of the Live view ==== */
   /* ==== High contrast (Windows contrast themes, forced colours) ====
      The browser drops our fills and shadows there, so edges and states are drawn with the person's own system colours.
      By what a control is, not by its class, so a new one is covered too. Nothing here changes the normal look.

@@ -21,8 +21,9 @@ def state(pg):
 def wait_for(pg, js, t=20000):
     try: pg.wait_for_function(js, timeout=t); return True
     except Exception: return False
-def signin(pg, who):
+def signin(pg, who, view='table'):   # most of these checks look at Training as the Table; a new device opens it as the live screen
     pg.goto(URL + '#/today'); pg.wait_for_timeout(2500)
+    if view: pg.evaluate("v => localStorage.getItem('liftly-view-v1') || localStorage.setItem('liftly-view-v1', JSON.stringify({pick: v}))", view)
     if not pg.locator('#liftly-gate input[name=email]').is_visible():
         b = pg.locator('[data-action="sign-in"], [data-action="open-signin"]').first
         if b.count(): b.click(); pg.wait_for_timeout(800)
@@ -353,15 +354,16 @@ with sync_playwright() as p:
         chk(f'guidance {GW} px: weight-step settings unchanged', json.dumps(st2.get('steps', {}), sort_keys=True) == steps0)
         chk(f'guidance {GW} px: no page errors', not gerrs, gerrs[:2])
         cg.close()
-    # Focus view (Phase 4), phone first: Table stays the default; Focus logs into the same set records; the view choice
+    # Focus view (Phase 4), phone first: the live screen is the default; Focus logs into the same set records; the view choice
     # stays on the device; the main action sits above the bottom navigation; nothing scrolls sideways
     FIT = """()=>{const bar=document.querySelector('.fx-bar'),nav=document.querySelector('.app-sidebar'),m=bar&&bar.querySelector('.fx-main > :not(.fx-nav)');if(!m)return {ok:false};
       const r=m.getBoundingClientRect(),n=nav.getBoundingClientRect();return {ok:r.top>=0&&r.bottom<=n.top+0.5&&r.height>=48,h:document.documentElement.scrollWidth>innerWidth}}"""
     for FW, FH in ((390, 664), (320, 568), (360, 640), (430, 740)):
         cf = b.new_context(viewport={'width': FW, 'height': FH}, is_mobile=True, has_touch=True); fp = cf.new_page(); ferrs = []; fp.on('pageerror', lambda x: ferrs.append(str(x)))
-        signin(fp, A); fp.wait_for_timeout(3000); fp.click('.tab[data-view="training"]'); fp.wait_for_timeout(1500)
+        signin(fp, A, None); fp.wait_for_timeout(3000); fp.click('.tab[data-view="training"]'); fp.wait_for_timeout(1500)
         FL = lambda: json.loads(fp.evaluate("localStorage.getItem('liftly-hevy-v1')"))
-        chk(f'focus {FW}×{FH}: Table is the default on a new device', fp.locator('#view-training .fx').count() == 0 and fp.locator('#view-training [data-action="view-mode"][data-mode="focus"]').count() == 1)
+        chk(f'focus {FW}×{FH}: the live screen is the default on a new device', fp.locator('#view-training .fx').count() == 0 and fp.locator('#view-training .sg .sg-act button').count() > 0)
+        tap(fp, '#view-training .sg-all'); fp.wait_for_timeout(300)   # the views stand in its list of exercises
         f0 = FL(); tap(fp, '#view-training [data-action="view-mode"][data-mode="focus"]'); fp.wait_for_timeout(600)
         chk(f'focus {FW}×{FH}: switching to Focus changes no workout data', FL() == f0)
         fs = fp.evaluate(FIT); chk(f'focus {FW}×{FH}: main action visible above the bottom navigation, no sideways scrolling', fs.get('ok') and not fs.get('h'), fs)
@@ -381,7 +383,7 @@ with sync_playwright() as p:
             d1.reload(); d1.wait_for_timeout(4000)
             wait_for(d1, f"(()=>{{const L=JSON.parse(localStorage.getItem('liftly-hevy-v1'));const s=(L.sessions['{fw['id']}']||{{sets:{{}}}}).sets['{fe}']||[];return !!(s[{fi}]&&s[{fi}].done&&s[{fi}].weight==='40'&&JSON.stringify(s[{fi}].rir??null)===JSON.stringify({json.dumps(fx_.get('rir'))}))}})()", 30000)
             d1.click('.tab[data-view="training"]'); d1.wait_for_timeout(1200)
-            chk('focus: the desktop receives the set logged in Focus and stays in Table', d1.locator('#view-training .fx').count() == 0 and d1.evaluate("localStorage.getItem('liftly-view-v1')") is None)
+            chk('focus: the desktop receives the set logged in Focus and stays in Table', d1.locator('#view-training .fx').count() == 0 and d1.evaluate("JSON.parse(localStorage.getItem('liftly-view-v1')).pick") == 'table')
         tap(fp, '#view-training [data-action="view-mode"][data-mode="table"]'); fp.wait_for_timeout(500)
         chk(f'focus {FW}×{FH}: Table shows the same set as done with the same values', fp.input_value(f'[data-set-field="weight"][data-eid="{fe}"][data-si="{fi}"]') == '40' and fp.locator(f'#view-training [data-action="toggle-set"][data-eid="{fe}"][data-si="{fi}"]').count() == 1)
         tap(fp, f'[data-action="toggle-set"][data-eid="{fe}"][data-si="{fi}"]'); fp.wait_for_timeout(400)   # untick: leave the session as it was
