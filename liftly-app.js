@@ -297,7 +297,7 @@
         var name = typeof e === 'string' ? e : (e.name || e.exercise || 'Exercise');
         var reps = String((e && (e.reps || e.repRange)) || '8-10').replace(/\s*reps?$/i, '').replace('–', '-');
         return { id: (e && e.id) || ('e-' + wi + '-' + ei + '-' + Date.now().toString(36)), name: name, sets: Math.max(1, num(e && (e.sets || e.setCount)) || 3), reps: reps, weight: String((e && (e.weight != null ? e.weight : e.load)) || '') };
-      });
+      }).map(function (e, ei) { var was = w.exercises && w.exercises[ei]; if (was && was.just && was.just.at && (!was.just.back || (was.just.back.id && was.just.back.name))) e.just = was.just; return e; }); // only in this workout for now
     });
     Object.keys(logger.sessions).forEach(function (k) { delete logger.sessions[k].modal; delete logger.sessions[k].replaceId; });
     if (!logger.activeId || !findWorkout(logger.activeId)) logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null;
@@ -592,6 +592,71 @@
     });
     return s;
   }
+  /* ---------- Only today ----------
+     Someone stands at your machine: an exercise can be swapped for this workout alone. The stand-in is an exercise of the
+     workout like any other, so logging, records and sync treat it like any other. It only remembers what it stands for:
+       just = { at: when, back: the exercise of your plan to put back, of: the id of one that stays because you already did
+                sets of it, rest and note: its open sets and note, for Undo }
+     An exercise you had already started stays, with the sets you did. One with neither back nor of leaves your plan at the end.
+     Your plan is whole again when the workout is finished or discarded, or the next day if you never started. */
+  function endSwaps(w) {
+    if (!w || !w.exercises.some(function (e) { return e.just; })) return false;
+    var there = {}, s = logger.sessions[w.id]; w.exercises.forEach(function (e) { if (!e.just) there[e.id] = 1; });
+    w.exercises = w.exercises.reduce(function (out, e) {
+      if (!e.just) { out.push(e); return out; }
+      if (s && s.sets) { delete s.sets[e.id]; if (s.notes) delete s.notes[e.id]; }
+      var b = e.just.back; if (b && !there[b.id]) { there[b.id] = 1; out.push(b); } // there already: another device put it back
+      return out;
+    }, []);
+    return true;
+  }
+  function oldSwaps() {
+    return logger.workouts.filter(function (w) {
+      var s = logger.sessions[w.id], on = s && (s.startedAt || Object.keys(s.sets || {}).some(function (k) { return s.sets[k].some(function (x) { return x.done; }); }));
+      return !on && w.exercises.some(function (e) { return e.just && R.localDay(new Date(e.just.at)) !== today(); }) && endSwaps(w);
+    }).length > 0;
+  }
+  function standsFor(w, e) { return e.just ? e.just.back || w.exercises.find(function (q) { return q.id === e.just.of; }) || null : null; }
+  // keep: the new one goes into your plan. Done sets always stay where they are; the new one takes over the open ones.
+  function swapExercise(w, id, name, keep) {
+    var s = session(w), i = w.exercises.findIndex(function (e) { return e.id === id; }); if (i < 0) return null;
+    var old = w.exercises[i], j = old.just || {}, rows = s.sets[id] || [], open = rows.filter(function (x) { return !x.done; }), begun = open.length < rows.length, at = new Date().toISOString();
+    var from = standsFor(w, old), plan = from ? standsFor(w, from) || from : old, home = j.of && w.exercises.find(function (q) { return q.id === j.of; });
+    if (!begun && from && from.name === name) return undoSwap(w, id);
+    var left = begun ? open.filter(function (x) { return !/warm/i.test(x.type || ''); }).length || plan.sets : old.sets;
+    var item = { id: uid('e'), name: name, sets: keep ? plan.sets : left, reps: old.reps, weight: '' };
+    if (keep && home) home.just = { at: at };
+    if (begun) {
+      s.sets[id] = rows.filter(function (x) { return x.done; });
+      if (keep) old.just = { at: at }; else item.just = { at: at, of: id, rest: open };
+      w.exercises.splice(i + 1, 0, item);
+    } else {
+      if (!keep) item.just = old.just ? Object.assign({}, old.just, { at: at }) : { at: at, back: old, rest: open, note: s.notes[id] || '' };
+      delete s.sets[id]; delete s.notes[id]; w.exercises[i] = item;
+    }
+    session(w); if (left < s.sets[item.id].length) s.sets[item.id].length = left; // its sets, with your last weight and today's targets
+    return item;
+  }
+  function undoSwap(w, id) {
+    var s = session(w), i = w.exercises.findIndex(function (e) { return e.id === id; }), e = w.exercises[i], j = e && e.just, home = j && !j.back && w.exercises.find(function (q) { return q.id === j.of; }); if (!j) return null;
+    delete s.sets[id]; delete s.notes[id];
+    if (home) { s.sets[home.id] = (s.sets[home.id] || []).concat(j.rest || []); w.exercises.splice(i, 1); return home; }
+    if (!j.back) { w.exercises.splice(i, 1); return null; }
+    w.exercises[i] = j.back; if (j.rest && j.rest.length) s.sets[j.back.id] = j.rest; if (j.note) s.notes[j.back.id] = j.note;
+    return j.back;
+  }
+  // Taken out of the workout: a stand-in gives its place back; what you swapped for today only stays in your plan.
+  function dropExercise(w, id) {
+    var s = session(w), i = w.exercises.findIndex(function (e) { return e.id === id; }), e = w.exercises[i], f = e && standsFor(w, e); if (!e) return null;
+    if (f) undoSwap(w, id);
+    else { w.exercises.splice(i, 1); var mate = !e.just && w.exercises.find(function (q) { return q.just && q.just.of === id; }); if (mate) mate.just = { at: mate.just.at, back: e }; }
+    delete s.sets[id]; delete s.notes[id];
+    return f;
+  }
+  function swapNote(w, s, e) {
+    var f = standsFor(w, e); if (!f) return '';
+    return '<p class="sw-note"><span>Only today, instead of <b>' + esc(f.name) + '</b></span>' + ((s.sets[e.id] || []).some(function (x) { return x.done; }) ? '' : '<button type="button" class="hl-link" data-action="swap-undo" data-eid="' + esc(e.id) + '" aria-label="Undo: back to ' + esc(f.name) + '">Undo</button>') + '</p>';
+  }
   // Marks a set you changed yourself, so sync can tell which change came later.
   function touchSet(x) { x.editedAt = new Date().toISOString(); }
   // Sync can add or remove sets after a row was drawn: point the control at its own set again, or report that it is gone.
@@ -789,10 +854,11 @@
     var head = '<div class="fx-head"><h3 class="fx-name" style="--n:' + e.name.length + '">' + esc(e.name) + '</h3><label class="fx-jump"><select class="fx-jump-sel" data-action-change="focus-jump" aria-label="Jump to another exercise or workout">' +
       w.exercises.map(function (q, qi) { var r = s.sets[q.id] || []; return '<option value="e:' + esc(q.id) + '"' + (q.id === e.id ? ' selected' : '') + '>' + (qi + 1) + '. ' + esc(q.name) + ' (' + r.filter(function (y) { return y.done; }).length + '/' + r.length + ')</option>'; }).join('') +
       (logger.workouts.length > 1 ? '<optgroup label="Other workouts">' + logger.workouts.filter(function (q) { return q.id !== w.id; }).map(function (q) { return '<option value="w:' + esc(q.id) + '">' + esc((q.day ? q.day.slice(0, 3) + ' · ' : '') + q.name) + '</option>'; }).join('') + '</optgroup>' : '') +
-      '</select><span aria-hidden="true">' + (o.ei + 1) + '/' + nEx + ico('more') + '</span></label></div>' +
+      '</select><span aria-hidden="true">' + (o.ei + 1) + '/' + nEx + ico('more') + '</span></label></div>' + swapNote(w, s, e) +
       '<div class="fx-pos"><b>Set ' + (si + 1) + ' of ' + rows.length + '</b>' + (type ? '<span>' + type + '</span>' : '') + '<span data-target="' + esc(e.id) + '-' + si + '" data-aim>' + focusAim(e, x, si, plan) + '</span>' + (prev ? '<span>Last time <b>' + esc((num(prev.weight) || 'BW') + ' × ' + prev.reps + (prev.rpe ? ' @' + prev.rpe : '')) + '</b></span>' : '') + '</div>';
+    var swap = '<button type="button" class="fx-mini" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Swap ' + esc(e.name) + ' for something else">' + ico('swap') + '<span>Swap</span></button>';
     var guide = function (extra) {
-      return '<div class="fx-guide' + (open ? ' open' : '') + (unset ? ' ask' : '') + '"><div class="fx-opts">' + (extra || '') + '<button type="button" class="fx-mini" data-action="focus-guide" aria-expanded="' + open + '">Effort and load' + ico('more') + '</button></div><div class="fx-more-in">' +
+      return '<div class="fx-guide' + (open ? ' open' : '') + (unset ? ' ask' : '') + '"><div class="fx-opts">' + (extra || '') + '<button type="button" class="fx-mini" data-action="focus-guide" aria-expanded="' + open + '">Effort and load' + ico('more') + '</button>' + (state === 'rir' ? '' : swap) + '</div><div class="fx-more-in">' +
         effortLine(e) + '<div class="hl-load' + (unset ? ' ask' : '') + '" data-load-line="' + esc(e.id) + '">' + loadLineInner(e, rows) + '</div>' + (ui.loadOpen === e.id ? loadChooser(e) : '') + '</div></div>';
     };
     var card, main, alt;
@@ -1206,7 +1272,7 @@
     var a = $('#user-avatar'); if (a) a.textContent = String(app.name || 'A').trim().slice(0, 1).toUpperCase() || 'A';
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness + readinessNote(); }
-    settleVacation();
+    settleVacation(); if (oldSwaps()) save();
     if (ui.view !== 'training') document.body.classList.remove('fx-on');
     if (refreshProposals()) save();
     if (ui.view === 'today') renderToday();
@@ -1772,8 +1838,8 @@
     var recs = prRecords();
     var cards = w.exercises.map(function (e, idx) {
       var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows), vs = exerciseVerdicts(e, rows, recs);
-      return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done, target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps, ' + esc(group(e.name).toLowerCase()) + '</div></div>' +
-        '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">' + ico('play') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>' + ico('up') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>' + ico('down') + '</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" aria-label="Replace ' + esc(e.name) + '">' + ico('swap') + '</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">' + ico('x') + '</button></div></div>' +
+      return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done, target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps, ' + esc(group(e.name).toLowerCase()) + '</div>' + swapNote(w, s, e) + '</div>' +
+        '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">' + ico('play') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>' + ico('up') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>' + ico('down') + '</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" title="Swap" aria-label="Swap ' + esc(e.name) + ' for something else">' + ico('swap') + '</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">' + ico('x') + '</button></div></div>' +
         guideBlock(e, rows) +
         '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
         '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
@@ -1836,7 +1902,7 @@
     var entry = { id: uid('h'), name: w.name, workoutId: w.id, run: s.startedAt || 0, date: new Date().toISOString(), duration: s.startedAt ? Math.round((Date.now() - s.startedAt) / 1000) : 0, sets: st.sets, volume: st.volume, exercises: w.exercises.map(function (e) { var out = { id: e.id, name: e.name, sets: (s.sets[e.id] || []).map(function (x) { var c = Object.assign({}, x); if (c.suggestion) { c.suggestion = Object.assign({}, c.suggestion); if (c.suggestion.status === 'pending') c.suggestion.status = 'unused'; } return c; }) }, note = String(s.notes[e.id] || '').trim(); if (note) out.note = note; return out; }) };
     logger.history.unshift(entry);
     var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
-    delete logger.sessions[w.id];
+    delete logger.sessions[w.id]; endSwaps(w);
     clearFocus(w);
     save(); renderTraining();
     var joined = logger.history.length < n, said = joined ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.';
@@ -1955,19 +2021,41 @@
   function openPicker(mode, replaceId) {
     ui.picker = { mode: mode, replaceId: replaceId || null };
     ui.pickerQuery = ''; ui.pickerGroup = '';
-    var el = $('#exercise-picker');
+    var el = $('#exercise-picker'), swap = mode === 'replace';
     if (!el) { el = document.createElement('div'); el.id = 'exercise-picker'; el.className = 'lp-backdrop'; document.body.appendChild(el); }
     var w = activeWorkout(), target = replaceId && w ? w.exercises.find(function (e) { return e.id === replaceId; }) : null;
-    el.innerHTML = '<div class="lp-modal lx-dr" role="dialog" aria-modal="true" aria-labelledby="lp-title"><div class="lx-dh"><h3 id="lp-title" class="lx-n">' + (mode === 'replace' ? 'Replace ' + esc(target ? target.name : 'exercise') : 'Add to ' + esc(w ? w.name : 'workout')) + '</h3><button type="button" class="lx-x" data-action="picker-close" aria-label="Close">' + ico('x') + '</button></div>' +
+    el.innerHTML = '<div class="lp-modal lx-dr' + (swap ? ' swap' : '') + '" role="dialog" aria-modal="true" aria-labelledby="lp-title"><div class="lx-dh"><h3 id="lp-title" class="lx-n">' + (swap ? 'Swap ' + esc(target ? target.name : 'exercise') : 'Add to ' + esc(w ? w.name : 'workout')) + '</h3><button type="button" class="lx-x" data-action="picker-close" aria-label="Close">' + ico('x') + '</button></div>' +
+      (swap && target ? '<div class="lp-body"><div class="lp-when" role="group" aria-label="For how long"><button type="button" data-action="swap-when" data-when="today">Only today</button><button type="button" data-action="swap-when" data-when="plan">From now on</button></div><p class="lp-what" aria-live="polite"></p>' + similarHtml() : '') +
       '<input class="lp-search" type="search" data-picker-search placeholder="Search ' + libraryNames().length + ' exercises" aria-label="Search exercises by name or muscle group" autocomplete="off">' +
       '<div class="lp-chips" role="group" aria-label="Filter by muscle group"><button type="button" class="selected" aria-pressed="true" data-action="picker-group" data-group="">All</button>' + groups.map(function (g) { return '<button type="button" aria-pressed="false" data-action="picker-group" data-group="' + esc(g) + '">' + esc(g) + '</button>'; }).join('') + '</div>' +
-      '<div class="lp-count" aria-live="polite"></div><div class="lp-list"></div>' +
+      '<div class="lp-count" aria-live="polite"></div><div class="lp-list"></div>' + (swap && target ? '</div>' : '') +
       '<form class="lp-custom" data-form="custom-exercise"><input name="name" maxlength="60" placeholder="Not listed? Name your own" aria-label="Custom exercise name"><button class="lx-b quiet small" type="submit">Add custom</button></form></div>';
     remember();
     unshut(el); el.classList.add('open');
+    if (swap && target) drawWhen();
     renderPickerList();
-    setTimeout(function () { var i = $('[data-picker-search]', el); if (i) i.focus(); }, 30);
+    setTimeout(function () { var i = (swap && $('.lp-near button', el)) || $('[data-picker-search]', el); if (i) i.focus({ preventScroll: true }); }, 30); // no keyboard over the suggestions
   }
+  function pickerTarget() { var w = activeWorkout(); return ui.picker && ui.picker.replaceId && w ? w.exercises.find(function (e) { return e.id === ui.picker.replaceId; }) : null; }
+  function drawWhen() { // for how long, and what that means for the one you leave
+    var el = $('#exercise-picker'), w = activeWorkout(), t = pickerTarget(); if (!t) return;
+    var keep = !!ui.picker.keep, f = standsFor(w, t) || t, n = (session(w).sets[t.id] || []).filter(function (x) { return x.done; }).length;
+    $$('.lp-when button', el).forEach(function (b) { b.setAttribute('aria-pressed', (b.dataset.when === 'plan') === keep); });
+    $('.lp-what', el).textContent = (n ? 'The ' + (n === 1 ? 'set' : n + ' sets') + ' you did stay' + (n === 1 ? 's' : '') + ' in this workout. ' : '') + (keep ? f.name + ' leaves your plan from now on.' : 'Next time ' + f.name + ' is back.');
+  }
+  // What can stand in for it: the same movement first, with what you last lifted
+  function similarHtml() {
+    var w = activeWorkout(), t = pickerTarget(); if (!t) return '';
+    var f = standsFor(w, t), done = {}; logger.history.forEach(function (h) { (h.exercises || []).forEach(function (e) { if ((e.sets || []).some(function (x) { return x.done; })) done[String(e.name).toLowerCase()] = 1; }); });
+    var eq = (app.build && app.build.equipment) || app.equipment, list = R.standIns(t.name, libIndex(), { done: done, group: group(t.name), only: eq, max: f ? 5 : 6, skip: w.exercises.map(function (e) { return e.name; }).concat(f ? f.name : []) });
+    if (f) list.unshift({ name: f.name, gear: 'From your plan', done: false });
+    if (!list.length) return '';
+    return '<div class="lp-near"><h4 class="lp-h">Similar exercises</h4>' + list.map(function (x) {
+      var p = x.done && previousSet(x.name, 0), last = p ? 'last ' + (num(p.weight) ? num(p.weight) + ' kg × ' : '') + p.reps : '';
+      return pickRowHtml(x.name, [x.gear, last].filter(Boolean).join(', ').replace(/^l/, 'L'), 'Use');
+    }).join('') + '</div><h4 class="lp-h">All exercises</h4>';
+  }
+  function pickRowHtml(name, small, word) { return '<div class="lp-item"><span><strong>' + esc(name) + '</strong><small>' + esc(small) + '</small></span><button type="button" data-action="pick-exercise" data-name="' + esc(name) + '"><span class="sr-only">' + esc(name) + ': </span>' + word + '</button></div>'; }
   function closePicker() { if (ui.picker) giveBack(); ui.picker = null; var el = $('#exercise-picker'); if (el) shut(el, function () { el.classList.remove('open'); el.innerHTML = ''; }); }
   function renderPickerList() {
     var el = $('#exercise-picker'); if (!el || !ui.picker) return;
@@ -1975,25 +2063,36 @@
     var terms = q.split(/\s+/).filter(Boolean);
     var w = activeWorkout(), inWorkout = {};
     if (w) w.exercises.forEach(function (e) { inWorkout[e.name.toLowerCase()] = true; });
-    var found = libIndex().filter(function (x) { return (!g || x.group === g) && terms.every(function (t) { return x.hay.indexOf(t) >= 0; }); });
+    var tg = ui.picker.mode === 'replace' ? pickerTarget() : null;
+    var found = libIndex().filter(function (x) { return (!g || x.group === g) && !(tg && x.name === tg.name) && terms.every(function (t) { return x.hay.indexOf(t) >= 0; }); });
     var LIMIT = 80, shown = found.slice(0, LIMIT);
     $('.lp-count', el).textContent = found.length ? (found.length > LIMIT ? 'Showing ' + LIMIT + ' of ' + found.length + '. Keep typing to narrow it down.' : found.length + ' exercise' + (found.length === 1 ? '' : 's')) : '';
     $('.lp-list', el).innerHTML = shown.map(function (x) {
       var added = inWorkout[x.name.toLowerCase()] && ui.picker.mode === 'add';
-      return '<div class="lp-item"><span><strong>' + esc(x.name) + '</strong><small>' + esc(x.group) + '</small></span><button type="button" data-action="pick-exercise" data-name="' + esc(x.name) + '">' + (ui.picker.mode === 'replace' ? 'Use' : added ? 'Add again' : 'Add') + '</button></div>';
+      return pickRowHtml(x.name, x.group, ui.picker.mode === 'replace' ? 'Use' : added ? 'Add again' : 'Add');
     }).join('') || '<p class="lp-empty">No matching exercises. Add it as a custom exercise below.</p>';
     $$('.lp-chips button', el).forEach(function (b) { var on = b.dataset.group === g; b.classList.toggle('selected', on); b.setAttribute('aria-pressed', on); });
   }
+  // Swapping: the suggestions come first, and the search goes to the top once you use it
+  document.addEventListener('focusin', function (e) { if (e.target.matches && e.target.matches('.swap [data-picker-search]')) { var b = e.target.closest('.lp-body'); setTimeout(function () { var h = b.querySelector('.lp-search'); b.scrollTop += h.nextElementSibling.getBoundingClientRect().top - h.offsetHeight - 14 - b.getBoundingClientRect().top; }, 0); } });
   var pickerSearch = debounce(function (v) { ui.pickerQuery = v; renderPickerList(); }, 70);
+  // After a swap: Focus goes to its first open set, the Table shows its card, and the keyboard is there
+  function focusOn(w, id) { var k = (session(w).sets[id] || []).findIndex(function (x) { return !x.done; }), e = w.exercises.find(function (q) { return q.id === id; }); if (e && focusMode()) setFocus(w, { e: e, si: Math.max(0, k), x: session(w).sets[id][Math.max(0, k)] }); }
+  function landOn(id) {
+    var c = $('#view-training [data-ex="' + id + '"]'), b = $('#view-training [data-action="replace-ex"][data-eid="' + id + '"]');
+    if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); if (b) b.focus({ preventScroll: true });
+  }
   function pickExercise(name) {
     var w = activeWorkout(); if (!w || !name) return;
+    if (ui.picker && ui.picker.mode === 'replace' && pickerTarget()) {
+      var t = pickerTarget(), f = standsFor(w, t) || t, keep = !!ui.picker.keep, now = swapExercise(w, t.id, name, keep); closePicker(); if (!now) return;
+      save(); focusOn(w, now.id); renderTraining(); landOn(now.id);
+      toast(now.name === f.name ? now.name + ' is back.' : keep ? now.name + ' is in your plan now.' : now.name + ' for today. Your plan keeps ' + f.name + '.');
+      return;
+    }
     var s = session(w), item = { id: uid('e'), name: name, sets: 3, reps: isCompound(name) ? '6-10' : '10-12', weight: '' };
     var lw = lastWeightFor(name);
-    if (ui.picker && ui.picker.mode === 'replace') {
-      var i = w.exercises.findIndex(function (e) { return e.id === ui.picker.replaceId; });
-      if (i >= 0) { var old = w.exercises[i]; item.sets = old.sets; item.reps = old.reps; delete s.sets[old.id]; delete s.notes[old.id]; w.exercises[i] = item; }
-      else w.exercises.push(item);
-    } else w.exercises.push(item);
+    w.exercises.push(item);
     s.sets[item.id] = Array.from({ length: item.sets }, function () { return blankSet(item, lw); });
     closePicker(); save(); renderTraining();
     toast(name + ' added to ' + w.name + '.');
@@ -4422,10 +4521,12 @@
       }
       case 'add-set': if (exIdx >= 0) { var rows = s.sets[eid], last = rows[rows.length - 1]; var nw = last ? last.weight : '', nt = setTarget(w.exercises[exIdx], rows.length, nw, 'Normal'); rows.push({ weight: nw, reps: nt ? String(nt.reps) : (last ? last.reps : String(R.repRange(w.exercises[exIdx].reps)[1])), rpe: '', type: 'Normal', done: false, id: uid('s') }); w.exercises[exIdx].sets = rows.length; save(); renderTraining(); } break;
       case 'remove-set': if (exIdx >= 0) { var rs = s.sets[eid]; if (rs.length <= 1) { toast('An exercise needs at least one set. Remove the exercise instead.'); break; } rs.splice(Number(el.dataset.si), 1); w.exercises[exIdx].sets = rs.length; save(); renderTraining(); } break;
-      case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var i2 = w.exercises.findIndex(function (x) { return x.id === eid; }); if (i2 < 0) return; w.exercises.splice(i2, 1); delete s.sets[eid]; delete s.notes[eid]; save(); renderTraining(); }; if (logged) askConfirm('Remove ' + ex.name + '?', 'Its logged sets in this session go with it.', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
+      case 'remove-ex': if (exIdx >= 0) { var ex = w.exercises[exIdx], logged = (s.sets[eid] || []).some(function (r) { return r.done; }); var doRemove = function () { var f = dropExercise(w, eid); save(); renderTraining(); if (f) toast(f.name + ' is back.'); }; if (logged) askConfirm('Remove ' + ex.name + '?', 'Its logged sets in this session go with it.', 'Remove').then(function (ok) { if (ok) doRemove(); }); else doRemove(); } break;
       case 'move-ex': { var to = exIdx + Number(el.dataset.dir); if (exIdx >= 0 && to >= 0 && to < w.exercises.length) { var tmp = w.exercises[exIdx]; w.exercises[exIdx] = w.exercises[to]; w.exercises[to] = tmp; save(); renderTraining(); } break; }
       case 'add-exercise': if (w) openPicker('add'); break;
       case 'replace-ex': openPicker('replace', eid); break;
+      case 'swap-undo': { var bk = undoSwap(w, eid); if (!bk) break; save(); focusOn(w, bk.id); renderTraining(); toast(bk.name + ' is back.'); landOn(bk.id); break; }
+      case 'swap-when': ui.picker.keep = el.dataset.when === 'plan'; drawWhen(); break;
       case 'picker-close': closePicker(); break;
       case 'picker-group': ui.pickerGroup = el.dataset.group || ''; renderPickerList(); break;
       case 'pick-exercise': pickExercise(el.dataset.name); break;
@@ -4436,7 +4537,7 @@
         else finishWorkout();
         break;
       }
-      case 'discard-session': if (w) askConfirm('Discard all sets?', 'This clears everything logged in this session. Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; clearFocus(w); save(); renderTraining(); } }); break;
+      case 'discard-session': if (w) askConfirm('Discard all sets?', 'This clears everything logged in this session. Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; endSwaps(w); clearFocus(w); save(); renderTraining(); } }); break;
       case 'delete-workout': if (w) askConfirm('Delete “' + w.name + '”?', 'The workout leaves your week. Finished sessions stay in your history.', 'Delete workout').then(function (ok) { if (!ok) return; logger.workouts = logger.workouts.filter(function (x) { return x.id !== w.id; }); delete logger.sessions[w.id]; logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null; save(); renderTraining(); toast('Workout deleted.'); }); break;
       case 'delete-history': { var h = logger.history[pressed(logger.history, el)]; if (h) askConfirm('Delete this workout?', h.name + ', ' + fmtDate(R.dateKey(h.date)) + ', leaves your history and your strength estimates.', 'Delete').then(function (ok) { var j = recordIndex(logger.history, S.recId(h), logger.history.indexOf(h)); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
       case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;

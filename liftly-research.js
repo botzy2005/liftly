@@ -981,7 +981,73 @@
       weeks: weeks, now: index[mon], total: total, max: Math.max.apply(null, weeks), first: all.length === 1, full: start === back };
   }
 
+  /* ---------- What can stand in for an exercise ----------
+     Each line is one movement, the usual exercises first. Someone stands at your machine: the best stand-in trains the same
+     muscle the same way, needs something else than the taken one, and is one you have done before. */
+  var MOVES = [
+    'Barbell Bench Press; Flat Dumbbell Press; Machine Chest Press; Smith Machine Bench Press; Push-up; Cable Chest Press; Hammer Strength Chest Press; Plate-Loaded Chest Press; Dumbbell Floor Press; Chest Dip; Paused Bench Press; Wide-Grip Bench Press; Floor Press; Wide Push-up',
+    'Incline Barbell Bench Press; Incline Dumbbell Press; Smith Machine Incline Press; Machine Chest Press; Landmine Press; Decline Push-up; Low-to-High Cable Fly',
+    'Decline Barbell Bench Press; Decline Dumbbell Press; Chest Dip; Weighted Dip; Assisted Dip; Machine Chest Press; Ring Dip; Push-up',
+    'Standing Cable Fly; Pec Deck Fly; Dumbbell Fly; Incline Dumbbell Fly; Low-to-High Cable Fly; High-to-Low Cable Fly; Wide Push-up',
+    'Standing Barbell Overhead Press; Seated Dumbbell Shoulder Press; Machine Shoulder Press; Smith Machine Shoulder Press; Arnold Press; Dumbbell Shoulder Press; Seated Barbell Overhead Press; Landmine Press; Pike Push-up; Push Press; Z Press',
+    'Dumbbell Lateral Raise; Cable Lateral Raise; Machine Lateral Raise; Lean-Away Cable Lateral Raise; Upright Row; Partial Lateral Raise; Scaption Raise',
+    'Dumbbell Front Raise; Cable Front Raise; Barbell Front Raise; Scaption Raise; Landmine Press; Arnold Press',
+    'Face Pull; Reverse Pec Deck; Dumbbell Rear-Delt Fly; Cable Rear-Delt Fly; Chest-Supported Rear-Delt Raise; Band Pull-Apart; Prone T Raise',
+    'Lat Pulldown; Pull-up; Assisted Pull-up; Single-Arm Lat Pulldown; Neutral-Grip Lat Pulldown; Close-Grip Lat Pulldown; Chin-up; Wide-Grip Lat Pulldown; Underhand Lat Pulldown; Straight-Arm Pulldown; Weighted Pull-up; Weighted Chin-up; Neutral-Grip Pull-up; Inverted Row',
+    'Straight-Arm Pulldown; Cable Pullover; Dumbbell Pullover; Barbell Pullover; Lat Pulldown',
+    'Seated Cable Row; Chest-Supported Dumbbell Row; One-Arm Dumbbell Row; Machine Row; Barbell Row; Chest-Supported Machine Row; Single-Arm Cable Row; T-Bar Row; Chest-Supported T-Bar Row; Wide-Grip Cable Row; Close-Grip Cable Row; Dumbbell Row; Smith Machine Row; Inverted Row',
+    'Barbell Row; T-Bar Row; Dumbbell Row; One-Arm Dumbbell Row; Pendlay Row; Seated Cable Row; Landmine Row; Smith Machine Row; Machine Row; Chest-Supported Dumbbell Row; Yates Row; Meadows Row; Seal Row; Inverted Row',
+    'Barbell Shrug; Dumbbell Shrug; Behind-the-Back Shrug; Farmer Carry',
+    'Conventional Deadlift; Trap Bar Deadlift; Sumo Deadlift; Romanian Deadlift; Rack Pull; Dumbbell Romanian Deadlift; Block Pull; Deficit Deadlift; Paused Deadlift; Snatch-Grip Deadlift',
+    'Romanian Deadlift; Dumbbell Romanian Deadlift; Stiff-Leg Deadlift; Single-Leg Romanian Deadlift; 45-Degree Back Extension; Good Morning; Cable Pull-Through; Back Extension',
+    'Back Extension; 45-Degree Back Extension; Reverse Hyperextension; Good Morning; Cable Pull-Through',
+    'Lying Leg Curl; Seated Leg Curl; Standing Leg Curl; Cable Leg Curl; Single-Leg Curl; Stability-Ball Leg Curl; Slider Leg Curl; Nordic Hamstring Curl; Glute-Ham Raise',
+    'Barbell Back Squat; Front Squat; Hack Squat; Smith Machine Squat; Leg Press; Goblet Squat; Safety-Bar Squat; Pendulum Squat; Belt Squat; Dumbbell Squat; High-Bar Back Squat; Low-Bar Back Squat; Box Squat; Bodyweight Squat',
+    'Leg Press; Hack Squat; 45-Degree Leg Press; Horizontal Leg Press; Smith Machine Squat; Goblet Squat; Barbell Back Squat; Single-Leg Press; Pendulum Squat; Belt Squat; Dumbbell Squat; Bodyweight Squat',
+    'Bulgarian Split Squat; Dumbbell Split Squat; Walking Lunge; Reverse Lunge; Step-up; Dumbbell Lunge; Barbell Lunge; Single-Leg Press; Barbell Split Squat; Forward Lunge; Bodyweight Reverse Lunge',
+    'Leg Extension; Single-Leg Extension; Cyclist Squat; Sissy Squat; Spanish Squat; Goblet Squat; Wall Sit',
+    'Barbell Hip Thrust; Machine Hip Thrust; Smith Machine Hip Thrust; Dumbbell Hip Thrust; Barbell Glute Bridge; Cable Pull-Through; Weighted Glute Bridge; Single-Leg Glute Bridge',
+    'Cable Glute Kickback; Machine Glute Kickback; Quadruped Hip Extension; 45-Degree Hip Extension; Single-Leg Glute Bridge',
+    'Hip Abduction Machine; Cable Hip Abduction; Banded Lateral Walk; Monster Walk; Clamshell',
+    'Hip Adduction Machine; Cable Hip Adduction; Copenhagen Side Plank; Lateral Lunge',
+    'Standing Calf Raise; Smith Machine Calf Raise; Leg Press Calf Raise; Single-Leg Calf Raise; Donkey Calf Raise; Seated Calf Raise',
+    'Seated Calf Raise; Leg Press Calf Raise; Standing Calf Raise; Smith Machine Calf Raise; Single-Leg Calf Raise',
+    'Dumbbell Curl; EZ-Bar Curl; Cable Curl; Machine Biceps Curl; Barbell Curl; Alternating Dumbbell Curl; Incline Dumbbell Curl; Single-Arm Cable Curl; Concentration Curl; Hammer Curl',
+    'Preacher Curl; EZ-Bar Preacher Curl; Dumbbell Preacher Curl; Machine Biceps Curl; Spider Curl; Concentration Curl; Cable Curl',
+    'Incline Dumbbell Curl; Bayesian Cable Curl; Dumbbell Curl; Single-Arm Cable Curl; Spider Curl; Drag Curl',
+    'Hammer Curl; Cross-Body Hammer Curl; Reverse Curl; Cable Curl; Dumbbell Curl; Zottman Curl',
+    'Triceps Pushdown; Rope Triceps Pushdown; Straight-Bar Pushdown; Single-Arm Cable Pushdown; EZ-Bar Skull Crusher; Dumbbell Triceps Kickback; Reverse-Grip Pushdown; Bench Dip; Diamond Push-up; Close-Grip Bench Press',
+    'Overhead Cable Triceps Extension; Dumbbell Overhead Triceps Extension; Rope Overhead Extension; EZ-Bar Skull Crusher; Lying Dumbbell Triceps Extension; French Press; Triceps Pushdown; Bench Dip',
+    'EZ-Bar Skull Crusher; Lying Dumbbell Triceps Extension; Incline Skull Crusher; Overhead Cable Triceps Extension; Rolling Triceps Extension; Triceps Pushdown',
+    'Close-Grip Bench Press; Parallel-Bar Dip; Close-Grip Push-up; JM Press; Triceps Pushdown; Diamond Push-up',
+    'Cable Crunch; Machine Crunch; Kneeling Cable Crunch; Weighted Sit-up; Decline Sit-up; Crunch; Sit-up; V-up',
+    'Hanging Knee Raise; Hanging Leg Raise; Captain’s Chair Knee Raise; Reverse Crunch; Toes-to-Bar; Dead Bug',
+    'Plank; Weighted Plank; RKC Plank; Ab Wheel Rollout; Hollow-Body Hold; Dead Bug; Side Plank; Pallof Press',
+    'Cable Woodchop; High-to-Low Woodchop; Low-to-High Woodchop; Pallof Press; Russian Twist; Medicine-Ball Russian Twist'
+  ].map(function (l) { return l.split('; '); });
+  // What you need for it, as a word; nothing when the name does not say.
+  function gear(name) {
+    var t = loadClass(name).type, n = String(name || '');
+    return { barbell: 'Barbell', ezbar: 'EZ bar', trapbar: 'Trap bar', smith: 'Smith machine', dumbbell: 'Dumbbells', kettlebell: 'Kettlebell', bodyweight: 'Body weight' }[t] ||
+      (/goblet|^arnold|hammer curl|zottman|concentration|rear-delt raise|^tate/i.test(n) ? 'Dumbbells' : /^(conventional|sumo|romanian|stiff-leg|paused|deficit|snatch-grip) deadlift$|(front|back|box|pin|zercher|safety-bar) squat|good morning|(bench|spoto|floor|board|pin|guillotine|jm|push|bradford|french|z) press$|^(pendlay|yates) row|^(rack|block) pull|^drag curl/i.test(n) ? 'Barbell' : /\bbands?\b|banded/i.test(n) ? 'Band' : t === 'stack' ? (/face pull/i.test(n) ? 'Cable' : /pulldown/i.test(n) ? 'Pulldown machine' : 'Cable') : /assisted|machine|pec deck|plate-loaded|hammer strength|leg (ext|curl|press)|hack squat|pendulum|hip (ab|ad)duction/i.test(n) ? 'Machine' : '');
+  }
+  /* library: every name Liftly knows, with its muscle group. o.done: names you have done (lower case), o.skip: names already in the
+     workout, o.only: 'Home gym' or 'Bodyweight' leaves out what you do not have, unless you have done it before. */
+  function standIns(name, library, o) {
+    o = o || {}; var low = function (s) { return String(s).toLowerCase(); }, me = low(name), known = {}, seen = {}, mine = gear(name);
+    library.forEach(function (x) { known[low(x.name)] = x; }); (o.skip || []).concat(name).forEach(function (n) { seen[low(n)] = 1; });
+    var has = function (n) { return !!(o.done && o.done[low(n)]); };
+    var line = MOVES.filter(function (l) { return low(l[0]) === me; })[0] || MOVES.filter(function (l) { return l.some(function (n) { return low(n) === me; }); })[0], self = known[me];
+    var group = self ? self.group : o.group, usual = {}; MOVES.forEach(function (l) { l.forEach(function (n) { usual[low(n)] = 1; }); });
+    if (!line) line = library.filter(function (x) { return x.group === group && has(x.name); }).map(function (x) { return x.name; }).concat(Object.keys(usual).filter(function (k) { return known[k] && known[k].group === group; }));
+    var mayUse = function (n) { var g = gear(n); return has(n) || !o.only || (o.only === 'Bodyweight' ? g === 'Body weight' : o.only === 'Home gym' ? /^(Dumbbells|Body weight|Kettlebell|Band)$/.test(g) : true); };
+    return line.filter(function (n) { var k = low(n); if (seen[k] || !known[k] || !mayUse(n)) return false; seen[k] = 1; return true; })
+      .map(function (n, i) { var g = gear(n); return { name: known[low(n)].name, gear: g, done: has(n), at: i + (has(n) ? 0 : 3) + (g && g === mine ? 5 : 0) }; }) // done before counts like three places, the taken kind of machine like five
+      .sort(function (a, b) { return a.at - b.at; }).slice(0, o.max || 6).map(function (x) { return { name: x.name, gear: x.gear, done: x.done }; });
+  }
+
   window.LiftlyResearch = {
+    gear: gear, standIns: standIns, moves: MOVES,
     today: today, localDay: localDay, dateKey: dateKey, dayCount: dayCount, number: number,
     datedWeights: datedWeights, weightTrend: weightTrend, stepFactor: stepFactor,
     confirmedDays: confirmedDays, maintenanceLearning: maintenanceLearning,
