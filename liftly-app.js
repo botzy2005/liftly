@@ -1648,6 +1648,136 @@
     if (/press|push.?up|dip|bench/.test(n)) return 'Lower with control, then press away smoothly while keeping your body stable.';
     return 'Move through a comfortable range, control both directions, and keep each repetition steady.';
   }
+  /* Which of the man's movements (liftly-moves.js) an exercise is: first the names that are that movement, then those that
+     differ only in grip, stance or what you hold; for these the window says which one he shows. All others keep the figure. */
+  var MAN_SHOWS = {
+    squat: ['Barbell Back Squat, High-Bar Back Squat, Paused Back Squat, Back Squat, Squat', 'Low-Bar Back Squat, Safety-Bar Squat, Smith Machine Squat'],
+    legpress: ['Leg Press, 45-Degree Leg Press', 'Close-Stance Leg Press, Wide-Stance Leg Press'],
+    lunge: ['Reverse Lunge', 'Bodyweight Reverse Lunge, Deficit Reverse Lunge'],
+    bulgarian: ['Bulgarian Split Squat, Rear-Foot-Elevated Split Squat'],
+    legext: ['Leg Extension'],
+    rdl: ['Romanian Deadlift', 'Dumbbell Romanian Deadlift, Stiff-Leg Deadlift'],
+    legcurl: ['Lying Leg Curl'],
+    thrust: ['Barbell Hip Thrust, Hip Thrust', 'Dumbbell Hip Thrust, Smith Machine Hip Thrust, Machine Hip Thrust'],
+    calf: ['Standing Calf Raise, Calf Raise', 'Smith Machine Calf Raise'],
+    abduct: ['Hip Abduction Machine'],
+    bench: ['Barbell Bench Press, Paused Bench Press, Bench Press', 'Wide-Grip Bench Press, Smith Machine Bench Press, Flat Dumbbell Press'],
+    incline: ['Incline Dumbbell Press', 'Incline Barbell Bench Press, Smith Machine Incline Press'],
+    pushup: ['Push-up', 'Wide Push-up, Deficit Push-up, Ring Push-up'],
+    dip: ['Chest Dip, Weighted Dip, Dip', 'Ring Dip'],
+    fly: ['Standing Cable Fly, Cable Fly'],
+    deadlift: ['Conventional Deadlift, Paused Deadlift, Deadlift', 'Snatch-Grip Deadlift'],
+    row: ['Barbell Row, Bent-Over Row'],
+    pulldown: ['Lat Pulldown, Wide-Grip Lat Pulldown', 'Close-Grip Lat Pulldown, Neutral-Grip Lat Pulldown, Underhand Lat Pulldown'],
+    pullup: ['Pull-up, Weighted Pull-up', 'Chin-up, Weighted Chin-up, Neutral-Grip Pull-up, Assisted Pull-up'],
+    cablerow: ['Seated Cable Row, Close-Grip Cable Row', 'Wide-Grip Cable Row'],
+    dbrow: ['One-Arm Dumbbell Row, Dumbbell Row'],
+    straightarm: ['Straight-Arm Pulldown', 'Cable Pullover'],
+    backext: ['Back Extension, 45-Degree Back Extension'],
+    facepull: ['Face Pull, Face Pull with External Rotation'],
+    shrug: ['Barbell Shrug, Shrug', 'Dumbbell Shrug'],
+    press: ['Standing Barbell Overhead Press, Overhead Press', 'Seated Barbell Overhead Press'],
+    dbpress: ['Seated Dumbbell Shoulder Press', 'Dumbbell Shoulder Press'],
+    lateral: ['Dumbbell Lateral Raise, Lateral Raise'],
+    rearfly: ['Dumbbell Rear-Delt Fly'],
+    curl: ['Barbell Curl', 'EZ-Bar Curl, Dumbbell Curl, Alternating Dumbbell Curl'],
+    hammer: ['Hammer Curl'],
+    pushdown: ['Triceps Pushdown, Straight-Bar Pushdown', 'Rope Triceps Pushdown'],
+    overhead: ['Overhead Cable Triceps Extension, Rope Overhead Extension'],
+    skull: ['EZ-Bar Skull Crusher, Skull Crusher', 'Lying Dumbbell Triceps Extension'],
+    plank: ['Plank, RKC Plank', 'Weighted Plank'],
+    crunch: ['Cable Crunch, Kneeling Cable Crunch'],
+    kneeraise: ['Hanging Knee Raise'],
+    frontsquat: ['Front Squat, Paused Front Squat'],
+    goblet: ['Goblet Squat, Kettlebell Goblet Squat'],
+    dbsquat: ['Dumbbell Squat'],
+    bwsquat: ['Bodyweight Squat'],
+    hack: ['Hack Squat'],
+    wallsit: ['Wall Sit'],
+    forwardlunge: ['Dumbbell Lunge, Forward Lunge', 'Walking Lunge, Barbell Lunge'],
+    splitsquat: ['Dumbbell Split Squat', 'Barbell Split Squat'],
+    stepup: ['Step-up', 'High Box Step-up'],
+    seatedcurl: ['Seated Leg Curl'],
+    seatedcalf: ['Seated Calf Raise'],
+    onecalf: ['Single-Leg Calf Raise'],
+    presscalf: ['Leg Press Calf Raise'],
+    gluteback: ['Cable Glute Kickback'],
+    pullthrough: ['Cable Pull-Through'],
+    adduct: ['Hip Adduction Machine'],
+    slidercurl: ['Slider Leg Curl'],
+    ballcurl: ['Stability-Ball Leg Curl'],
+    bridge: ['Barbell Glute Bridge, Weighted Glute Bridge', 'Banded Glute Bridge'],
+    bridgeone: ['Single-Leg Glute Bridge'],
+    bridgemarch: ['Glute Bridge March'],
+    rdlone: ['Single-Leg Romanian Deadlift'],
+    morning: ['Good Morning'],
+    nordic: ['Nordic Hamstring Curl', 'Assisted Nordic Curl'],
+    hipext: ['45-Degree Hip Extension'],
+    sumo: ['Sumo Deadlift'],
+    trapbar: ['Trap Bar Deadlift'],
+    swing: ['Kettlebell Swing'],
+    chestpress: ['Machine Chest Press', 'Plate-Loaded Chest Press, Hammer Strength Chest Press'],
+    pecdeck: ['Pec Deck Fly'],
+    dbfly: ['Dumbbell Fly'],
+    declinebench: ['Decline Barbell Bench Press', 'Decline Dumbbell Press'],
+    floorpress: ['Dumbbell Floor Press', 'Floor Press'],
+    cablepress: ['Cable Chest Press'],
+    highfly: ['High-to-Low Cable Fly'],
+    lowfly: ['Low-to-High Cable Fly'],
+    declinepush: ['Decline Push-up'],
+    inclinepush: ['Incline Push-up'],
+    archer: ['Archer Push-up'],
+    scappush: ['Scapular Push-up'],
+    invrow: ['Inverted Row'],
+    csrow: ['Chest-Supported Dumbbell Row'],
+    tbar: ['T-Bar Row', 'Landmine Row'],
+    machinerow: ['Machine Row, Chest-Supported Machine Row'],
+    onepulldown: ['Single-Arm Lat Pulldown'],
+    pullover: ['Dumbbell Pullover', 'Barbell Pullover'],
+    cablelat: ['Cable Lateral Raise', 'Lean-Away Cable Lateral Raise'],
+    reversepec: ['Reverse Pec Deck'],
+    frontraise: ['Dumbbell Front Raise', 'Barbell Front Raise'],
+    upright: ['Upright Row', 'Wide-Grip Upright Row'],
+    arnold: ['Arnold Press'],
+    machpress: ['Machine Shoulder Press', 'Smith Machine Shoulder Press'],
+    pushpress: ['Push Press'],
+    pikepush: ['Pike Push-up'],
+    pronet: ['Prone T Raise'],
+    proney: ['Prone Y Raise'],
+    inclinecurl: ['Incline Dumbbell Curl'],
+    preacher: ['Preacher Curl, EZ-Bar Preacher Curl', 'Dumbbell Preacher Curl'],
+    concentration: ['Concentration Curl'],
+    spider: ['Spider Curl'],
+    cablecurl: ['Cable Curl'],
+    reversecurl: ['Reverse Curl'],
+    closebench: ['Close-Grip Bench Press'],
+    dbover: ['Dumbbell Overhead Triceps Extension', 'French Press'],
+    kickback: ['Dumbbell Triceps Kickback'],
+    benchdip: ['Bench Dip'],
+    diamond: ['Diamond Push-up', 'Close-Grip Push-up'],
+    tridip: ['Parallel-Bar Dip'],
+    wristcurl: ['Barbell Wrist Curl'],
+    farmer: ['Farmer Carry', 'Trap Bar Farmer Carry'],
+    deadhang: ['Dead Hang'],
+    towelhang: ['Towel Grip Hang'],
+    legraise: ['Hanging Leg Raise'],
+    crunchfloor: ['Crunch'],
+    situp: ['Weighted Sit-up', 'Sit-up'],
+    revcrunch: ['Reverse Crunch'],
+    hollow: ['Hollow-Body Hold'],
+    deadbug: ['Dead Bug'],
+    birddog: ['Bird Dog'],
+    rollout: ['Ab Wheel Rollout', 'Barbell Rollout'],
+    pallof: ['Pallof Press'],
+    russian: ['Russian Twist, Medicine-Ball Russian Twist'],
+    woodchop: ['Cable Woodchop, High-to-Low Woodchop']
+  };
+  var manKnows = null;
+  function manKey(n) { return n.toLowerCase().replace(/[^a-z0-9]/g, '').replace(/([^s])s$/, '$1'); } // "Pull ups" is a pull-up
+  function manMove(n) { // [his movement, 0 or 1: 1 is a near relative], or nothing
+    if (!manKnows) { manKnows = Object.create(null); Object.keys(MAN_SHOWS).forEach(function (id) { MAN_SHOWS[id].forEach(function (names, close) { names.split(', ').forEach(function (x) { manKnows[manKey(x)] = [id, close]; }); }); }); }
+    return manKnows[manKey(n)] || null;
+  }
   function estimateCard(w) {
     var block = R.blockInfo(app.goal, research.blockStart);
     var rows = w.exercises.map(function (e) {
@@ -2005,10 +2135,26 @@
     var o = $('#liftly-exercise-demo'); if (!o) return;
     $('#led-title', o).textContent = name;
     $('.led-tip', o).textContent = cueText(name);
-    remember(); unshut(o); o.className = 'is-open ' + cueClass(name);
-    var c = $('.led-close', o); if (c) c.focus();
+    remember(); unshut(o); restMan(); o.className = 'is-open ' + cueClass(name);
+    var c = $('.led-close', o), move = manMove(name); if (c) c.focus();
+    if (move) showMove(o, name, move);
   }
-  function closeCue() { var o = $('#liftly-exercise-demo'); giveBack(); if (o) shut(o, function () { o.className = ''; }); }
+  /* The man in place of the figure, for the exercises he knows. The figure and its line of text come back when his files do not
+     load, and stay when he cannot be drawn (an old browser, no 3D, a contrast theme); what to do is in words either way. */
+  var noMan = false;
+  function restMan() { if (window.LiftlyMoves) window.LiftlyMoves.close(); }
+  function showMove(o, name, move) {
+    var run = o.run = {}, open = function () { return o.run === run && o.classList.contains('is-open'); }, late, can = canDots() && !noMan;
+    if (can) { o.classList.add('man'); late = setTimeout(function () { if (open()) o.classList.remove('man'); }, 2500); }
+    loadFile('liftly-moves.js', 'LiftlyMoves').then(function () {
+      if (!open()) return; window.LiftlyMoves.words(o, move[0], move[1]); o.classList.add('steps'); if (!can) return;
+      return dotsFile().then(function () { return window.LiftlyDots.body(); }).then(function (body) {
+        clearTimeout(late); if (!open()) return; $('.led-turn', o).setAttribute('aria-label', 'Turn the man: ' + name);
+        try { window.LiftlyMoves.open(o, move[0], body); } catch (e) { noMan = true; throw e; } o.classList.add('man', 'lit');
+      });
+    }).catch(function (e) { clearTimeout(late); if (open()) o.classList.remove('man'); console.warn('Liftly: no picture,', e && e.message); });
+  }
+  function closeCue() { var o = $('#liftly-exercise-demo'); giveBack(); if (o) shut(o, function () { o.className = ''; o.run = null; restMan(); }); }
 
   /* ---------- Food & fuel ---------- */
   function foodChoices(q) {
@@ -2674,10 +2820,12 @@
   function tell(el, html) { el.setAttribute('aria-live', 'polite'); el.innerHTML = html; } // read out because you asked for it, not each time the screen is drawn
   /* The picture. liftly-dots.js loads when one comes near the screen, and then stays. Without it (an old browser, no 3D, a
      contrast theme) the band closes up around its words and its list. */
-  var dotsAsked = null, dotsNear = null, sharpMq = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
-  function dotsFile() {
-    return dotsAsked = dotsAsked || new Promise(function (ok, no) { if (window.LiftlyDots) return ok(); var s = document.createElement('script'); s.src = 'liftly-dots.js'; s.onload = ok; s.onerror = function () { dotsAsked = null; s.remove(); no(new Error('not loaded')); }; document.head.appendChild(s); });
+  var dotsNear = null, sharpMq = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+  var loading = {};
+  function loadFile(src, there) { // once; without a connection the first time, the next one asks again
+    return loading[src] = loading[src] || new Promise(function (ok, no) { if (window[there]) return ok(); var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { loading[src] = null; s.remove(); no(new Error(src + ' not loaded')); }; document.head.appendChild(s); });
   }
+  function dotsFile() { return loadFile('liftly-dots.js', 'LiftlyDots'); }
   function dotsScene(kind) {
     if (kind === 'towers') return Object.assign(towerData(foodDay()), { kind: kind, pick: ui.tower || 0, onPick: pickTower });
     if (kind === 'rest') { var w = activeWorkout(); return restScene(w, session(w)); }
