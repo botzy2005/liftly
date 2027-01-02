@@ -902,7 +902,7 @@
     host.innerHTML = '<div class="fx" data-focus data-state="' + state + '">' + sessionBar(w, s, 'focus') + '<div class="fx-gym"><div class="fx-lift">' + head + card + bar + '</div><div class="fx-side">' + restPanel(s, '', w) + '<div class="fx-side-in">' + focusSets(e, rows, vs, si) + sub + '</div></div></div>' + focusOrder(w, s, e.id) + '<p class="sr-only" aria-live="polite" id="fx-live"></p></div>';
     if (say) setTimeout(function () { var lv = $('#fx-live'); if (lv) lv.textContent = say; }, 60);
     var nav = $('.app-sidebar'); if (nav && innerWidth <= 760) document.documentElement.style.setProperty('--fx-nav', nav.getBoundingClientRect().height + 'px');
-    var hd = $('.fx-head'); if (ui.focusFx === 'move' && hd && hd.getBoundingClientRect().top < 72) host.scrollIntoView({ block: 'start' }); // chosen from the list further down: show the new set
+    var hd = $('.fx-head'); if (ui.focusFx === 'move' && hd && hd.getBoundingClientRect().top < 72) host.scrollIntoView({ block: 'start', behavior: 'instant' }); // chosen from the list further down: show the new set. At once: the page just got shorter, and a glide can then stop half way
     if (ui.focusFx === 'move') once($('.fx-card', host), 'moved', 240);
     if (ui.focusFx) { var tgt = $('#fx-q') || $('#fx-state'); if (tgt && ui.focusFx !== 'move') try { tgt.focus({ preventScroll: true }); } catch (_) {} ui.focusFx = null; }
   }

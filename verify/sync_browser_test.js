@@ -202,7 +202,7 @@ const S = {
   async 'restore-copy'(b, u, t) {
     const [c, A, B] = await pair(b, u, { meals: [meal('a', 1), meal('b', 2), meal('c', 3)] }, 'progress'); const ok = async () => { await sleep(300); await A.pg.click('[data-lc="yes"]'); };
     await A.pg.evaluate(() => document.querySelector('[data-action="make-safety"]').click()); await sleep(900);
-    await A.pg.evaluate(() => { __liftlyTest.app().meals.splice(0, 2); __liftlyTest.save(); }); await A.settled(); eq(t + 'a deletion syncs', [cloudMeals(c), await B.meals()], Array(2).fill(['c 3']));
+    await A.pg.evaluate(() => { __liftlyTest.app().meals.splice(0, 2); __liftlyTest.save(); }); await A.settled(); await until(async () => (await B.meals()).length === 1); /* the other device fetches it a moment later */ eq(t + 'a deletion syncs', [cloudMeals(c), await B.meals()], Array(2).fill(['c 3']));
     await A.pg.evaluate(() => LiftlyApp.setView('progress')); await A.pg.waitForSelector('[data-action="restore-safety"]', { state: 'attached' });
     await A.pg.evaluate(() => { const r = [...document.querySelectorAll('.safety-row')]; (r.find((x) => /3 food/.test(x.textContent)) || r[0]).querySelector('[data-action="restore-safety"]').click(); }); await ok(); await sleep(1200); await A.settled(); await until(async () => (await B.meals()).length === 3);
     eq(t + 'restoring a safety copy brings entries back everywhere, once', [await A.meals(), cloudMeals(c), await B.meals()], Array(3).fill(['a 1', 'b 2', 'c 3']));
