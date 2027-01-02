@@ -724,9 +724,10 @@
   var VIEW_KEY = 'liftly-view-v1';
   function viewPrefs() { try { var v = JSON.parse(localStorage.getItem(VIEW_KEY) || '{}'); return v && typeof v === 'object' && !Array.isArray(v) ? v : {}; } catch (_) { return {}; } }
   function saveViewPrefs(v) { try { localStorage.setItem(VIEW_KEY, JSON.stringify(v)); } catch (_) {} }
-  function focusMode() { return viewPrefs().mode === 'focus'; }
+  function trainMode() { var m = viewPrefs().pick; return m === 'focus' || m === 'table' ? m : 'live'; } // kept as `pick`: what was chosen before there was a Live view (`mode`) no longer counts
+  function focusMode() { return trainMode() === 'focus'; }
   function viewSwitch(mode) {
-    return '<div class="fx-switch" role="radiogroup" aria-label="How to log this workout">' + [['focus', 'Focus'], ['table', 'Table']].map(function (m) {
+    return '<div class="fx-switch" role="radiogroup" aria-label="How to log this workout">' + [['live', 'Live'], ['focus', 'Focus'], ['table', 'Table']].map(function (m) {
       var on = m[0] === mode; return '<button type="button" role="radio" aria-checked="' + on + '" class="' + (on ? 'on' : '') + '" data-action="view-mode" data-mode="' + m[0] + '">' + m[1] + '</button>';
     }).join('') + '</div>';
   }
@@ -788,9 +789,9 @@
   function stayAwake(on) {
     if (!on) { if (awake) { var l = awake; awake = null; l.release().catch(function () {}); } return; }
     if (awake || !navigator.wakeLock || document.visibilityState !== 'visible') return;
-    navigator.wakeLock.request('screen').then(function (l) { if (!bigRest || awake) { l.release().catch(function () {}); return; } awake = l; l.addEventListener('release', function () { if (awake === l) awake = null; }); }).catch(function () {}); // not allowed (low battery): the phone dims as always
+    navigator.wakeLock.request('screen').then(function (l) { if (!(bigRest || document.body.classList.contains('sg-on')) || awake) { l.release().catch(function () {}); return; } awake = l; l.addEventListener('release', function () { if (awake === l) awake = null; }); }).catch(function () {}); // not allowed (low battery): the phone dims as always
   }
-  document.addEventListener('visibilitychange', function () { if (bigRest && !bigRest.over) stayAwake(true); });
+  document.addEventListener('visibilitychange', function () { if (bigRest ? !bigRest.over : $('.sg-on .sg[data-mode="rest"]') && restLeft(logger.sessions[logger.activeId])) stayAwake(true); });
   function openBigRest() {
     var w = activeWorkout(), s = w && logger.sessions[w.id]; if (!s || bigRest || !restNow(s).on) return; remember();
     var el = document.createElement('div'); el.className = 'rt'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Rest timer');
@@ -911,6 +912,193 @@
     var recs = prRecords(), live = R.liveRecords(recs, e.name, rows), vs = exerciseVerdicts(e, rows, recs), v = vs.by[si];
     return 'Set ' + (si + 1) + ' saved.' + (v ? ' ' + VERDICT_LABEL[v.kind].replace(', no penalty', '') + '.' : '') + (live && live[si] ? ' ' + prLabel(live[si].types) + '.' : '');
   }
+  /* ---------- Live view: the man is the screen ----------
+     The third way to look at the same session and set records, and the one you get first. He does your exercise with your
+     weight on the bar; one button logs the set, and his dots write the rest clock (liftly-live.js draws, this decides what).
+     Like Focus it stores nothing in the workout: every change goes through the Table's own actions and handlers.
+     Everything else is one tap away in two windows: the name opens the exercise as the Table shows it, the count at the top
+     opens the whole workout with your plan and the tools. */
+  var sharpMq = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+  var live = { open: null, whole: '', look: false, flash: false, again: false, touch: false, tell: '', body: null }, liveEnd = 0;
+  var BEHIND = [2, 5, 7, 8, 9]; // these muscles you see from his back
+  function liveMove(e) { // what he does for it: [movement, its name when it is only a near relative], or he waits with its muscle lit
+    var m = manMove(e.name), id = BODY_MUSCLES.indexOf(group(e.name)) + 1, work = {}; if (id) work[id] = 1;
+    return m ? { move: m[0], near: m[1] ? MAN_SHOWS[m[0]][0].split(', ')[0] : '' } : { move: 'wait', near: '', work: work, back: BEHIND.indexOf(id) >= 0 };
+  }
+  function liveLoad(e, x) { // the plates on each side, or what one dumbbell weighs
+    var L = loadSetting(e), kg = num(x.weight); if (!(kg > 0)) return null;
+    if (/dumbbell/.test(L.type || '')) return { kg: L.type === 'dumbbell-pair' ? kg / 2 : kg };
+    if (L.type !== 'barbell' || !(L.bar > 0)) return null;
+    var p = R.platesPerSide(kg, L.bar), side = p && p.kind === 'nomatch' ? p.perSide : 0, l = p && p.kind === 'plates' ? p.plates.slice() : [];
+    [25, 20, 15, 10, 5, 2.5, 1.25].forEach(function (q) { while (side >= q) { l.push(q); side -= q; } }); return { plates: l.slice(0, 10) }; // no exact match: the nearest below
+  }
+  function liveUnit(e, x) { // under the weight: how to load it
+    var L = loadSetting(e), p = L.type === 'barbell' && L.bar > 0 && num(x.weight) > 0 ? R.platesPerSide(num(x.weight), L.bar) : null;
+    if (p) { var l = p.kind === 'plates' ? p.plates : [], t = l.join('+'); return p.kind === 'empty' ? 'empty bar' : p.kind === 'below' ? 'below the<br>bar' : l.length === 1 ? t + ' a side' : l.length && t.length < 8 ? t + '<br>a side' : l.length && l.length < 5 ? l.slice(0, 2).join('+') + '+<br>' + l.slice(2).join('+') + ' a side' : Math.round(num(p.perSide || l.reduce(function (x, y) { return x + y; }, 0)) * 100) / 100 + ' a side'; }
+    return { barbell: 'with the bar', 'smith-total': 'with the bar', 'smith-plates': 'plates only', plate: 'plates only', dumbbell: 'each hand', 'dumbbell-pair': 'both together', kettlebell: 'kettlebell', stack: 'on the stack', bodyweight: num(x.weight) > 0 ? 'added' : 'no extra' }[L.type] || 'total';
+  }
+  function liveAim(e, x, i, plan) { // [under the reps, the same for a screen reader]
+    var ok = acceptedHere(x), t = ok ? { reps: x.suggestion.reps } : setTarget(e, i, x.weight, x.type); if (!t) return [/warm/i.test(x.type || '') ? 'warm-up' : 'this set', ''];
+    var then = x.type === 'Failure' ? 'to failure' : workingForNext(x) ? plan.rir + ' left' : 'drop set'; return ['aim ' + t.reps + '<br>' + then, ', aim ' + t.reps + ', ' + then];
+  }
+  function lastDone(w, s) { // the working set you did last
+    var out = null; focusList(w, s).forEach(function (o) { if (o.x.done && o.x.doneAt && (!out || o.x.doneAt >= out.x.doneAt)) out = o; }); return out;
+  }
+  function liveState(w, s) {
+    var at = focusAt(w, s); if (!at) return { mode: 'none' };
+    var n = restNow(s), open = at.list.some(function (o) { return !o.x.done; }), cur = at.cur, mode = !open && !live.look ? 'over' : n.on && open && !cur.x.done ? 'rest' : 'set', last = mode === 'rest' ? lastDone(w, s) : null;
+    var ask = last && workingForNext(last.x) && rirOf(last.x) == null && !last.x.rirSkipped ? last : null, g = cur.x.suggestion;
+    return { mode: mode, at: at, cur: cur, rest: n, last: last, ask: ask, tip: !ask && !cur.x.done && g && g.status === 'pending' && mode !== 'over' ? g : null };
+  }
+  function liveVerdict(o, s) { // after you said how many were left: "On plan", "New e1RM PR"
+    var rows = s.sets[o.e.id], recs = prRecords(), pr = R.liveRecords(recs, o.e.name, rows), v = exerciseVerdicts(o.e, rows, recs).by[o.si]; pr = pr && pr[o.si];
+    return [pr ? '<b class="sg-pr">' + prLabel(pr.types) + '</b>' : '', v ? esc(VERDICT_LABEL[v.kind].replace(/,.*/, '')) : ''].filter(Boolean).join(', ');
+  }
+  function liveScene(el, w, s, q) {
+    var wide = el.clientWidth >= 840 || el.clientWidth >= 600 && el.clientHeight <= 480, flash = live.flash, again = live.again, touch = live.touch; live.flash = live.again = live.touch = false; if (q.mode === 'none') return { move: 'wait', work: {}, touch: touch };
+    if (q.mode === 'over') {
+      var work = {}, behind = 0; w.exercises.forEach(function (e) { var m = manMove(e.name), id = BODY_MUSCLES.indexOf(group(e.name)) + 1, n = (s.sets[e.id] || []).filter(function (x) { return x.done; }).length; if (id && n) { work[id] = 1; behind += BEHIND.indexOf(id) >= 0 ? n : -n; } });
+      return { move: 'flex', work: work, back: behind > 0, text: liveSum(w, s)[0], left: wide, flash: flash, touch: touch };
+    }
+    var o = q.cur, m = liveMove(o.e), rows = s.sets[o.e.id] || [], n = q.rest;
+    return { move: m.move, work: m.work, back: m.back, load: liveLoad(o.e, o.x), share: rows.filter(function (x) { return x.done; }).length / (rows.length || 1), flash: flash, again: again, touch: touch, left: wide,
+      rest: q.mode === 'rest' ? { end: s.restUntil || 0, all: n.full * 1000, held: n.held ? s.pausedRest : 0 } : null };
+  }
+  function liveSum(w, s) { var st = sessionStats(w, s); return st.volume ? [st.volume.toLocaleString('en-US'), 'kg lifted', st.sets] : [String(st.sets), st.sets === 1 ? 'set done' : 'sets done', 0]; }
+  // Which control had the keyboard: the same one is found again after the screen was drawn anew
+  function liveKey(a) {
+    var q = a.tagName.toLowerCase(); ['action', 'live', 'eid', 'si', 'field', 'dir', 'set-field', 'part', 'mode', 'note', 'ex-field', 'w-field', 'rir', 'action-change'].forEach(function (k) { var v = a.getAttribute('data-' + k); if (v != null) q += '[data-' + k + '="' + String(v).replace(/["\\]/g, '\\$&') + '"]'; }); return q.indexOf('[') < 0 ? '' : q;
+  }
+  function renderLive(host, w, s) {
+    var el = $('.sg', host), q = liveState(w, s), first = !el || el.dataset.w !== w.id; document.body.classList.remove('fx-on'); document.body.classList.add('sg-on');
+    if (!el) {
+      host.innerHTML = '<div class="sg" data-live><div class="sg-in"><div class="sg-sky" aria-hidden="true"></div><header class="sg-bar"><span class="lx-logo sg-logo" role="img" aria-label="Liftly">Liftly</span><button type="button" class="sg-all" data-action="live-whole"></button></header><div class="sg-name"></div><p class="sr-only sg-tell" role="status"></p><div class="sg-ask"></div><div class="sg-nums"></div><div class="sg-act"></div><div class="sg-strip" role="group" aria-label="Exercises in this workout"></div>' +
+        '<div class="sg-turn" role="slider" tabindex="0" aria-label="Turn the man" aria-valuemin="0" aria-valuemax="359" aria-valuenow="0" aria-valuetext="0 degrees"></div><div class="sg-plain"></div><div class="sg-shade" data-action="live-close" hidden></div><div class="sg-sheet" role="dialog" hidden></div></div></div>';
+      el = $('.sg', host); liveDrag($('.sg-nums', el));
+    }
+    el.dataset.w = w.id; el.dataset.mode = q.mode; el.dataset.ask = q.ask ? 'left' : '';
+    var a = document.activeElement, was = a && a !== document.body && el.contains(a) ? a : null, key = was && liveKey(was), zone = was && ['.sg-act', '.sg-ask', '.sg-sheet'].find(function (z) { return was.closest(z); });
+    var put = function (cls, html) { var p = $(cls, el); if (p.drawn !== html) { p.innerHTML = html; p.drawn = html; } return p; }, all = 0, did = 0; w.exercises.forEach(function (e) { (s.sets[e.id] || []).forEach(function (x) { all++; if (x.done) did++; }); });
+    var b = put('.sg-all', '<span>' + esc(w.name) + '</span> <b>' + did + ' of ' + all + '</b>'); b.setAttribute('aria-label', 'The whole workout, ' + w.name + ': ' + did + ' of ' + all + ' sets done');
+    put('.sg-name', liveName(w, s, q)); put('.sg-ask', liveAsk(w, s, q)); liveNums(el, w, s, q); put('.sg-act', liveAct(w, s, q)); put('.sg-strip', liveStrip(w, s, q)); put('.sg-plain', livePlain(w, s, q));
+    // the two windows
+    if (live.open && !w.exercises.some(function (e) { return e.id === live.open; })) live.open = null;
+    var sheet = $('.sg-sheet', el), on = !!(live.open || live.whole), top = sheet.scrollTop, kind = live.open || live.whole, same = sheet.dataset.kind === kind; sheet.hidden = !on; $('.sg-shade', el).hidden = !on; sheet.dataset.kind = on ? kind : ''; put('.sg-sheet', on ? liveSheet(w, s) : ''); if (on) sheet.scrollTop = same ? top : 0;
+    if (on) sheet.setAttribute('aria-label', $('h3', sheet).textContent); $$('.sg-in>:not(.sg-sheet,.sg-shade,.sg-tell)', el).forEach(function (x) { x.inert = on; }); // the window has the keyboard to itself
+    if (was && !(was.isConnected && was.offsetParent !== null)) { var to = key && $(key, el); if (!to || to.disabled || to.offsetParent === null) to = (zone !== '.sg-sheet' && $('.sg-ask h4', el)) || (on ? $('.sg-sheet [data-action="live-close"]', el) : $('.sg-act button:last-child', el)); if (to) to.focus({ preventScroll: true }); }
+    var cur = $('.sg-strip [aria-pressed="true"]', el), box = $('.sg-strip', el); if (cur && box.scrollWidth > box.clientWidth + 2) box.scrollTo({ left: cur.offsetLeft - 16, behavior: !first && canMove() ? 'smooth' : 'instant' });
+    if (live.tell) { var say = live.tell; live.tell = ''; setTimeout(function () { var t = $('.sg-tell', el); if (t) t.textContent = say; }, 60); }
+    clearTimeout(liveEnd); if (q.mode === 'rest' && q.rest.left) liveEnd = setTimeout(liveOver, Math.max(0, s.restUntil - Date.now()) + 30);
+    stayAwake(q.mode === 'rest' && !!q.rest.left); liveDraw(el, w, s, q);
+  }
+  function liveName(w, s, q) {
+    if (q.mode === 'none') return '<h3><b>' + esc(w.name) + '</b></h3><p class="sg-sub">This workout has no exercises yet.</p>';
+    if (q.mode === 'over') { var sum = liveSum(w, s); return '<strong class="sg-clock">' + sum[0] + '</strong><p class="sg-under"><span><b>' + sum[1] + '</b>' + (sum[2] ? ' in ' + plural(sum[2], 'set') : '') + '</span></p>'; }
+    var o = q.cur, e = o.e, prev = previousSet(e.name, o.si), type = /warm/i.test(o.x.type || '') ? 'Warm-up set' : o.x.type === 'Drop' ? 'Drop set' : o.x.type === 'Failure' ? 'To failure' : '';
+    if (q.mode === 'rest') { var v = q.last && !q.ask ? liveVerdict(q.last, s) : ''; return '<strong class="sg-clock" role="timer" aria-live="off">' + fmtRest(q.rest.on) + '</strong><p class="sg-under"><button type="button" data-action="live-open" data-eid="' + esc(e.id) + '">' + (q.rest.held ? 'Paused. ' : '') + 'Next <b>' + esc(e.name) + '</b>, set ' + (o.si + 1) + '</button>' + (v ? '<span>Set ' + (q.last.si + 1) + ': ' + v + '</span>' : '') + '</p>'; }
+    var m = liveMove(e), n = o.si === 0 && !o.x.done ? lastNote(e.name) : null;
+    return '<h3 style="--n:' + e.name.length + '"><button type="button" data-action="live-open" data-eid="' + esc(e.id) + '" aria-label="' + esc(e.name) + ': all sets, notes, swap and more"><b>' + esc(e.name) + '</b></button></h3><p class="sg-sub"><b>' + esc(group(e.name)) + '</b>' + [type, prev ? 'Last time ' + (num(prev.weight) ? num(prev.weight) : 'body') + ' × ' + num(prev.reps) : 'First time', m.near ? 'He shows: ' + m.near : ''].filter(Boolean).map(function (x) { return ' <span>' + esc(x) + '</span>'; }).join('') + '</p>' + swapNote(w, s, e) + (n ? '<p class="sg-note"><b>Your note</b> ' + esc(n.text) + '</p>' : '');
+  }
+  function liveAsk(w, s, q) { // while you rest: how many were left, then what Liftly would do next
+    if (q.ask) {
+      var o = q.ask, a = 'data-eid="' + esc(o.e.id) + '" data-si="' + o.si + '" data-sid="' + esc(o.x.id) + '"', aim = o.x.target && o.x.target.rir != null ? o.x.target.rir : repPlanFor(o.e).rir;
+      return '<h4 id="sg-q" tabindex="-1">How many more could you have done?</h4><div class="sg-left" role="group" aria-labelledby="sg-q">' + [0, 1, 2, 3, 4, 5].map(function (n) { return '<button type="button" data-action="set-rir" data-rir="' + n + '" ' + a + (n === aim ? ' class="aim"' : '') + ' aria-label="' + (n === 5 ? '5 or more' : n) + ' reps left' + (n === aim ? ', this week’s aim' : '') + '"><b>' + (n === 5 ? '5+' : n) + '</b>' + (n === aim ? '<small>the aim</small>' : '') + '</button>'; }).join('') + '</div><button type="button" class="sg-skip" data-action="skip-rir" ' + a + '>Skip this question</button>';
+    }
+    if (!q.tip) return ''; var g = q.tip, y = q.cur.x, b = 'data-eid="' + esc(q.cur.e.id) + '" data-si="' + q.cur.si + '" data-sid="' + esc(y.id) + '"', same = Math.abs(num(y.weight) - num(g.weight)) < 0.01 && num(y.reps) === num(g.reps);
+    return '<div class="sg-tip"><p><b>' + (same ? 'Same again' : 'Try ' + (num(g.weight) > 0 ? fmtKg(g.weight) + ' × ' + g.reps : g.reps + ' reps')) + (g.lowerBound ? ' or more' : '') + '</b> <span>' + esc(g.reason) + '</span></p>' + (same ? '' : '<button type="button" class="use" data-action="sug-accept" ' + b + '>Use it</button>') + '<button type="button" data-action="sug-dismiss" ' + b + '>' + (same ? 'OK' : 'Keep mine') + '</button></div>';
+  }
+  function liveNums(el, w, s, q) { // the two numbers stay in place while you change them: the keyboard of the phone stays open
+    var box = $('.sg-nums', el), on = (q.mode === 'set' || q.mode === 'rest') && !q.ask; box.hidden = !on; if (!on) return;
+    var o = q.cur, e = o.e, x = o.x, i = o.si, key = e.id + '|' + x.id + '|' + i, aim = liveAim(e, x, i, repPlanFor(e)), step = stepFor(e), a = 'data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(x.id) + '"', light = loadSetting(e).type === 'bodyweight';
+    if (box.dataset.key !== key) {
+      box.dataset.key = key; box.innerHTML = [['weight', 'kg', 'decimal', 'Less weight, ' + step + ' kg', 'More weight, ' + step + ' kg'], ['reps', 'reps', 'numeric', 'One rep less', 'One rep more']].map(function (f) {
+        return '<div class="sg-n"><div class="sg-drag" data-drag="' + f[0] + '"><input class="sg-val" type="text" inputmode="' + f[2] + '" autocomplete="off" data-set-field="' + f[0] + '" ' + a + ' placeholder="' + (f[0] === 'weight' && light ? 'Body' : '0') + '"><small>' + f[1] + '</small></div><button type="button" data-action="focus-step" data-field="' + f[0] + '" data-dir="-1" ' + a + ' aria-label="' + f[3] + '">−</button><span class="sg-rule" data-drag="' + f[0] + '"><i></i><em></em></span><button type="button" data-action="focus-step" data-field="' + f[0] + '" data-dir="1" ' + a + ' aria-label="' + f[4] + '">+</button></div>';
+      }).join('');
+    }
+    ['weight', 'reps'].forEach(function (f) {
+      var n = $('[data-set-field="' + f + '"]', box), v = String(x[f] == null ? '' : x[f]), u = $('.sg-rule[data-drag="' + f + '"] em', box), t = f === 'weight' ? liveUnit(e, x) : aim[0]; if (n.value !== v) n.value = v;
+      var c = (n.value || n.placeholder).length; n.style.setProperty('--c', (n.value || n.placeholder).split('').reduce(function (a, k) { return a + (/[.,]/.test(k) ? .2 : .41); }, 0).toFixed(2)); n.classList.toggle('long', c > 3); n.parentNode.classList.toggle('word', !n.value && f === 'weight' && light);
+      n.setAttribute('aria-label', (f === 'weight' ? 'Weight in kg' : 'Reps') + ' for set ' + (i + 1) + ' of ' + e.name + (f === 'weight' ? ', ' + t.replace('<br>', ' ') : aim[1])); if (u.innerHTML !== t) u.innerHTML = t;
+    });
+  }
+  function liveAct(w, s, q) {
+    var b = function (act, text, cls, more) { return '<button type="button"' + (cls ? ' class="' + cls + '"' : '') + ' data-action="' + act + '"' + (more || '') + '>' + text + '</button>'; }, at = function (o) { return ' data-live="1" data-eid="' + esc(o.e.id) + '" data-si="' + o.si + '" data-sid="' + esc(o.x.id) + '"'; }, back = function (o) { return b('toggle-set', 'Undo', '', at(o).replace('"1"', '"undo"') + ' aria-label="Undo: mark set ' + (o.si + 1) + ' of ' + esc(o.e.name) + ' as not done"'); };
+    if (q.mode === 'none') return b('add-exercise', 'Add exercise', 'go'); var last = q.last || lastDone(w, s);
+    if (q.mode === 'over') return (last ? back(last) : '') + b('finish', 'Finish workout', 'go');
+    if (q.mode === 'rest') return (last ? back(last) : '') + b('rest-toggle', q.rest.left ? 'Pause' : 'Resume') + b('rest-add', '+15 s', '', ' aria-label="Add 15 seconds of rest"') + b('rest-skip', 'Skip rest', 'next');
+    return q.cur.x.done ? back(q.cur) + (q.at.list.some(function (o) { return !o.x.done; }) ? b('live-next', 'Next set', 'next') : b('finish', 'Finish workout', 'go')) : b('toggle-set', 'Set ' + (q.cur.si + 1) + ' done', 'go', at(q.cur));
+  }
+  function liveStrip(w, s, q) {
+    return w.exercises.map(function (e) {
+      var r = s.sets[e.id] || [], d = r.filter(function (x) { return x.done; }).length, on = q.cur && q.cur.e.id === e.id && q.mode !== 'over', x = r.find(function (y) { return !y.done; }) || r[r.length - 1] || {};
+      return '<button type="button" data-action="live-go" data-eid="' + esc(e.id) + '" aria-pressed="' + !!on + '" aria-label="' + esc(e.name) + ', ' + d + ' of ' + r.length + ' sets done"><b>' + esc(e.name) + '</b><span class="sg-load">' + esc((num(x.weight) ? num(x.weight) + ' kg × ' : '') + (num(x.reps) || e.reps) + (num(x.weight) ? '' : ' reps')) + '</span><span class="sg-pips">' + r.map(function (y, i) { return '<i class="' + (y.done ? 'done' : on && i === q.cur.si ? 'now' : '') + '"></i>'; }).join('') + '</span></button>';
+    }).join('');
+  }
+  function livePlain(w, s, q) { // in his place on a device that cannot draw him, and with contrast colours: the sets of this exercise
+    if (!q.cur || q.mode === 'over') return ''; return '<ul>' + (s.sets[q.cur.e.id] || []).map(function (x, i) { return '<li' + (i === q.cur.si ? ' class="now"' : '') + '><span>Set ' + (i + 1) + '</span><b>' + esc((num(x.weight) ? num(x.weight) + ' kg' : 'Body') + ' × ' + (num(x.reps) || '–')) + '</b><em>' + (x.done ? 'Done' : i === q.cur.si ? 'Now' : '') + '</em></li>'; }).join('') + '</ul>';
+  }
+  function liveKind(s, e) { // on a phone the table has no room for what kind of set it is: the next one can be changed here
+    var r = s.sets[e.id] || [], i = r.findIndex(function (x) { return !x.done; }); if (i < 0) i = r.length - 1; if (i < 0) return '';
+    return '<label class="sg-kind">Set ' + (i + 1) + ' is a <select class="hl-select" data-set-field="type" data-eid="' + esc(e.id) + '" data-si="' + i + '" data-sid="' + esc(r[i].id) + '">' + [['Normal', 'normal set'], ['Warm-up', 'warm-up'], ['Drop', 'drop set'], ['Failure', 'set to failure']].map(function (t) { return '<option value="' + t[0] + '"' + (r[i].type === t[0] ? ' selected' : '') + '>' + t[1] + '</option>'; }).join('') + '</select></label>';
+  }
+  function liveSheet(w, s) {
+    var close = '<button type="button" class="hl-btn" data-action="live-close">Close</button>', top = function (t, back) { return '<header class="sg-top"><h3 tabindex="-1">' + t + '</h3>' + (back ? '<button type="button" class="hl-btn" data-action="live-whole">Back</button>' : '') + close + '</header>'; };
+    if (live.open) { var i = w.exercises.findIndex(function (e) { return e.id === live.open; }); return top(esc(w.exercises[i].name)) + liveKind(s, w.exercises[i]) + exerciseCard(w, s, w.exercises[i], i, prRecords()); }
+    if (live.whole === 'plan') return top('Plan', 1) + workoutTools(w) + weekCard(w) + estimateCard(w);
+    if (live.whole === 'tools') return top('Tools', 1) + '<div class="tr-three">' + treadmillPanel() + awayCard() + '</div>' + historyHtml(5);
+    var st = sessionStats(w, s);
+    return top(esc(w.name)) + '<p class="sg-sum"><span><b class="hl-elapsed">' + fmtTime(s.startedAt ? (Date.now() - s.startedAt) / 1000 : 0) + '</b> elapsed</span> <span><b data-stat="volume">' + st.volume.toLocaleString() + '</b> kg lifted</span></p><ol>' + w.exercises.map(function (e) {
+      return '<li><button type="button" data-action="live-open" data-eid="' + esc(e.id) + '"><b>' + esc(e.name) + '</b><span>' + (s.sets[e.id] || []).map(function (x) { return '<i class="' + (x.done ? 'done' : '') + '">' + esc((num(x.weight) || 'Body') + '×' + (num(x.reps) || '–')) + (x.done ? '<span class="sr-only"> done</span>' : '') + '</i>'; }).join(' ') + '</span></button></li>'; }).join('') + '</ol>' +
+      '<div class="sg-tools"><button type="button" class="hl-btn" data-action="add-exercise">Add exercise</button><button type="button" class="hl-btn" data-action="live-part" data-part="plan">Plan</button><button type="button" class="hl-btn" data-action="live-part" data-part="tools">Tools</button></div><button type="button" class="hl-btn primary sg-end" data-action="finish">Finish workout</button>' +
+      '<div class="sg-views"><p>Show this workout as</p>' + viewSwitch('live') + (st.sets || s.startedAt ? '<button type="button" class="hl-btn ghost" data-action="discard-session">Discard session</button>' : '') + '</div>';
+  }
+  // After a set was ticked or unticked, here or in the window: where you go from there
+  function liveDid(w, s, eid, sid, done, how) {
+    var l = focusList(w, s), k = l.findIndex(function (o) { return o.e.id === eid && o.x.id === sid; }), open = function (o) { return !o.x.done; }; live.look = false; live.touch = true; if (k < 0) return;
+    if (!done) { setFocus(w, l[k]); ui.focusFx = null; if (how === 'undo') { s.restUntil = null; s.pausedRest = 0; } live.tell = 'Set ' + (l[k].si + 1) + ' is open again.'; return; }
+    var to = l.slice(k + 1).find(open) || l.find(open); if (to) setFocus(w, to); else clearFocus(w); ui.focusFx = null; live.flash = true;
+    live.tell = 'Set ' + (l[k].si + 1) + ' saved.' + (to ? restLeft(s) ? ' Rest ' + fmtRest(restLeft(s)) + '.' : '' : ' All sets done.');
+  }
+  function liveGo(w, s, id) { // an exercise chosen: its next open set. A rest goes on.
+    var e = w.exercises.find(function (q) { return q.id === id; }), r = e && s.sets[id] || [], i = r.findIndex(function (x) { return !x.done; }); if (!e || !r.length) return; if (i < 0) i = r.length - 1;
+    setFocus(w, { e: e, si: i, x: r[i] }); ui.focusFx = null; live.look = focusList(w, s).every(function (o) { return o.x.done; }); live.again = live.touch = true;
+  }
+  function liveShut(back) {
+    var id = live.open, was = live.open || live.whole; live.open = null; live.whole = ''; if (!was) return false; if (!back) return true; renderTraining();
+    var b = (id && $('.sg-strip [data-eid="' + id + '"]')) || $('.sg-all'); if (b) b.focus({ preventScroll: true }); return true;
+  }
+  function liveShow(open, whole) { live.open = open || null; live.whole = whole || ''; renderTraining(); var t = $('.sg-sheet h3'); if (t) t.focus({ preventScroll: true }); }
+  function liveOver() { // the rest is over
+    var w = activeWorkout(), s = w && logger.sessions[w.id]; if (!s || !s.restUntil || s.restUntil > Date.now() + 200) return; s.restUntil = null; save();
+    if (ui.view === 'training' && trainMode() === 'live') { live.tell = 'Rest is over.'; live.touch = live.again = true; renderTraining(); }
+  }
+  // The numbers can be pulled sideways like a ruler. A tap opens the keyboard; − and + do the same as pulling.
+  function liveDrag(box) {
+    var p = null, zone = function (e) { return e.target.closest('[data-drag]'); };
+    box.addEventListener('pointerdown', function (e) { var z = zone(e); if (!z || e.button || e.target.matches('input:focus')) return; p = { f: z.dataset.drag, x: e.clientX, n: 0, on: false }; });
+    box.addEventListener('pointermove', function (e) {
+      if (!p) return; var x = e.clientX - p.x; if (!p.on) { if (Math.abs(x) < 8) return; p.on = true; try { box.setPointerCapture(e.pointerId); } catch (_) {} }
+      var n = Math.trunc(x / 16); while (p.n !== n) { var d = Math.sign(n - p.n); p.n += d; var b = $('button[data-field="' + p.f + '"][data-dir="' + d + '"]', box); if (b) stepSet(b); } var r = $('.sg-rule[data-drag="' + p.f + '"] i', box); if (r) r.style.setProperty('--o', x + 'px');
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) { box.addEventListener(n, function (e) { var was = p; p = null; if (!was || was.on || n !== 'pointerup') return; var z = zone(e); if (z && z.matches('.sg-drag')) { var i = $('input', z); i.focus({ preventScroll: true }); i.select(); } }); });
+  }
+  function stepSet(b) { // − and +: one step of this exercise, through the Table's own input handler
+    var w = activeWorkout(), e = w && w.exercises.find(function (q) { return q.id === b.dataset.eid; }), box = b.closest('.sg') || $('.fx'), n = e && box && $('[data-set-field="' + b.dataset.field + '"][data-eid="' + b.dataset.eid + '"][data-sid="' + b.dataset.sid + '"]', box); if (!n) return;
+    var v = num(n.value), d = Number(b.dataset.dir), to = b.dataset.field === 'weight' ? Math.max(0, Math.round((v + d * stepFor(e)) * 100) / 100) : Math.max(0, Math.round(v) + d);
+    n.value = to ? String(to) : b.dataset.field === 'weight' ? '' : '0'; n.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+  function liveTyped() { var w = activeWorkout(), s = w && session(w), el = $('#view-training .sg'); if (!el || !s) return; var q = liveState(w, s); live.touch = true; if (q.mode === 'none') return; liveNums(el, w, s, q); var p = $('.sg-strip', el), h = liveStrip(w, s, q); if (p.drawn !== h) { p.innerHTML = h; p.drawn = h; } liveDraw(el, w, s, q); }
+  /* The picture. Its files come when you first open Training, and then stay. Without them (an old browser, no 3D, a contrast
+     theme, no connection the first time) the screen shows your sets in his place, and everything works the same. */
+  function liveDraw(el, w, s, q) {
+    if (!ui.inApp) return; if (!canDots() || noMan) { el.classList.add('plain'); return; }
+    var show = function () { try { window.LiftlyLive.show(el, liveScene(el, w, s, q), live.body); el.classList.add('lit'); el.classList.remove('plain'); } catch (e) { noMan = true; fail(e); } }, fail = function (e) { if (el.isConnected) { el.classList.remove('lit'); el.classList.add('plain'); } console.warn('Liftly: no picture,', e && e.message); };
+    if (live.body) { show(); return; }
+    Promise.all([dotsFile(), loadFile('liftly-moves.js', 'LiftlyMoves'), loadFile('liftly-live.js', 'LiftlyLive')]).then(function () { return window.LiftlyDots.body(); }).then(function (b) { live.body = b; if (el.isConnected && ui.view === 'training' && trainMode() === 'live') renderTraining(); }).catch(fail);
+  }
+  if (sharpMq && sharpMq.addEventListener) sharpMq.addEventListener('change', function () { var el = $('#view-training .sg'); if (el) { el.classList.remove('lit', 'plain'); renderTraining(); } }); // a contrast theme switched on or off
+  function liveGone() { clearTimeout(liveEnd); document.body.classList.remove('sg-on'); if (window.LiftlyLive) window.LiftlyLive.close(); if (!bigRest) stayAwake(false); }
+
   /* ---------- Exercise guidance (Phase 3): effort and rest line, load label, equipment chooser ----------
      Display only. Week, block, reps-in-reserve and rest come from the functions that set aims and the rest timer, so
      they cannot disagree. Load labels never change weights, steps, targets, suggestions, verdicts or records, and
@@ -1273,7 +1461,7 @@
     var d = $('#app-date'); if (d) d.textContent = 'TODAY · ' + weekdayName().toUpperCase();
     var sub = $('#app-sub'); if (sub) { var bi = R.blockInfo(app.goal, research.blockStart); sub.textContent = bi.type + ' block · wk ' + bi.week + '/4' + (bi.deload ? ' · deload' : '') + ' · readiness ' + app.readiness + readinessNote(); }
     settleVacation(); if (oldSwaps()) save();
-    if (ui.view !== 'training') document.body.classList.remove('fx-on');
+    if (ui.view !== 'training') { document.body.classList.remove('fx-on'); if (document.body.classList.contains('sg-on')) liveGone(); }
     if (refreshProposals()) save();
     if (ui.view === 'today') renderToday();
     else if (ui.view === 'build') renderBuild();
@@ -1951,33 +2139,42 @@
       '<td><button type="button" class="hl-check' + (x.done ? ' done' : '') + '" data-action="toggle-set" ' + a + ' aria-pressed="' + !!x.done + '">' + (x.done ? ico('check') : '') + '<span class="sr-only">' + (x.done ? 'Done' : 'Log set') + '</span></button></td>' +
       '<td><button type="button" class="hl-row-remove" data-action="remove-set" ' + a + ' aria-label="Remove set ' + (i + 1) + '">' + ico('x') + '</button></td></tr>';
   }
+  function exerciseCard(w, s, e, idx, recs) {
+    var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows), vs = exerciseVerdicts(e, rows, recs);
+    return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done, target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps, ' + esc(group(e.name).toLowerCase()) + '</div>' + swapNote(w, s, e) + '</div>' +
+      '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">' + ico('play') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>' + ico('up') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>' + ico('down') + '</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" title="Swap" aria-label="Swap ' + esc(e.name) + ' for something else">' + ico('swap') + '</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">' + ico('x') + '</button></div></div>' +
+      guideBlock(e, rows) +
+      '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
+      '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
+      '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Notes, saved with this workout" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div>' + lastNoteHtml(e) + '</article>';
+  }
+  function workoutPick(w) {
+    var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
+    return '<div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">New workout</button></div>';
+  }
+  function workoutEdit(w) {
+    return '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>';
+  }
+  function workoutTools(w) { return workoutPick(w) + workoutEdit(w); }
   function renderTraining() {
     var host = $('#view-training'); if (!host) return;
     var w = activeWorkout();
     if (!w) {
-      document.body.classList.remove('fx-on'); closeBigRest();
+      document.body.classList.remove('fx-on'); liveGone(); closeBigRest();
       host.innerHTML = '<div class="today-dashboard tr-none">' + heroHtml({ kind: 'none tall', title: 'Nothing planned yet', steel: true, act: SETUP_ACT, facts: 'Build makes a weekly split from your goal, days and equipment.', all: 1 }) + '</div>' + (logger.history.length ? historyHtml(5) : '') + '<div class="tr-three">' + (logger.history.length ? '' : historyHtml()) + treadmillPanel() + awayCard() + '</div>';
       settle(host);
       return;
     }
     var s = session(w);
+    if (trainMode() === 'live') { renderLive(host, w, s); return; }
+    if (document.body.classList.contains('sg-on')) liveGone();
     if (focusMode()) { renderFocus(host, w, s); trainingDots(host, w, s); return; }
     document.body.classList.remove('fx-on');
     var st = sessionStats(w, s), going = st.sets || s.startedAt; // sets come first once you have started
-    var options = logger.workouts.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x.id === w.id ? ' selected' : '') + '>' + esc((x.day ? x.day.slice(0, 3) + ' · ' : '') + x.name) + '</option>'; }).join('');
     var recs = prRecords();
-    var cards = w.exercises.map(function (e, idx) {
-      var rows = s.sets[e.id] || [], live = R.liveRecords(recs, e.name, rows), top = R.topSet(rows), vs = exerciseVerdicts(e, rows, recs);
-      return '<article class="hl-exercise" data-ex="' + esc(e.id) + '"><div class="hl-ex-head"><div><h4 class="hl-ex-name">' + esc(e.name) + '</h4><div class="hl-ex-sub"><span data-ex-count="' + esc(e.id) + '">' + rows.filter(function (x) { return x.done; }).length + '/' + rows.length + '</span> sets done, target <input class="hl-input hl-target" aria-label="Target reps for ' + esc(e.name) + '" data-ex-field="reps" data-eid="' + esc(e.id) + '" value="' + esc(e.reps) + '"> reps, ' + esc(group(e.name).toLowerCase()) + '</div>' + swapNote(w, s, e) + '</div>' +
-        '<div class="hl-ex-tools"><button type="button" class="hl-icon" data-action="cue" data-name="' + esc(e.name) + '" title="Movement cue" aria-label="Movement cue for ' + esc(e.name) + '">' + ico('play') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="-1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' up"' + (idx === 0 ? ' disabled' : '') + '>' + ico('up') + '</button><button type="button" class="hl-icon" data-action="move-ex" data-dir="1" data-eid="' + esc(e.id) + '" aria-label="Move ' + esc(e.name) + ' down"' + (idx === w.exercises.length - 1 ? ' disabled' : '') + '>' + ico('down') + '</button><button type="button" class="hl-icon" data-action="replace-ex" data-eid="' + esc(e.id) + '" title="Swap" aria-label="Swap ' + esc(e.name) + ' for something else">' + ico('swap') + '</button><button type="button" class="hl-icon" data-action="remove-ex" data-eid="' + esc(e.id) + '" aria-label="Remove ' + esc(e.name) + '">' + ico('x') + '</button></div></div>' +
-        guideBlock(e, rows) +
-        '<div data-target-line="' + esc(e.id) + '">' + exerciseTargetLine(e, rows) + '</div>' +
-        '<div class="hl-table-wrap"><table class="hl-table"><thead><tr><th>Set</th><th>Previous</th><th><span class="th-long">Target</span><span class="th-short" aria-hidden="true">Aim</span></th><th>kg</th><th>Reps</th><th>RPE</th><th>Type</th><th>Done</th><th><span class="sr-only">Remove</span></th></tr></thead><tbody>' + rows.map(function (x, i) { return suggestionRow(e, rows, i) + setRow(e, x, i, live, top, vs) + prSetRow(e, x, i, live, vs) + verdictRow(e, i, vs, live) + rirPromptRow(e, x, i); }).join('') + '</tbody></table></div>' + exerciseBestLine(e, rows, recs, live) +
-        '<div class="hl-ex-foot"><button type="button" class="hl-link" data-action="add-set" data-eid="' + esc(e.id) + '">Add set</button><textarea class="hl-input hl-textarea hl-notes" data-note="' + esc(e.id) + '" rows="1" placeholder="Notes, saved with this workout" aria-label="Notes for ' + esc(e.name) + '">' + esc(s.notes[e.id] || '') + '</textarea></div>' + lastNoteHtml(e) + '</article>';
-    }).join('');
+    var cards = w.exercises.map(function (e, idx) { return exerciseCard(w, s, e, idx, recs); }).join('');
     var progress = '<ul class="hl-prog" aria-hidden="true">' + w.exercises.map(function (e) { var r = s.sets[e.id] || [], d = r.filter(function (x) { return x.done; }).length; return '<li' + (d && d === r.length ? ' class="done"' : '') + '><span>' + esc(e.name) + '</span><b>' + d + '/' + r.length + '</b></li>'; }).join('') + '</ul>';
-    host.innerHTML = '<div class="hl-wrap">' + sessionBar(w, s, 'table') + '<div class="hl-gym"><div class="hl-side">' + restPanel(s, progress, w) + '</div><div class="hl-lifts"><div class="hl-top"><h3 class="hl-title">' + esc(w.name) + '</h3><div class="hl-actions"><select class="hl-select" data-action-change="select-workout" aria-label="Choose workout">' + options + '</select><button type="button" class="hl-btn" data-action="new-workout">New workout</button></div></div>' +
-      '<details class="hl-edit"><summary>Edit this workout</summary><div class="hl-edit-row"><label>Name<input class="hl-input" data-w-field="name" value="' + esc(w.name) + '" maxlength="60"></label><label>Day<select class="hl-select" data-w-field="day">' + opt('', 'Any day', w.day) + DAYS.map(function (d) { return opt(d, d, w.day); }).join('') + '</select></label><label>Minutes<input class="hl-input" type="number" min="10" max="180" data-w-field="minutes" value="' + esc(w.minutes) + '"></label><button type="button" class="hl-btn danger" data-action="delete-workout">Delete workout</button></div></details>' +
+    host.innerHTML = '<div class="hl-wrap">' + sessionBar(w, s, 'table') + '<div class="hl-gym"><div class="hl-side">' + restPanel(s, progress, w) + '</div><div class="hl-lifts"><div class="hl-top"><h3 class="hl-title">' + esc(w.name) + '</h3>' + workoutPick(w) + '</div>' + workoutEdit(w) +
       (going ? '' : weekCard(w)) + estimateCard(w) + (cards || '<div class="hl-empty">This workout has no exercises yet. Add one to get started.</div>') +
       '<div class="hl-actions hl-bottom"><button type="button" class="hl-btn" data-action="add-exercise">Add exercise</button>' + (st.sets || s.startedAt ? '<button type="button" class="hl-btn ghost" data-action="discard-session">Discard session</button>' : '') + '<button type="button" class="hl-btn primary" data-action="finish">Finish workout</button></div></div></div>' + '<div class="hl-rest-of">' + (going ? weekCard(w) : '') + '<div class="tr-three">' + treadmillPanel() + awayCard() + '</div>' + historyHtml(5) + '</div></div>';
     trainingDots(host, w, s);
@@ -2033,7 +2230,7 @@
     logger.history.unshift(entry);
     var n = logger.history.length; logger.history = S.foldHistory(logger.history, historyStats); // already finished on another device: one entry
     delete logger.sessions[w.id]; endSwaps(w);
-    clearFocus(w);
+    clearFocus(w); liveShut(); live.look = false;
     save(); renderTraining();
     var joined = logger.history.length < n, said = joined ? 'Added to the workout you finished on another device.' : 'Workout saved to your history.';
     var h = logger.history.find(function (x) { return x.id === entry.id; }) || logger.history.find(function (x) { return x.run && x.run === entry.run && x.workoutId === entry.workoutId; }) || logger.history[0];
@@ -2207,8 +2404,9 @@
   document.addEventListener('focusin', function (e) { if (e.target.matches && e.target.matches('.swap [data-picker-search]')) { var b = e.target.closest('.lp-body'); setTimeout(function () { var h = b.querySelector('.lp-search'); b.scrollTop += h.nextElementSibling.getBoundingClientRect().top - h.offsetHeight - 14 - b.getBoundingClientRect().top; }, 0); } });
   var pickerSearch = debounce(function (v) { ui.pickerQuery = v; renderPickerList(); }, 70);
   // After a swap: Focus goes to its first open set, the Table shows its card, and the keyboard is there
-  function focusOn(w, id) { var k = (session(w).sets[id] || []).findIndex(function (x) { return !x.done; }), e = w.exercises.find(function (q) { return q.id === id; }); if (e && focusMode()) setFocus(w, { e: e, si: Math.max(0, k), x: session(w).sets[id][Math.max(0, k)] }); }
+  function focusOn(w, id) { var k = (session(w).sets[id] || []).findIndex(function (x) { return !x.done; }), e = w.exercises.find(function (q) { return q.id === id; }); if (e && trainMode() === 'live') { liveShut(); live.look = false; live.touch = true; } if (e && trainMode() !== 'table') setFocus(w, { e: e, si: Math.max(0, k), x: session(w).sets[id][Math.max(0, k)] }); }
   function landOn(id) {
+    if (trainMode() === 'live') { var nb = $('.sg-name button') || $('.sg-act button'); if (nb) nb.focus({ preventScroll: true }); return; }
     var c = $('#view-training [data-ex="' + id + '"]'), b = $('#view-training [data-action="replace-ex"][data-eid="' + id + '"]');
     if (c && c.scrollIntoView) c.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); if (b) b.focus({ preventScroll: true });
   }
@@ -2224,7 +2422,7 @@
     var lw = lastWeightFor(name);
     w.exercises.push(item);
     s.sets[item.id] = Array.from({ length: item.sets }, function () { return blankSet(item, lw); });
-    closePicker(); save(); renderTraining();
+    closePicker(); save(); if (trainMode() === 'live') focusOn(w, item.id); renderTraining(); if (trainMode() === 'live') landOn(item.id);
     toast(name + ' added to ' + w.name + '.');
     var card = $('[data-ex="' + item.id + '"]'); if (card && card.scrollIntoView) card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
@@ -2919,7 +3117,7 @@
   function tell(el, html) { el.setAttribute('aria-live', 'polite'); el.innerHTML = html; } // read out because you asked for it, not each time the screen is drawn
   /* The picture. liftly-dots.js loads when one comes near the screen, and then stays. Without it (an old browser, no 3D, a
      contrast theme) the band closes up around its words and its list. */
-  var dotsNear = null, sharpMq = window.matchMedia ? window.matchMedia('(forced-colors: active)') : null;
+  var dotsNear = null;
   var loading = {};
   function loadFile(src, there) { // once; without a connection the first time, the next one asks again
     return loading[src] = loading[src] || new Promise(function (ok, no) { if (window[there]) return ok(); var s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = function () { loading[src] = null; s.remove(); no(new Error(src + ' not loaded')); }; document.head.appendChild(s); });
@@ -4590,7 +4788,7 @@
     if (el.dataset.fx && w && exIdx >= 0 && el.dataset.si != null) { var fp = viewPrefs(); fp.ptr = fp.ptr || {}; fp.ptr[w.id] = { eid: w.exercises[exIdx].id, si: Number(el.dataset.si), sid: el.dataset.sid }; saveViewPrefs(fp); }   // Focus stays on the set it acted on (device-local pointer only; set records untouched)
     if (act === 'toggle-set' || act === 'set-rir' || act === 'skip-rir') { ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; }
     switch (act) {
-      case 'view-mode': { var vp = viewPrefs(); vp.mode = el.dataset.mode === 'focus' ? 'focus' : 'table'; saveViewPrefs(vp); ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; renderTraining(); var vt = $('#view-training'); if (vt && vt.scrollIntoView) try { vt.scrollIntoView({ block: 'start' }); } catch (_) {} break; }
+      case 'view-mode': { var vp = viewPrefs(); vp.pick = el.dataset.mode; delete vp.mode; saveViewPrefs(vp); liveShut(); ui.focusStarted = null; ui.focusPick = null; ui.focusMore = false; renderTraining(); var vt = $('#view-training'); if (vt && vt.scrollIntoView) try { vt.scrollIntoView({ block: 'start' }); } catch (_) {} break; }
       case 'focus-go': if (w && exIdx >= 0) { setFocus(w, { e: w.exercises[exIdx], si: Number(el.dataset.si), x: s.sets[eid][Number(el.dataset.si)] }); renderTraining(); } break;
       case 'focus-prev': case 'focus-next': if (w) { var fa = focusAt(w, s); if (fa) { var nk = fa.k + (act === 'focus-next' ? 1 : -1); if (fa.list[nk]) setFocus(w, fa.list[nk]); } renderTraining(); } break;
       case 'focus-next-ex': if (w) { var fb = focusAt(w, s), ne = fb && w.exercises[fb.cur.ei + 1]; if (ne) { var nr = s.sets[ne.id] || [], ni = Math.max(0, nr.findIndex(function (y) { return !y.done; })); setFocus(w, { e: ne, si: ni, x: nr[ni] }); } renderTraining(); } break;
@@ -4601,18 +4799,17 @@
         var sb = $('.fx-bar [data-action="set-rir"]'); if (sb) { sb.dataset.rir = el.dataset.rir; sb.disabled = false; sb.textContent = 'Save set'; }
         break;
       }
-      case 'focus-step': {
-        var fin = $('.fx [data-set-field="' + el.dataset.field + '"][data-eid="' + eid + '"][data-sid="' + el.dataset.sid + '"]'); if (!fin || exIdx < 0) break;
-        var fcur = num(fin.value), fd = Number(el.dataset.dir);
-        var fnv = el.dataset.field === 'weight' ? Math.max(0, Math.round((fcur + fd * stepFor(w.exercises[exIdx])) * 100) / 100) : Math.max(0, Math.round(fcur) + fd);
-        fin.value = fnv ? String(fnv) : (el.dataset.field === 'weight' ? '' : '0');
-        fin.dispatchEvent(new Event('input', { bubbles: true }));   // the Table's own input handler saves it
-        break;
-      }
+      case 'focus-step': stepSet(el); break;
+      case 'live-open': liveShow(eid); break;
+      case 'live-whole': liveShow('', 'all'); break;
+      case 'live-part': liveShow('', el.dataset.part); break;
+      case 'live-close': liveShut(true); break;
+      case 'live-go': if (w) { liveGo(w, s, eid); renderTraining(); } break;
+      case 'live-next': if (w) { var ln = focusAt(w, s), lo = function (o) { return !o.x.done; }, lt = ln && (ln.list.slice(ln.k + 1).find(lo) || ln.list.find(lo)); if (lt) { setFocus(w, lt); ui.focusFx = null; live.look = false; live.touch = true; } renderTraining(); } break;
       case 'focus-guide': ui.focusGuide = !ui.focusGuide; renderTraining(); break;
       case 'focus-more': ui.focusMore = !ui.focusMore; renderTraining(); break;
       case 'readiness': setReadiness(el.dataset.value); break;
-      case 'open-workout': logger.activeId = el.dataset.id; save(); setView('training'); scrollToApp(); break;
+      case 'open-workout': liveShut(); live.look = false; logger.activeId = el.dataset.id; save(); setView('training'); scrollToApp(); break;
       case 'new-workout': openWorkoutModal(); break;
       case 'vac-day': setVacDay(el.dataset.day); break;
       case 'vac-later': { ui.vacLater = true; el.hidden = true; var ad = $('.aw-date'); if (ad) { ad.hidden = false; $('input', ad).focus(); } break; }
@@ -4645,6 +4842,7 @@
             suggestNext(tex, rowsT, si);
           }
         } else if (rowsT) clearSuggestionFrom(rowsT, si);
+        if (trainMode() === 'live') liveDid(w, s, eid, el.dataset.sid || x.id, x.done, el.dataset.live);
         save(); renderTraining(); if (x.done) landed(el.dataset.sid); break;
       }
       case 'set-rir': {
@@ -4679,13 +4877,13 @@
       case 'picker-group': ui.pickerGroup = el.dataset.group || ''; renderPickerList(); break;
       case 'pick-exercise': pickExercise(el.dataset.name); break;
       case 'cue': openCue(el.dataset.name || 'Exercise'); break;
-      case 'finish': {   // Focus puts Finish in the thumb zone, so ask once when sets are still unticked (Table unchanged)
-        var fl = w && focusMode() ? focusList(w, s).filter(function (q) { return !q.x.done; }).length : 0;
+      case 'finish': {   // Live and Focus put Finish in the thumb zone, so ask once when sets are still unticked (Table unchanged)
+        var fl = w && trainMode() !== 'table' ? focusList(w, s).filter(function (q) { return !q.x.done; }).length : 0;
         if (fl && sessionStats(w, s).sets) askConfirm('Finish with ' + fl + ' set' + (fl === 1 ? '' : 's') + ' not ticked?', 'Ticked sets count toward your history and progress; the unticked ones are kept as not done.', 'Finish workout').then(function (ok) { if (ok) finishWorkout(); });
         else finishWorkout();
         break;
       }
-      case 'discard-session': if (w) askConfirm('Discard all sets?', 'This clears everything logged in this session. Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { delete logger.sessions[w.id]; endSwaps(w); clearFocus(w); save(); renderTraining(); } }); break;
+      case 'discard-session': if (w) askConfirm('Discard all sets?', 'This clears everything logged in this session. Finished workouts in history are not affected.', 'Discard').then(function (ok) { if (ok) { liveShut(); live.look = false; delete logger.sessions[w.id]; endSwaps(w); clearFocus(w); save(); renderTraining(); } }); break;
       case 'delete-workout': if (w) askConfirm('Delete “' + w.name + '”?', 'The workout leaves your week. Finished sessions stay in your history.', 'Delete workout').then(function (ok) { if (!ok) return; logger.workouts = logger.workouts.filter(function (x) { return x.id !== w.id; }); delete logger.sessions[w.id]; logger.activeId = logger.workouts[0] ? logger.workouts[0].id : null; save(); renderTraining(); toast('Workout deleted.'); }); break;
       case 'delete-history': { var h = logger.history[pressed(logger.history, el)]; if (h) askConfirm('Delete this workout?', h.name + ', ' + fmtDate(R.dateKey(h.date)) + ', leaves your history and your strength estimates.', 'Delete').then(function (ok) { var j = recordIndex(logger.history, S.recId(h), logger.history.indexOf(h)); if (ok && j >= 0) { logger.history.splice(j, 1); save(); render(); } }); break; }
       case 'rest-add': if (s) { if (s.restUntil) s.restUntil += 15000; else { s.restUntil = Date.now() + (s.pausedRest || 0) + 15000; s.pausedRest = 0; } save(); renderTraining(); } break;
@@ -4799,6 +4997,7 @@
           var ll = $('[data-load-line="' + t.dataset.eid + '"]'); if (ll) ll.innerHTML = loadLineInner(we, s.sets[t.dataset.eid]);
         }
       }
+      if (t.closest('.sg')) liveTyped();
       refreshTrainingStats(); saveSoon(); return;
     }
     if (t.matches('[data-note]')) { var ws = session(activeWorkout()); if (ws) { ws.notes[t.dataset.note] = t.value; saveSoon(); } return; }
@@ -4951,13 +5150,14 @@
     if (!name) { form.elements.name.focus(); return; }
     var lines = String(fd.get('exercises') || '').split(/\n|,/).map(function (x) { return x.trim(); }).filter(Boolean);
     var w = { id: uid('w'), name: name, day: String(fd.get('day') || ''), type: String(fd.get('type') || 'Strength'), minutes: Math.max(10, Math.min(180, num(fd.get('duration')) || 45)), equipment: String(fd.get('equipment') || ''), source: 'custom', exercises: lines.map(function (n) { return { id: uid('e'), name: n, sets: 3, reps: isCompound(n) ? '6-10' : '10-12', weight: '' }; }) };
-    logger.workouts.push(w); logger.activeId = w.id;
+    liveShut(); live.look = false; logger.workouts.push(w); logger.activeId = w.id;
     closeWorkoutModal(); save(); setView('training'); scrollToApp();
     toast(w.name + ' created' + (w.exercises.length ? '.' : '. Add exercises to get started.'));
     if (!w.exercises.length) openPicker('add');
   }
 
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.matches && e.target.matches('.sg-val')) { e.preventDefault(); e.target.blur(); return; } // the phone's own keyboard: Done puts it away
     if (e.key === 'Enter' && !e.shiftKey && e.target.matches && e.target.matches('.coach-form textarea')) { e.preventDefault(); var f = e.target.form; if (f && f.requestSubmit) f.requestSubmit(); return; }
     if (e.key !== 'Escape') return;
     if (bigRest) { closeBigRest(); return; }
@@ -4965,7 +5165,8 @@
     if ($('#liftly-exercise-demo.is-open')) closeCue();
     else if (ui.picker) closePicker();
     else if (ui.past) closePast();
-    else closeWorkoutModal();
+    else if ($('#workout-modal.open')) closeWorkoutModal();
+    else if (ui.view === 'training' && trainMode() === 'live' && !$('.lc-backdrop')) liveShut(true);
   });
 
   /* ---------- Clocks: only touch two text nodes, only while Training is visible ---------- */
@@ -4980,6 +5181,8 @@
       if (r) r.textContent = fmtRest(left);
       if (fl) fl.style.transform = 'scaleY(' + (left / Math.max(1, Number(fl.dataset.full))).toFixed(4) + ')';
       if (lab) lab.textContent = left ? 'Rest' : 'Rest over';
+      var lc = $('.sg[data-mode="rest"] .sg-clock', host); if (lc && left) lc.textContent = fmtRest(left);
+      if (!left && trainMode() === 'live') { liveOver(); return; }
       if (!left) { s.restUntil = null; save(); once($('.hl-rest', host), 'over', 700); var b = $('[data-action="rest-toggle"]', host); if (b) b.textContent = 'Start'; }
       drawBigRest(w, s); restOn(w, s);
     }

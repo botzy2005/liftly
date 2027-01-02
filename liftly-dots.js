@@ -532,5 +532,5 @@
   if (document.fonts) document.fonts.ready.then(() => stages.forEach((s) => s.fonts()));
   const of = (kind) => stages.find((s) => s.scene && s.scene.kind === kind && s.pane.isConnected) || (kind ? null : lead() || stages[stages.length - 1]);
   // body gives his dots to liftly-moves.js. warm loads ahead what a picture needs. state, count and rest are for the tests: what is going on, and a way to skip the time until it comes to rest
-  window.LiftlyDots = { show: async (el, next) => stageFor(el, next.kind).show(el, next), state: (kind) => { const s = of(kind); return s ? s.state() : {}; }, count: () => stages.length, warm: (kind) => needs[kind] ? needs[kind]() : Promise.resolve(), body: () => loadBody().then(() => body), ready: (kind) => kind === 'body' ? !!body : true, rest: () => stages.forEach((s) => s.rest()) };
+  window.LiftlyDots = { show: async (el, next) => stageFor(el, next.kind).show(el, next), state: (kind) => { const s = of(kind); return s ? s.state() : {}; }, count: () => stages.length, warm: (kind) => needs[kind] ? needs[kind]() : Promise.resolve(), body: () => loadBody().then(() => body), glyph, ready: (kind) => kind === 'body' ? !!body : true, rest: () => stages.forEach((s) => s.rest()) };
 })();

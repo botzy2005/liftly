@@ -13,7 +13,7 @@
   const ONE = [0, 0, 0, 1], axis = (v, a) => { v = unit(v); const s = Math.sin(a / 2); return [v[0] * s, v[1] * s, v[2] * s, Math.cos(a / 2)]; }, inv = (q) => [-q[0], -q[1], -q[2], q[3]];
   const then = (a, b) => [a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0], a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3], a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2]]; // first b, then a
   const turn = (q, v) => { const u = [q[0], q[1], q[2]], t = add(cross(u, v), mul(v, q[3])); return add(v, mul(cross(u, t), 2)); };
-  const near = (q) => q[3] < 0 ? q.map((x) => -x) : q;
+  const near = (q) => q[3] < 0 ? q.map((x) => -x) : q, blend = (a, b, k) => { const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0 ? -1 : 1, q = a.map((x, i) => x + (b[i] * d - x) * k), l = Math.hypot(...q); return q.map((x) => x / l); };
   const frame = (x, y) => { x = unit(x); y = unit(sub(y, mul(x, dot(x, y)))); return [x, y, cross(x, y)]; };
   // the turn that lays frame a on frame b
   const lay = (a, b) => {
@@ -77,6 +77,8 @@
     const p = m.pose(s), r = solve(p), mid = mix(r.R.p, r.L.p, .5), x = (m.parts && m.parts(s, r, p)) || {}, parts = [{ p: p.bar || mid, q: p.barq || ONE }, r.R, r.L, x[3] || NONE, x[4] || NONE, x[5] || NONE].map((k) => ({ p: k.p, q: k.q || ONE })), lines = (x.lines || []).slice(0, 3); while (lines.length < 3) lines.push([[0, 0, 0], [0, 0, 0]]);
     return { q: r.q, at: r.at, parts, lines, r, p };
   };
+  // from one exercise to another: his body glides, what he holds belongs to the one shown (second: already the new one)
+  const between = (a, b, k, second) => ({ q: a.q.map((q, i) => blend(q, b.q[i], k)), at: mix(a.at, b.at, k), parts: (second ? b : a).parts, lines: (second ? b : a).lines });
 
   /* ================= The picture ================= */
   const head = `#version 300 es
@@ -85,8 +87,8 @@
   vec3 spin(vec3 p){p=vec3(p.x*view.x+p.z*view.y,p.y,p.z*view.x-p.x*view.y);return vec3(p.x,p.y*view.z-p.z*view.w,p.z*view.z+p.y*view.w);}
   vec4 put(vec3 q){float w=(5.-q.z)/5.;vec2 s=cam.xy+vec2(q.x,-q.y)*cam.z/w;return vec4((s/px*2.-1.)*vec2(1.,-1.)*w,(-q.z*.3)*w,w);}`;
   const V = head + `
-  layout(location=0)in vec3 p0;layout(location=1)in vec3 n0;layout(location=2)in vec3 c;layout(location=3)in vec2 g;
-  uniform vec4 q[23],kq[6];uniform vec3 at,kp[6],ca[3],cb[3];uniform float pass,dpr,push,show2;out vec3 C;out vec2 R;
+  layout(location=0)in vec3 p0;layout(location=1)in vec3 n0;layout(location=2)in vec3 c;layout(location=3)in vec2 g;layout(location=4)in vec4 tx;
+  uniform vec4 q[23],kq[6];uniform vec3 at,kp[6],ca[3],cb[3];uniform float pass,dpr,push,show2,built,word,hurry;uniform vec3 clk;out vec3 C;out vec2 R;
   vec3 P,M;float sd,fold=0.;
   vec3 rot(vec4 k,vec3 v){return v+2.*cross(k.xyz,cross(k.xyz,v)+k.w*v);}
   void go(vec3 o,vec4 k,float w){k=normalize(mix(vec4(0.,0.,0.,1.),k,w));o.x*=sd;P=rot(k,P-o)+o;M=rot(k,M);}
@@ -97,29 +99,47 @@
   go(vec3(.05,1.40,-.015),q[o==0?21:22],max(arm,smoothstep(.05,.19,x)*smoothstep(1.12,1.36,y)*(1.-smoothstep(1.50,1.58,y))));
   if(leg>0.){go(vec3(.13,.1,-.022),q[o+6],(1.-smoothstep(.06,.115,y))*leg);go(vec3(.116,.515,.002),q[o+7],(1.-smoothstep(.43,.60,y))*leg);go(vec3(.088,.93,0.),q[o+8],leg);}
   sd=1.;go(vec3(0.,1.5,-.015),q[18],smoothstep(1.5,1.6,y)*(1.-arm));go(vec3(0.,1.06,-.02),q[19],max(smoothstep(.98,1.22,y),arm)*(1.-leg));go(vec3(0.,.93,0.),q[20],1.);P+=at;}
-  void main(){float l=length(n0),solid=smoothstep(.55,.95,l);vec3 h=hash(float(gl_VertexID)+1.);P=p0;M=n0;float fade=1.;
-  if(g.y<.5){pose();P+=.0016*sin(t*(.6+h)+h.yzx*40.);}else if(g.y<9.5){fade=show2;if(g.y>6.5){int i=int(g.y-6.5);P=mix(ca[i],cb[i],p0.x);}else if(g.y>1.5){int i=int(g.y-1.5);P=rot(kq[i],P)+kp[i];M=rot(kq[i],M);}}
-  vec3 k=spin(P-vec3(0.,mid.x,mid.y)),m=spin(M);float f=dot(m,normalize(vec3(0.,0.,5.)-k))/max(l,.001);
-  if(pass<.5){k.z-=.03;gl_Position=put(k);gl_PointSize=cam.z*(g.y<.5?.029:l>1.2?.05:.024)*dpr;C=vec3(0.);R=vec2(1.);if(f<-.1||solid<.5||fade<.5)gl_Position=vec4(2.,2.,2.,1.);return;}
-  gl_Position=put(k);float w=gl_Position.w,rim=1.-max(f,0.),lit=mix(1.,smoothstep(-.05,.25,f)*(.46+.80*rim*rim),solid)*fade;lit*=.72+.56*h.z;
+  void main(){float l=length(n0),solid=smoothstep(.55,.95,l);vec3 h=hash(float(gl_VertexID)+1.);P=p0;M=n0;float fade=1.,edge=0.,lose=0.,ghost=0.;
+  if(g.y>20.5){if(pass<.5){gl_Position=vec4(2.,2.,2.,1.);return;}float z=.35+p0.z*.9;vec2 s=vec2(fract(p0.x+view.y*.03*z+t*.0045*z),fract(p0.y-t*.006*z));gl_Position=vec4((s*2.-1.)*vec2(1.,-1.),0.,1.);float tw=.62+.38*sin(t*(.5+h.x)+h.y*40.);R=vec2(.5+z*.5,1.6+z*3.2)*dpr;gl_PointSize=(R.x+R.y)*2.+2.;C=vec3(.96,.95,.93)*(.12+.6*h.z*h.z)*tw;return;} // a star
+  if(g.y<.5||g.y>19.){pose();P+=.0016*sin(t*(.6+h)+h.yzx*40.);}else if(g.y<9.5){fade=show2;if(g.y>6.5){int i=int(g.y-6.5);P=mix(ca[i],cb[i],p0.x);}else if(g.y>1.5){int i=int(g.y-1.5);P=rot(kq[i],P)+kp[i];M=rot(kq[i],M);}}
+  if(g.y<.5&&built<.999){ // rest: he lies on the floor as dust and is built again from his feet up
+    float q=clamp((built*1.12-(max(p0.y,0.)/1.8*.92+h.y*.06+.01))/.10,0.,1.);if(q<1.){q=q*q*(3.-2.*q);float a=h.x*6.2832+t*(.20+.25*h.z),r=.10+.90*sqrt(fract(h.x*17.31+h.z*5.7+h.y*3.1)),w=sin(q*3.1416);vec3 d=vec3(cos(a)*r,.01+.07*h.z*h.z,sin(a)*r+.03);if(h.x>.66){ghost=1.-q;}else{P=mix(d,P,q)+vec3(cos(a+q*3.),.25,sin(a+q*3.))*w*.16;edge=w;lose=1.-q;}}}
+  vec3 k=spin(P-vec3(0.,mid.x,mid.y)),m=spin(M);
+  if(g.y>19.){if(pass<.5||word<.001){gl_Position=vec4(2.,2.,2.,1.);return;} // one of the dots that fly off him and write the time
+    float q=clamp(word*1.55-h.x*.55,0.,1.);q=q*q*(3.-2.*q);float w=sin(q*3.1416);vec3 T=vec3((clk.xy+tx.xy*clk.z)*.9,.5+tx.z*clk.z);k=mix(k,T,q)+(h.yzx-.5)*vec3(1.5,1.1,1.2)*w+.0035*sin(t*(.7+h)+h.zxy*40.);
+    gl_Position=put(k);float e=clamp(cam.z*clk.z/190.,.62,1.35)*(.66+.34*h.y)/gl_Position.w,o=1.8+2.2*h.z;R=vec2(e,o)*dpr;gl_PointSize=(e+o)*2.*dpr+2.;C=mix(vec3(.96,.94,.9),vec3(1.,.16,.18),max(hurry,w*.7))*tx.w*(.62+.5*h.z)*smoothstep(.0,.12,q);if(tx.w<.02)gl_Position=vec4(2.,2.,2.,1.);return;}
+  float f=dot(m,normalize(vec3(0.,0.,5.)-k))/max(l,.001);
+  if(pass<.5){k.z-=.03;gl_Position=put(k);gl_PointSize=cam.z*(g.y<.5?.029:l>1.2?.05:.024)*dpr;C=vec3(0.);R=vec2(1.);if(f<-.1||solid<.5||fade<.5||lose+ghost>.02)gl_Position=vec4(2.,2.,2.,1.);return;}
+  gl_Position=put(k);float w=gl_Position.w,rim=1.-max(f,0.),lit=mix(1.,smoothstep(-.05,.25,f)*(.46+.80*rim*rim),solid)*fade;lit*=.72+.56*h.z;lit*=1.-.62*ghost;
   float hot=step(.6,g.x)*step(g.y,.5);lit*=(1.+hot*push*.45)*(1.-hot*abs(q[p0.x<0.?21:22].z)*1.3)*(1.-min(.55,fold));
-  float core=clamp(cam.z/270.,.8,1.7)*(.62+.40*g.x+.30*h.y)/w,halo=2.+4.6*g.x;R=vec2(core,halo)*dpr;gl_PointSize=(core+halo)*2.*dpr+2.;C=c*lit;if(lit<.02||c.x+c.y<.004)gl_Position=vec4(2.,2.,2.,1.);}`;
+  float core=clamp(cam.z/270.,.8,1.7)*(.62+.40*g.x+.30*h.y)/w,halo=2.+4.6*g.x;core+=edge*.35;halo+=edge*3.;R=vec2(core,halo)*dpr;gl_PointSize=(core+halo)*2.*dpr+2.;
+  C=mix(mix(c,vec3(.5,.49,.47)*.5,ghost)*lit,vec3(.96,.94,.9)*(.05+.20*h.z*h.z),lose)+vec3(1.,.13,.15)*edge*.85;if(max(lit,lose)<.02||c.x+c.y<.004&&lose<.02)gl_Position=vec4(2.,2.,2.,1.);}`;
   const F = `#version 300 es
   precision highp float;in vec3 C;in vec2 R;uniform float pass,dpr;out vec4 o;
   void main(){vec2 q=gl_PointCoord-.5;if(pass<.5){if(dot(q,q)>.25)discard;o=vec4(0.);return;}float d=length(q)*((R.x+R.y)*2.+2.),h=d/R.y;o=vec4(C*(smoothstep(R.x+.5*dpr,R.x-.5*dpr,d)+.26*exp(-h*h*3.2)),1.);}`;
   const floor = () => { const out = []; for (let r = .18; r < .95; r += .07) for (let i = 0, n = Math.round(r * 110); i < n; i++) { const a = i / n * TAU + r * 9; out.push([Math.cos(a) * r, 0, .03 + Math.sin(a) * r, 0, 0, 0, ...mul([.96, .94, .9], .20 * (1 - r / 1)), .05, 10]); } return out; };
   const RED = [1, .15, .17], DEEP = [.62, .07, .10], BONE = [.96, .94, .9];
 
-  function makeStage(cv, body) {
+  /* One picture of him. With `digits` (LiftlyDots.glyph) it can also do what the Training screen needs: `built`, 0 to 1, lets
+     him fall to dust and builds him again from his feet up; `word`, 0 to 1, lets dots fly off him and write a number. */
+  const WORDS = 4400, STARS = 300;
+  function makeStage(cv, body, digits) {
     const gl = cv.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'low-power' }); if (!gl) throw new Error('no 3D here');
-    const base = floor(), K = 11; let P, at, buf, dots = null, n = 0; const u = (k) => k in at ? at[k] : at[k] = gl.getUniformLocation(P, k);
+    const base = floor(), K = 11; let P, at, A, B, tb, dots = null, n = 0; const u = (k) => k in at ? at[k] : at[k] = gl.getUniformLocation(P, k);
+    let words = null, cur, to, rate, moving = false, said = '';
+    if (digits) {
+      words = new Float32Array((WORDS + STARS) * K); cur = new Float32Array((WORDS + STARS) * 4); to = new Float32Array(WORDS * 4); rate = Float32Array.from({ length: WORDS }, () => 5 + Math.random() * 9);
+      for (let i = 0; i < WORDS; i++) words.set([...body[(i * 2579) % body.length].slice(0, 6), 1, 1, 1, .2, 20], i * K); // each starts somewhere on his body
+      for (let i = WORDS; i < WORDS + STARS; i++) words.set([Math.random(), Math.random(), Math.random(), 0, 0, 0, 1, 1, 1, .2, 21], i * K);
+    }
+    const layer = (data) => { const a = gl.createVertexArray(), buf = gl.createBuffer(); gl.bindVertexArray(a); gl.bindBuffer(gl.ARRAY_BUFFER, buf); [[3, 0], [3, 3], [3, 6], [2, 9]].forEach(([k, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, K * 4, o * 4); }); if (data) gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return { a, buf }; };
     const setup = () => {
-      P = gl.createProgram(); at = {}; buf = gl.createBuffer();
+      P = gl.createProgram(); at = {};
       for (const [type, src] of [[gl.VERTEX_SHADER, V], [gl.FRAGMENT_SHADER, F]]) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(gl.getShaderInfoLog(s)); gl.attachShader(P, s); }
-      gl.linkProgram(P); gl.bindBuffer(gl.ARRAY_BUFFER, buf); [[3, 0], [3, 3], [3, 6], [2, 9]].forEach(([k, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, k, gl.FLOAT, false, K * 4, o * 4); }); gl.blendFunc(gl.ONE, gl.ONE);
-      if (dots) gl.bufferData(gl.ARRAY_BUFFER, dots, gl.STATIC_DRAW);
+      gl.linkProgram(P); gl.blendFunc(gl.ONE, gl.ONE); A = layer(dots);
+      if (words) { B = layer(words); tb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferData(gl.ARRAY_BUFFER, cur, gl.DYNAMIC_DRAW); gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 16, 0); }
     };
-    const v = { a: 0, tip: .08, mid: .93, midz: 0, t: 0, push: 0, show: 1, tall: 2, wide: 1.5, sharp: 1.75, pose: null };
+    const v = { a: 0, tip: .08, mid: .93, midz: 0, t: 0, push: 0, show: 1, tall: 2, wide: 1.5, sharp: 1.75, pose: null, box: null, built: 1, word: 0, hurry: 0, clk: [0, 0, 1], long: 1 };
     setup();
     cv.addEventListener('webglcontextlost', (e) => e.preventDefault()); // the phone took the graphics memory back: it returns by itself
     cv.addEventListener('webglcontextrestored', () => { setup(); v.draw(); });
@@ -127,22 +147,37 @@
     v.paint = (work, things) => {
       const all = [...base, ...things]; n = body.length + all.length; dots = new Float32Array(n * K);
       body.forEach((b, i) => { const on = work[b[6]] || 0, shade = .10 + 1.02 * Math.pow(b[7], 2.3), c = on === 1 ? mul(RED, .16 + 1.02 * shade) : on ? mul(mix(DEEP, RED, .1), .14 + .82 * shade) : mul(BONE, (b[6] ? .62 : .46) * shade); dots.set([...b.slice(0, 6), ...c, on === 1 ? .62 : on ? .3 : .12, 0], i * K); });
-      all.forEach((e, i) => dots.set(e, (body.length + i) * K)); gl.bufferData(gl.ARRAY_BUFFER, dots, gl.STATIC_DRAW);
+      all.forEach((e, i) => dots.set(e, (body.length + i) * K)); gl.bindBuffer(gl.ARRAY_BUFFER, A.buf); gl.bufferData(gl.ARRAY_BUFFER, dots, gl.STATIC_DRAW);
     };
+    // digits, comma and colon; `jump`: no gliding from the number before
+    const share = (text) => Math.floor(WORDS / [...text].reduce((a, c) => a + (/\d/.test(c) ? 1 : .24), 0) / 10) * 10;
+    v.write = (text, jump) => {
+      if (text === said) return; said = text; const each = share(text), parts = [...text].map((c) => digits(c, /\d/.test(c) ? each : Math.floor(each * .24))), gap = .07, W = parts.reduce((a, p) => a + p.w, 0) + gap * (parts.length - 1); let x = -W / 2, i = 0; to.fill(0);
+      for (const p of parts) { for (const q of p.dots) { to.set([x + q[0], q[1] - .46, q[2], Math.min(1, q[6] * .9)], i * 4); i++; } x += p.w + gap; }
+      for (; i < WORDS; i++) to.set([to[(i % 900) * 4], to[(i % 900) * 4 + 1], 0, 0], i * 4);
+      v.long = W; if (jump) cur.set(to); moving = true;
+    };
+    v.glide = (dt) => { if (!moving) return false; let far = 0; for (let i = 0; i < WORDS; i++) { const k = 1 - Math.exp(-dt * rate[i]), j = i * 4; for (let q = 0; q < 4; q++) { const e = (to[j + q] - cur[j + q]) * k; cur[j + q] += e; if (q < 3) far = Math.max(far, Math.abs(e)); } } gl.bindBuffer(gl.ARRAY_BUFFER, tb); gl.bufferSubData(gl.ARRAY_BUFFER, 0, cur, 0, WORDS * 4); moving = far > .0004; return true; };
+    v.ahead = (text) => { const each = share(text); let d = 0; const go = () => { if (d < 10) { digits(String(d++), each); setTimeout(go, 30); } }; setTimeout(go, 400); }; // work the numbers out before they are needed
     v.draw = () => {
       const r = Math.min(devicePixelRatio || 1, v.sharp), W = cv.clientWidth, H = cv.clientHeight, w = Math.round(W * r), h = Math.round(H * r); if (!w || !h || !v.pose) return; if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
-      const scale = Math.min(W * .94 / v.wide, H * .96 / v.tall), p = v.pose; gl.viewport(0, 0, w, h); gl.depthMask(true); gl.clearColor(.0392, .0392, .0431, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(P);
-      gl.uniform4f(u('view'), Math.cos(v.a), Math.sin(v.a), Math.cos(v.tip), Math.sin(v.tip)); gl.uniform2f(u('px'), W, H); gl.uniform1f(u('dpr'), r); gl.uniform1f(u('t'), v.t); gl.uniform4f(u('cam'), W / 2, H / 2, scale, 0); gl.uniform2f(u('mid'), v.mid, v.midz); gl.uniform4fv(u('q'), p.q.flat()); gl.uniform3f(u('at'), ...p.at);
+      const [x, y, bw, bh] = v.box || [W * .03, H * .02, W * .94, H * .96], scale = Math.min(bw / v.wide, bh / v.tall), cx = x + bw / 2, cy = y + bh / 2, p = v.pose; gl.viewport(0, 0, w, h); gl.depthMask(true); gl.clearColor(.0392, .0392, .0431, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(P);
+      gl.uniform4f(u('view'), Math.cos(v.a), Math.sin(v.a), Math.cos(v.tip), Math.sin(v.tip)); gl.uniform2f(u('px'), W, H); gl.uniform1f(u('dpr'), r); gl.uniform1f(u('t'), v.t); gl.uniform4f(u('cam'), cx, cy, scale, 0); gl.uniform2f(u('mid'), v.mid, v.midz); gl.uniform4fv(u('q'), p.q.flat()); gl.uniform3f(u('at'), ...p.at);
       gl.uniform4fv(u('kq'), p.parts.flatMap((k) => k.q)); gl.uniform3fv(u('kp'), p.parts.flatMap((k) => k.p)); gl.uniform3fv(u('ca'), p.lines.flatMap((k) => k[0])); gl.uniform3fv(u('cb'), p.lines.flatMap((k) => k[1])); gl.uniform1f(u('push'), v.push); gl.uniform1f(u('show2'), v.show);
+      gl.uniform1f(u('built'), v.built); gl.uniform1f(u('word'), v.word); gl.uniform1f(u('hurry'), v.hurry); gl.uniform3f(u('clk'), (v.clk[0] - cx) / scale, (cy - v.clk[1]) / scale, v.clk[2] / scale);
       // first what hides what, then the light
-      gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.uniform1f(u('pass'), 0); gl.drawArrays(gl.POINTS, 0, n); gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND); gl.uniform1f(u('pass'), 1); gl.drawArrays(gl.POINTS, 0, n);
+      gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.colorMask(false, false, false, false); gl.uniform1f(u('pass'), 0); gl.bindVertexArray(A.a); gl.drawArrays(gl.POINTS, 0, n); gl.colorMask(true, true, true, true); gl.depthMask(false); gl.enable(gl.BLEND); gl.uniform1f(u('pass'), 1); gl.drawArrays(gl.POINTS, 0, n);
+      if (words) { gl.bindVertexArray(B.a); gl.drawArrays(gl.POINTS, v.word > .001 ? 0 : WORDS, v.word > .001 ? WORDS + STARS : STARS); }
     };
     return v;
   }
 
   /* ================= What he trains with, as dots: bars, dumbbells, benches, cables, machines =================
      Each piece belongs to a part: none stands still, 0 moves with the bar, 1 and 2 with his right and left hand, 3 to 5 with a machine. */
-  const kit = (draw) => {
+  /* Your own weights, when the Training screen knows them: load.plates are the plates on each side, biggest first, the ones from
+     load.fresh on just put there (red); load.kg is what a dumbbell weighs. */
+  const PLATE = { 25: .205, 20: .196, 15: .173, 10: .146, 5: .114, 2.5: .091, 1.25: .075 };
+  const kit = (draw, load) => {
     const out = []; let kind = 1;
     const dot = (p, n, v, glow) => { out.push([...p, ...n, ...mul(BONE, v), glow, kind]); };
     const around = (a, b) => { const d = unit(sub(b, a)), x = unit(cross(d, Math.abs(d[1]) < .9 ? [0, 1, 0] : X)); return [d, x, cross(d, x)]; };
@@ -161,8 +196,14 @@
         const [, x, y] = around([0, 0, 0], dir), d = unit(dir);
         for (const [k, n, w] of [[1, 110, .95], [.9, 90, .30], [.72, 74, .20], [.54, 56, .20], [.36, 38, .24], [.16, 20, .55]]) { const m = Math.max(8, Math.round(n * r / .205)); for (let i = 0; i < m; i++) { const a = i / m * TAU, o = add(mul(x, Math.cos(a)), mul(y, Math.sin(a))); for (const f of k === 1 ? [0] : [-1, 1]) dot(add(c, add(mul(d, f * half), mul(o, r * k))), k === 1 ? o : mul(d, f), w * v, k === 1 ? .3 : .08); } } return K;
       },
-      bar: (r = .205, half = .75, grip = .575) => { K.rod([-half, 0, 0], [half, 0, 0], .013, .62, .005); for (const s of [-1, 1]) for (const x of [grip, grip + .042]) K.disc([s * x, 0, 0], r); return K; },
-      bell: () => { K.rod([-.07, 0, 0], [.07, 0, 0], .013, .62, .005); for (const s of [-1, 1]) for (const [x, r] of [[.082, .052], [.108, .06], [.134, .052]]) K.disc([s * x, 0, 0], r, X, .8, .008); return K; },
+      bar: (r = .205, half = .75, grip = .575) => {
+        if (load && load.plates) {
+          const l = load.plates, gap = .036, end = Math.max(half, grip + l.length * gap + .07); K.rod([-end, 0, 0], [end, 0, 0], .013, .62, .005);
+          l.forEach((kg, i) => { const from = out.length; for (const s of [-1, 1]) K.disc([s * (grip + i * gap), 0, 0], PLATE[kg]); if (i >= load.fresh) for (const d of out.slice(from)) { const b = Math.max(.25, d[6] * 1.25); d[6] = RED[0] * b; d[7] = RED[1] * b; d[8] = RED[2] * b; d[9] = Math.max(.4, d[9]); } }); return K;
+        }
+        K.rod([-half, 0, 0], [half, 0, 0], .013, .62, .005); for (const s of [-1, 1]) for (const x of [grip, grip + .042]) K.disc([s * x, 0, 0], r); return K;
+      },
+      bell: () => { const f = load && load.kg > 0 ? (.036 + .0013 * Math.min(60, load.kg)) / .058 : 1; K.rod([-.07, 0, 0], [.07, 0, 0], .013, .62, .005); for (const s of [-1, 1]) for (const [x, r] of [[.082, .052], [.108, .06], [.134, .052]]) K.disc([s * x, 0, 0], r * f, X, .8, .008); return K; },
       bells: () => K.on(1).bell().on(2).bell().on(),
       // an upholstered block: middle, size, tilted about x
       pad: (c, [w, h, d], tilt = 0, v = .3) => {
@@ -736,6 +777,12 @@
       pose: (s) => { const k = 1 - ss(0, .75, s), lean = D(mix(-3, 62, k)), back = D(mix(0, 26, k)), leg = mix(.826, .74, k), a = mix(84, -30, 1 - s); return { pel: [0, .1 + leg * cos(back), -.022 - leg * sin(back) + .018 * s], lean, bow: D(-3), look: -lean * .45, foot: [.22, .1, -.022], out: D(14), knee: [.3, 0, 1], u: [-.24, arc(a)[1], arc(a)[2]], f: [-.34, arc(a + 2)[1], arc(a + 2)[2]], finger: [0, arc(a)[1], arc(a)[2]], barq: axis(X, -D(a)) }; } }
   });
   // directions and places given on his chest
+  /* Not exercises: how he waits when he does not know a movement, and how he shows at the end what you trained */
+  const arms = (s) => ({ u: mix([.16, -1, .02], [1, .16, -.10], s), f: mix([.06, -1, .12], [-.16, 1, .06], s), finger: mix([.04, -1, .1], [-.55, .8, .1], s), thumb: mix([0, 0, 1], [-.5, -.5, -.6], s) });
+  const STANDS = {
+    wait: { work: {}, turn: 24, tall: 2.02, mid: .93, still: 0, steps: [['', '', 2.2, 0, 1], ['', '', 2.6, 1, 0]], pose: (s) => ({ pel: [0, .925 + .003 * s, 0], lean: 0, bow: D(-1.5 * s), look: D(-1 * s), foot: [.14, .1, -.022], out: D(12), knee: [.15, 0, 1], lift: .05 * s, ...arms(.02 * s) }) },
+    flex: { work: {}, turn: 180, tall: 2.02, mid: .96, still: 1, steps: [['', '', 1.4, 0, 1], ['', '', 60, 1, 1]], pose: (s) => ({ pel: [0, .925, 0], lean: D(-2 * s), bow: D(-5 * s), look: D(-4 * s), foot: [.17, .1, -.03], out: D(18), knee: [.25, 0, 1], lift: .35 * s, fwd: D(-4), ...arms(s), curl: 2.2 }) }
+  };
   function on0(v) { return [Math.abs(v[0]) * (v[0] < 0 ? -1 : 1), v[1], v[2]]; }
   function dirUp(t, v) { return sub(t.up(v), t.up([0, 0, 0])); }
 
@@ -786,6 +833,8 @@
   };
 
   window.LiftlyMoves = {
+    // for the Training screen (liftly-live.js)
+    stage: makeStage, between, stands: STANDS, things: (m, load) => m.kit ? kit(m.kit, load) : [], pose: poseOf, head: (p) => trunk(p).up([0, 1.7, 0]),
     // the words: which muscles, what to do. root: the window; close: his movement is a near relative of this exercise
     words: (root, id, close) => {
       const m = LIFTS[id]; root.querySelector('.led-works').replaceChildren(...[['Trains', m.main], ['Also', m.help]].filter((w) => w[1]).map(([w, x]) => { const li = el('li'); li.append(w + ' ', el('b', x)); return li; }));
