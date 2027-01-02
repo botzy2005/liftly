@@ -10,14 +10,18 @@ const eq = (n, got, want) => { const ok = JSON.stringify(got) === JSON.stringify
 
 // the names
 const names = ids.flatMap((id) => (MAN_SHOWS[id] || []).flatMap((l) => l.split(', ').map((n) => [n, id]))), lib = new Set(exercises.map(manKey)), TYPED = ['Back Squat', 'Squat', 'Hip Thrust', 'Calf Raise', 'Bench Press', 'Dip', 'Cable Fly', 'Deadlift', 'Bent-Over Row', 'Shrug', 'Overhead Press', 'Lateral Raise', 'Skull Crusher'];
-eq('every movement belongs to exercises, and every exercise to a movement he has', [Object.keys(MAN_SHOWS).sort(), ids.length >= 37], [ids.slice().sort(), true]);
+eq('every movement belongs to exercises, and every exercise to a movement he has', [Object.keys(MAN_SHOWS).sort(), ids.length >= 120], [ids.slice().sort(), true]);
 eq('no exercise has two movements', names.filter(([n], i) => names.findIndex(([m]) => manKey(m) === manKey(n)) !== i), []);
 eq('every name is one of Liftly’s, or a short form people type', names.map(([n]) => n).filter((n) => !lib.has(manKey(n)) && !TYPED.includes(n)), []);
-eq('he lights up the muscle the sets count for', names.filter(([n, id]) => group(n) !== M.lifts[id].main).map(([n]) => n), []);
+const NO_MUSCLE = ['Olympic & conditioning', 'Mobility & rehab']; // groups that are not a muscle on his body: there he shows the muscle that works
+eq('he lights up the muscle the sets count for', names.filter(([n, id]) => group(n) !== M.lifts[id].main && !(NO_MUSCLE.includes(group(n)) && groups.includes(M.lifts[id].main) && !NO_MUSCLE.includes(M.lifts[id].main))).map(([n]) => n), []);
+// the ready-made plans, and what Liftly puts in their place at home or without equipment
+const p0 = from(/^\s*fullA: \[/), p1 = from(/^\s*'Plank': \[/, p0), planned = [...new Set([...L.slice(p0, p1 + 1).join('\n').matchAll(/'([^']+)'/g)].map((x) => x[1]).filter((n) => lib.has(manKey(n))))];
+eq('he knows every exercise in Liftly’s own plans', [planned.length > 70, planned.filter((n) => !manMove(n))], [true, []]);
 eq('the name of each movement finds that movement', ids.filter((id) => { const m = manMove(names.find(([, x]) => x === id)[0]); return !m || m[0] !== id || m[1] !== 0; }), []);
-for (const [n, want] of [['pull ups', 'pullup'], ['BENCH PRESS', 'bench'], ['Push ups', 'pushup'], ['barbell  row', 'row'], ['Skull Crushers', 'skull'], ['Leg Press', 'legpress'], ['hip thrusts', 'thrust']]) eq('"' + n + '" is found', (manMove(n) || [])[0], want);
+for (const [n, want] of [['pull ups', 'pullup'], ['BENCH PRESS', 'bench'], ['Push ups', 'pushup'], ['barbell  row', 'row'], ['Skull Crushers', 'skull'], ['Leg Press', 'legpress'], ['hip thrusts', 'thrust'], ['front squats', 'frontsquat'], ['Hanging Leg Raise', 'legraise'], ['Seated Leg Curl', 'seatedcurl'], ['Leg Press Calf Raise', 'presscalf'], ['Close-Grip Bench Press', 'closebench'], ['Preacher Curl', 'preacher']]) eq('"' + n + '" is found', (manMove(n) || [])[0], want);
 eq('a near relative is told apart', [manMove('Chin-up'), manMove('Smith Machine Squat')], [['pullup', 1], ['squat', 1]]);
-eq('another movement keeps the figure', ['Front Squat', 'Goblet Squat', 'Hack Squat', 'Walking Lunge', 'Seated Leg Curl', 'Seated Calf Raise', 'Leg Press Calf Raise', 'Single-Leg Press', 'Sumo Deadlift', 'Kettlebell Swing', 'Reverse Curl', 'Preacher Curl', 'Close-Grip Bench Press', 'Side Plank', 'Hanging Leg Raise', 'Tyre flip', '', 'constructor'].filter(manMove), []);
+eq('another movement keeps the figure', ['Overhead Squat', 'Zercher Squat', 'Belt Squat', 'Lateral Lunge', 'Standing Leg Curl', 'Donkey Calf Raise', 'Toe Raise', 'Single-Leg Press', 'Single-Leg Extension', 'Power Clean', 'Kettlebell Snatch', 'Reverse Wrist Curl', 'Zottman Curl', 'Landmine Press', 'Side Plank', 'Toes-to-Bar', 'Half-Kneeling Pallof Press', 'Seal Row', 'Box Jump', 'Tyre flip', '', 'constructor'].filter(manMove), []);
 
 // each movement
 const len = (v) => Math.hypot(...v), sub = (p, q) => p.map((x, i) => x - q[i]), bad = { steps: [], words: [], muscles: [], reach: [], floor: [], numbers: [], jumps: [] };
