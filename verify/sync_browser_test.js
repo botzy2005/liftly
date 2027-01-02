@@ -127,6 +127,20 @@ const S = {
     const v = (l) => ['w1-e0', 'w1-e1'].map((e) => sets(l, e).filter((x) => x.done).map((x) => x.weight).join()).join('|') + ' sets ' + sets(l, 'w1-e0').length;
     eq(t + 'completed sets survive the set and the exercise being removed elsewhere', [v((await A.st()).l), v((await B.st()).l), v(JSON.parse(c.rows.logger.json))], Array(3).fill('77|44 sets 2'));
   },
+  async 'swapped-today'(b, u, t) { // another exercise for one day: the same on both devices, and both plans are whole again afterwards
+    const [c, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Barbell Bench Press', 'Chest Dip'])] }, 'training'), list = (l) => l.workouts[0].exercises.map((e) => e.name + (e.just ? ' (today)' : '')), was = (await A.st()).l.workouts[0].exercises;
+    const everywhere = async () => [(await A.st()).l, (await B.st()).l, JSON.parse(c.rows.logger.json)], swap = async (d, eid, name) => { await d.pg.click(`[data-action="replace-ex"][data-eid="${eid}"]`); await sleep(250); await d.pg.click(`.lp-near [data-name="${name}"]`); await sleep(200); };
+    const finish = async (d) => { await d.pg.click('[data-action="finish"]'); await sleep(250); const yes = d.pg.locator('[data-lc="yes"]'); if (await yes.count()) await yes.first().click(); await sleep(300); await shut(d); };
+    await swap(A, 'w1-e0', 'Flat Dumbbell Press'); await A.settled(); await until(async () => list((await B.st()).l)[0] !== 'Barbell Bench Press'); eq(t + 'the other device shows it too', (await everywhere()).map(list), Array(3).fill(['Flat Dumbbell Press (today)', 'Chest Dip']));
+    // apart: a set of the stand-in here, a set of the other exercise there
+    const id = (await A.st()).l.workouts[0].exercises[0].id; A.online = false; await field(A, id, 0, 'weight', 24); await tickSet(A, id, 0); await field(B, 'w1-e1', 0, 'weight', 10); await tickSet(B, 'w1-e1', 0); await B.settled(); await A.wake(); await A.settled(); await B.settled();
+    eq(t + 'sets logged on both are all there', (await everywhere()).map((l) => [id, 'w1-e1'].map((e) => sets(l, e).filter((x) => x.done).map((x) => x.weight).join())), Array(3).fill(['24', '10']));
+    await finish(B); await B.settled(); await until(async () => (await A.st()).l.history.length === 1); await A.settled(); const end = await everywhere();
+    eq(t + 'finished there: both plans are whole again', end.map((l) => l.workouts[0].exercises), [was, was, was]); eq(t + 'and the workout says what was done', end.slice(0, 2).map((l) => l.history[0].exercises.filter((e) => e.sets.some((x) => x.done)).map((e) => e.name)), Array(2).fill(['Flat Dumbbell Press', 'Chest Dip']));
+    // swapped here while the other one is already doing it there: nothing is lost
+    A.online = false; await swap(A, 'w1-e0', 'Push-up'); await field(B, 'w1-e0', 0, 'weight', 60); await tickSet(B, 'w1-e0', 0); await B.settled(); await A.wake(); await A.settled(); await B.settled(); eq(t + 'a set logged meanwhile on the other device stays', (await everywhere()).map((l) => sets(l, 'w1-e0').filter((x) => x.done).map((x) => x.weight).join()), ['60', '60', '60']);
+    await finish(A); await A.settled(); await B.settled(); await sleep(300); eq(t + 'and the plan has each exercise once', (await everywhere()).map(list), Array(3).fill(['Barbell Bench Press', 'Chest Dip'])); eq(t + 'no page errors', [A.errs, B.errs], [[], []]);
+  },
   async 'sets-shift-while-typing'(b, u, t) {
     const [, A, B] = await pair(b, u, { workouts: [routine('w1', 'Push', ['Bench Press'])] }, 'training'), kg = '[data-set-field="weight"][data-eid="w1-e0"][data-si="2"]';
     await A.pg.click(kg); await A.pg.keyboard.press('Control+A'); await A.pg.keyboard.type('8'); await A.settled(); await B.pg.click('[data-action="remove-set"][data-eid="w1-e0"][data-si="0"]'); await B.settled(); await until(async () => sets((await A.st()).l, 'w1-e0').length === 2); await A.pg.keyboard.type('5'); await sleep(300);
@@ -188,7 +202,7 @@ const S = {
   async 'restore-copy'(b, u, t) {
     const [c, A, B] = await pair(b, u, { meals: [meal('a', 1), meal('b', 2), meal('c', 3)] }, 'progress'); const ok = async () => { await sleep(300); await A.pg.click('[data-lc="yes"]'); };
     await A.pg.evaluate(() => document.querySelector('[data-action="make-safety"]').click()); await sleep(900);
-    await A.pg.evaluate(() => { __liftlyTest.app().meals.splice(0, 2); __liftlyTest.save(); }); await A.settled(); eq(t + 'a deletion syncs', [cloudMeals(c), await B.meals()], Array(2).fill(['c 3']));
+    await A.pg.evaluate(() => { __liftlyTest.app().meals.splice(0, 2); __liftlyTest.save(); }); await A.settled(); await until(async () => (await B.meals()).length === 1); /* the other device fetches it a moment later */ eq(t + 'a deletion syncs', [cloudMeals(c), await B.meals()], Array(2).fill(['c 3']));
     await A.pg.evaluate(() => LiftlyApp.setView('progress')); await A.pg.waitForSelector('[data-action="restore-safety"]', { state: 'attached' });
     await A.pg.evaluate(() => { const r = [...document.querySelectorAll('.safety-row')]; (r.find((x) => /3 food/.test(x.textContent)) || r[0]).querySelector('[data-action="restore-safety"]').click(); }); await ok(); await sleep(1200); await A.settled(); await until(async () => (await B.meals()).length === 3);
     eq(t + 'restoring a safety copy brings entries back everywhere, once', [await A.meals(), cloudMeals(c), await B.meals()], Array(3).fill(['a 1', 'b 2', 'c 3']));
